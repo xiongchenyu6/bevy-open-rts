@@ -1,1 +1,1 @@
-Use $godogen to generate or update this Bevy game from a natural language description.
+Bevy game. Use the `engine-guide` skill (`bevy.md`) for engine work and capture, and `asset-gen` for art, 3D and audio.
