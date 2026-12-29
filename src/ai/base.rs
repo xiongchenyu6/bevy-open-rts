@@ -14,6 +14,8 @@ const HOPELESS: f32 = 900.0;
 const PLANS: usize = 3;
 /// Deposits this close to each other are one field.
 const FIELD_M: f32 = 11.0;
+/// A refinery serves the deposits this close to it.
+const SERVED_M: f32 = 12.0;
 /// The middle of the field at home is no further from the command center.
 const HOME_FIELD_M: f32 = 14.0;
 /// Workers run from an armed enemy that is closer than this, and so far.
@@ -167,12 +169,12 @@ fn dig(side: &Side, skill: &Skill, crystal: i32) -> Vec<PlayerCommand> {
         .iter()
         .map(|deposit| deposit.workers)
         .collect::<Vec<_>>();
-    let mut best = |from: Vec3, kind: Option<ResourceKind>, reach: f32| {
+    let mut best = |from: Vec3, kind: ResourceKind, reach: f32| {
         let (i, _) = side
             .deposits
             .iter()
             .enumerate()
-            .filter(|(_, deposit)| kind.is_none_or(|kind| kind == deposit.kind))
+            .filter(|(_, deposit)| deposit.kind == kind)
             .filter(|(_, deposit)| side.danger(deposit.place, DANGER_M).is_none())
             .filter_map(|(i, deposit)| {
                 let way = haul(side, &homes, deposit.place).filter(|way| *way <= reach)?;
@@ -183,14 +185,19 @@ fn dig(side: &Side, skill: &Skill, crystal: i32) -> Vec<PlayerCommand> {
         crowd[i] += 1;
         Some(side.deposits[i])
     };
+    let mut find = |from: Vec3, kind: ResourceKind| {
+        best(from, kind, DIG_REACH_M).or_else(|| best(from, kind, FAR_DIG_REACH_M))
+    };
     let mut orders = Vec::new();
     for worker in side.workers().filter(|unit| unit.task == Task::Idle) {
-        let kind = (digging < wanted).then_some(ResourceKind::Crystal);
-        let deposit = kind
-            .and_then(|kind| best(worker.place(), Some(kind), DIG_REACH_M))
-            .or_else(|| best(worker.place(), Some(ResourceKind::Ore), DIG_REACH_M))
-            .or_else(|| best(worker.place(), None, DIG_REACH_M))
-            .or_else(|| best(worker.place(), None, FAR_DIG_REACH_M));
+        let kinds = if digging < wanted {
+            [ResourceKind::Crystal, ResourceKind::Ore]
+        } else {
+            [ResourceKind::Ore, ResourceKind::Crystal]
+        };
+        let deposit = kinds
+            .into_iter()
+            .find_map(|kind| find(worker.place(), kind));
         if let Some(deposit) = deposit {
             digging += usize::from(deposit.kind == ResourceKind::Crystal);
             orders.push((worker.entity, deposit));
@@ -206,7 +213,7 @@ fn dig(side: &Side, skill: &Skill, crystal: i32) -> Vec<PlayerCommand> {
         .find(|unit| unit.task == Task::Digs(from) && !unit.is_loaded)
         .filter(|_| digging < wanted || digging > wanted + 1);
     if let Some(worker) = change
-        && let Some(deposit) = best(worker.place(), Some(to), DIG_REACH_M)
+        && let Some(deposit) = find(worker.place(), to)
     {
         orders.push((worker.entity, deposit));
     }
@@ -426,6 +433,16 @@ fn goals(side: &Side, skill: &Skill, mind: &Mind, ore: i32) -> Vec<(&'static str
     } else {
         skill.tech
     };
+    // Refineries beside empty fields do not count.
+    let dry = side
+        .buildings
+        .iter()
+        .filter(|building| building.def.id == "Refinery")
+        .filter(|refinery| {
+            let is_near = |place: Vec3| xz_distance(refinery.place, place) < SERVED_M;
+            !side.deposits.iter().any(|deposit| is_near(deposit.place))
+        })
+        .count();
     let mut goals = vec![
         ("CommandCenter", 1),
         ("PowerReactor", 1),
@@ -443,7 +460,7 @@ fn goals(side: &Side, skill: &Skill, mind: &Mind, ore: i32) -> Vec<(&'static str
         goals.push(("RadarUplink", 1));
     }
     if skill.refineries >= 2 && minutes > 2.5 {
-        goals.push(("Refinery", 2));
+        goals.push(("Refinery", 2 + dry));
     }
     if tech >= 2 {
         goals.push(("TechLab", 1));
@@ -460,7 +477,7 @@ fn goals(side: &Side, skill: &Skill, mind: &Mind, ore: i32) -> Vec<(&'static str
         goals.push(("Barracks", 2));
     }
     if skill.refineries >= 3 && minutes > 7.0 {
-        goals.push(("Refinery", 3));
+        goals.push(("Refinery", 3 + dry));
     }
     if side.faction == SkirmishFaction::Alliance && skill.tech >= 2 && minutes > 6.0 {
         goals.push(("RepairPad", 1));
@@ -559,7 +576,7 @@ fn refinery_site(side: &Side, def: &'static registry::EntityDef, senses: &Senses
     let is_served = |place: Vec3| {
         side.buildings
             .iter()
-            .any(|other| other.def.id == "Refinery" && xz_distance(other.place, place) < 12.0)
+            .any(|other| other.def.id == "Refinery" && xz_distance(other.place, place) < SERVED_M)
     };
     let deposit = side
         .deposits
@@ -665,7 +682,7 @@ fn train(
         return Vec::new();
     };
     if skill.holds_back(mind.waves)
-        && army::strength(side) > skill.next_wave(mind.waves) * 1.5
+        && army::strength(side) > skill.next_wave(mind) * 1.5
         && army::size(side) >= skill.band
     {
         return Vec::new();
@@ -690,7 +707,8 @@ fn train(
             return air * 5.0;
         }
         let share = mix(side.faction).iter().find(|(id, _)| *id == def.id);
-        share.map_or(0.0, |(_, share)| *share) * answer(def, &enemies)
+        let share = share.map_or(0.0, |(_, share)| *share);
+        share * mind.taste.liking(def.id) * answer(def, &enemies)
     };
     let mut army = side
         .units

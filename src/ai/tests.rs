@@ -64,8 +64,9 @@ fn the_widest_tanks_get_out_of_a_computer_base() {
             within: 0.0,
         };
         let grid = battle.resource::<NavGrid>();
-        let way = grid.find_way(&mut NavSearch::default(), gate, to, 1.25, &[]);
-        let end = way.and_then(|way| way.last().copied()).unwrap_or(gate);
+        let route = grid.find_way(&mut NavSearch::default(), gate, to, 1.25, &[]);
+        let end = route.and_then(|route| route.points.last().copied());
+        let end = end.unwrap_or(gate);
         assert!(xz_distance(end, goal) < 4.0, "{map} {faction:?}: {end}");
     }
 }
@@ -154,17 +155,15 @@ fn a_scout_looks_and_does_not_fight() {
 fn an_easy_opponent_attacks_with_no_more_than_planned() {
     let controllers = [Human, Ai(AiDifficulty::Easy)];
     let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));
-    let mut strength = None;
+    let mut attack = None;
     let clock = battle.until(500.0, |world| {
         let mind = world.resource::<AiDirector>().minds.get(1);
-        strength = mind
-            .and_then(|mind| mind.attack.as_ref())
-            .map(|attack| attack.strength);
-        strength.is_some()
+        attack = mind.and_then(|mind| Some((mind.attack.as_ref()?.strength, mind.taste)));
+        attack.is_some()
     });
-    let (clock, strength) = (clock.expect("an attack"), strength.unwrap());
+    let (clock, (strength, taste)) = (clock.expect("an attack"), attack.unwrap());
     let skill = AiDifficulty::Easy.skill();
-    let planned = skill.next_wave(0);
+    let planned = skill.next_wave(&Mind { taste, ..default() });
     assert!(clock >= skill.peace, "after {clock} s");
     assert!(
         (planned..planned + 1500.0).contains(&strength),
@@ -236,10 +235,30 @@ fn a_first_company_beats_an_easy_opponent() {
 #[test]
 fn an_army_that_cannot_grow_goes_as_it_is() {
     let skill = AiDifficulty::Hard.skill();
-    assert_eq!(skill.enough(5, 0.0), skill.next_wave(5));
-    assert!(skill.enough(5, LONGEST_WAIT * 0.5) < skill.next_wave(5) * 0.6);
-    assert_eq!(skill.enough(5, LONGEST_WAIT * 1.5), SMALLEST_WAVE);
-    assert!(skill.enough(5, LONGEST_WAIT * 2.5) <= 1.0);
+    let mind = Mind {
+        waves: 5,
+        ..default()
+    };
+    assert_eq!(skill.enough(&mind, 0.0), skill.next_wave(&mind));
+    assert!(skill.enough(&mind, LONGEST_WAIT * 0.5) < skill.next_wave(&mind) * 0.6);
+    assert_eq!(skill.enough(&mind, LONGEST_WAIT * 1.5), SMALLEST_WAVE);
+    assert!(skill.enough(&mind, LONGEST_WAIT * 2.5) <= 1.0);
+}
+
+#[test]
+fn opponents_differ_from_match_to_match() {
+    let tastes = (0..40).map(|luck| Taste::new(luck, 1)).collect::<Vec<_>>();
+    let spread = |numbers: Vec<f32>| {
+        let (low, high) = numbers.iter().fold((f32::MAX, f32::MIN), |(low, high), n| {
+            (low.min(*n), high.max(*n))
+        });
+        assert!(low >= 0.6 && high <= 1.4, "{low} to {high}");
+        high - low
+    };
+    assert!(spread(tastes.iter().map(|taste| taste.patience).collect()) > 0.3);
+    assert!(spread(tastes.iter().map(|taste| taste.liking("Tank")).collect()) > 0.5);
+    let units = ["Tank", "RocketInfantry", "Helicopter", "ScoutRover"];
+    assert!(spread(units.iter().map(|id| tastes[0].liking(id)).collect()) > 0.1);
 }
 
 #[test]
@@ -259,6 +278,36 @@ fn workers_drive_to_far_fields_when_the_own_one_is_empty() {
     let workers = battle.all(THEM, "Worker");
     let is_digging = |worker: &Entity| battle.get::<HarvestOrder>(*worker).is_some();
     assert!(workers.iter().any(is_digging));
+}
+
+/// Crystal that nobody needs lies at the door, but tanks are made of ore.
+#[test]
+fn workers_drive_to_far_ore_before_they_dig_crystal_for_nothing() {
+    let controllers = [Human, Ai(AiDifficulty::Hard)];
+    let setup = duel("highland_bastion", [Alliance, Demon], controllers);
+    let mut battle = Battle::start(setup);
+    let home = battle.all(THEM, "CommandCenter")[0];
+    let home = battle.place(home);
+    battle.economy(THEM).crystal = 5000;
+    let world = battle.app.world_mut();
+    let mut fields = world.query::<(&Transform, &mut ResourceNode)>();
+    for (place, mut field) in fields.iter_mut(world) {
+        let is_near = xz_distance(place.translation, home) < 26.0;
+        if is_near && field.kind == ResourceKind::Ore {
+            field.amount = 0;
+        }
+    }
+    battle.run(30.0);
+    let kinds = battle
+        .all(THEM, "Worker")
+        .into_iter()
+        .filter_map(|worker| battle.get::<HarvestOrder>(worker)?.resource)
+        .filter_map(|field| battle.get::<ResourceNode>(field))
+        .map(|field| field.kind)
+        .collect::<Vec<_>>();
+    assert!(!kinds.is_empty(), "nobody digs");
+    let ore = kinds.iter().filter(|kind| **kind == ResourceKind::Ore);
+    assert!(ore.count() * 2 > kinds.len(), "{kinds:?}");
 }
 
 /// Takes what is left of a kind of deposit.

@@ -153,20 +153,18 @@ impl Effects {
     fn flames(&mut self, at: Vec3, size: f32, rate: f32, dt: f32) {
         for _ in 0..self.dice.times(rate, dt) {
             let own = self.dice.unit();
-            let place = at + self.dice.jitter(size * 0.5);
-            let lasts = self.dice.within(0.35, 0.7);
-            let turn = self.dice.within(-0.2, 0.2);
+            let half = size * self.dice.within(0.8, 1.2);
+            let place = at + self.dice.jitter(size * 0.9) + Vec3::Y * half * 0.6;
+            let lasts = self.dice.within(0.55, 0.95);
             self.add(
-                Particle::new(Speck::Flame(own), place, lasts)
-                    .sized(size * 0.8, size * 1.15)
-                    .moving(Vec3::Y * 0.7 + WIND * 0.4, 0.5)
-                    .turned(turn, 0.0)
-                    .painted(Vec3::splat(0.10), 0.85)
-                    .hot(2.3)
-                    .fading(0.2, 0.5),
+                Particle::new(Speck::Tongue(own), place, lasts)
+                    .sized(half * 0.8, half * 1.25)
+                    .moving(Vec3::Y * 0.35 + WIND * 0.2, 0.0)
+                    .hot(1.15)
+                    .fading(0.2, 0.45),
             );
         }
-        if self.dice.chance(0.3) {
+        if self.dice.chance(0.15) {
             self.flash(at, blasts::FIRELIGHT, 0.22, 0.12);
         }
     }
@@ -217,14 +215,18 @@ pub(super) fn burn_wrecks(
                 0.18 + 0.30 * heat,
             );
         }
-        if heat > 0.25 {
-            let place = at + effects.dice.around() * reach * 0.7 * effects.dice.unit();
-            effects.flames(
-                place,
-                0.34 * size * (0.5 + 0.5 * heat),
-                9.0 * size * heat,
-                dt,
-            );
+        // It burns at a few places, which go out one after the other.
+        let seats = (wreck.size * 1.2).ceil().clamp(1.0, 4.0) as usize;
+        let turn = at.x * 3.7 + at.z * 9.1;
+        for seat in 0..seats {
+            let left = heat - 0.2 - 0.15 * seat as f32;
+            if left <= 0.0 {
+                break;
+            }
+            let way = Vec2::from_angle(turn + seat as f32 * 2.4) * reach * 0.3 * seat as f32;
+            let place = at + Vec3::new(way.x, 0.0, way.y);
+            let strength = (left * 4.0).min(1.0);
+            effects.flames(place, 0.32 * size * (0.4 + 0.6 * strength), 9.0, dt);
         }
     }
 }

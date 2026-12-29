@@ -194,7 +194,9 @@ fn nobody_enters_blocked_ground_on_any_map() {
             let id = ids[units.len() % ids.len()];
             let radius = registry::entity(id).unwrap().radius;
             let place = random(half);
-            if app.world().resource::<NavGrid>().fits(place, radius) {
+            // Not in a hole, from which it would have to squeeze out.
+            let grid = app.world().resource::<NavGrid>();
+            if grid.can_reach(place, place, radius) {
                 units.push((spawn(&mut app, id, 0, place), radius));
             }
         }
@@ -232,6 +234,35 @@ fn nobody_enters_blocked_ground_on_any_map() {
             }
         }
     }
+}
+
+#[test]
+fn a_truck_gets_out_of_a_hole_between_buildings() {
+    let mut app = plain();
+    let walls = [
+        place_building(&mut app, at(-4.4, 0.0), 2.5),
+        place_building(&mut app, at(0.0, -4.4), 2.5),
+        place_building(&mut app, at(0.0, 4.4), 2.5),
+        place_building(&mut app, at(4.5, 0.0), 1.0),
+    ];
+    let truck = spawn(&mut app, "Worker", 0, at(0.0, 0.0));
+    app.update();
+    let goal = at(14.0, 2.0);
+    let radius = registry::entity("Worker").unwrap().radius;
+    let grid = app.world().resource::<NavGrid>();
+    assert!(!grid.connects(at(0.0, 0.0), goal, radius), "it has a way");
+    order(&mut app, truck, MoveOrder::to(goal));
+    for _ in 0..40 {
+        run(&mut app, 0.5);
+        let place = place_of(&app, truck);
+        let gap = walls.iter().map(|wall| wall.gap(place));
+        assert!(
+            gap.fold(f32::MAX, f32::min) > 0.25,
+            "into a wall at {place}"
+        );
+    }
+    let left = xz_distance(place_of(&app, truck), goal);
+    assert!(left < 0.3, "it is still {left} m away");
 }
 
 #[test]

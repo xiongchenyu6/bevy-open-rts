@@ -71,13 +71,8 @@ impl std::str::FromStr for DuelSide {
     }
 }
 
-/// The rules of a match between two computer players. Matches with another `variation` take
-/// another course.
-pub(crate) fn duel_setup(
-    map: &str,
-    sides: &[DuelSide; 2],
-    variation: u32,
-) -> Result<MatchSetupSettings, String> {
+/// The rules of a match between two computer players.
+pub(crate) fn duel_setup(map: &str, sides: &[DuelSide; 2]) -> Result<MatchSetupSettings, String> {
     let map = skirmish_map(map).ok_or_else(|| format!("{map}: no such map"))?;
     let mut factions = Vec::new();
     let mut controllers = Vec::new();
@@ -102,11 +97,9 @@ pub(crate) fn duel_setup(
         }
     }
     let active_teams = vec![true, true];
-    let mut resources = STARTING_RESOURCES[STANDARD_STARTING_RESOURCES];
-    resources.ore += variation as i32 * 13;
     let settings = MatchSetupSettings {
         map_id: map.id,
-        starting_resources: resources,
+        starting_resources: STARTING_RESOURCES[STANDARD_STARTING_RESOURCES],
         visible_player: VisiblePlayer::all_players(Team::Player(0)),
         ai_difficulties: skirmish_ai_difficulties_from_controllers(&controllers),
         team_relations: skirmish_team_relations_from_team_ids(&active_teams, &[0, 1]),
@@ -123,14 +116,15 @@ pub(crate) fn duel_setup(
     Ok(settings)
 }
 
-/// Plays a match to its end or for `limit` seconds of game time.
+/// Plays a match to its end or for `limit` seconds of game time. With another `luck` the players
+/// have other tastes.
 pub fn run_duel(
     map: &str,
     sides: &[DuelSide; 2],
     limit: f32,
-    variation: u32,
+    luck: u32,
 ) -> Result<DuelResult, String> {
-    let settings = duel_setup(map, sides, variation)?;
+    let settings = duel_setup(map, sides)?;
     let mut app = build_game_app(GameAppMode::Headless);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
         1.0 / 20.0,
@@ -154,6 +148,7 @@ pub fn run_duel(
         .resource_mut::<NextState<AppScreen>>()
         .set(AppScreen::InMatch);
     app.update();
+    app.world_mut().resource_mut::<AiDirector>().luck = luck;
 
     let mut result = DuelResult::default();
     loop {

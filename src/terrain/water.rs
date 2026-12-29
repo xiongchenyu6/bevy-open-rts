@@ -73,20 +73,33 @@ fn tint(biome: Biome) -> WaterUniform {
     }
 }
 
-/// The part of a tile that lies over beds below the water level.
+/// The part of a tile that lies over beds below the water level. The colour of a corner says how
+/// deep the water is and how many metres away the shore; both are negative on land, so that the
+/// line between them is smooth.
 fn tile_mesh(spec: &TerrainSpec, corner: Vec2) -> Option<Mesh> {
     let cells = (TILE_M / TERRAIN_CELL_M) as i32;
     let row = cells + 1;
-    let place = |i: i32| corner + vec2((i % row) as f32, (i / row) as f32) * TERRAIN_CELL_M;
-    let depths = (0..row * row)
-        .map(|i| WATER_LEVEL - spec.sample(place(i)).height)
+    let place = |x: i32, z: i32| corner + vec2(x as f32, z as f32) * TERRAIN_CELL_M;
+    // One more on every side, for the slopes.
+    let wide = row + 2;
+    let samples = (0..wide * wide)
+        .map(|i| WATER_LEVEL - spec.sample(place(i % wide - 1, i / wide - 1)).height)
         .collect::<Vec<_>>();
+    let depth = |x: i32, z: i32| samples[((z + 1) * wide + x + 1) as usize];
+    let from_shore = |x: i32, z: i32| {
+        let slope = vec2(
+            depth(x + 1, z) - depth(x - 1, z),
+            depth(x, z + 1) - depth(x, z - 1),
+        );
+        let slope = slope.length() / (2.0 * TERRAIN_CELL_M);
+        (depth(x, z) / slope.max(0.04)).clamp(-2.0, 4.0)
+    };
     let mut indices = Vec::new();
     for z in 0..cells {
         for x in 0..cells {
             let a = z * row + x;
             let quad = [a, a + 1, a + row, a + row + 1];
-            if quad.iter().any(|i| depths[*i as usize] > -0.05) {
+            if quad.iter().any(|i| depth(i % row, i / row) > -0.05) {
                 indices.extend([a, a + row, a + row + 1, a, a + row + 1, a + 1].map(|i| i as u32));
             }
         }
@@ -96,13 +109,15 @@ fn tile_mesh(spec: &TerrainSpec, corner: Vec2) -> Option<Mesh> {
     }
     let positions = (0..row * row)
         .map(|i| {
-            let p = place(i);
+            let p = place(i % row, i / row);
             [p.x, WATER_LEVEL, p.y]
         })
         .collect::<Vec<_>>();
-    let colours = depths
-        .iter()
-        .map(|d| [d.max(0.0), 0.0, 0.0, 1.0])
+    let colours = (0..row * row)
+        .map(|i| {
+            let (x, z) = (i % row, i / row);
+            [depth(x, z), from_shore(x, z), 0.0, 1.0]
+        })
         .collect::<Vec<_>>();
     Some(
         Mesh::new(

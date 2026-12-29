@@ -29,6 +29,8 @@ pub(crate) enum Paint {
     Glow,
     /// The flash of a gun; the measure is its own number.
     Star,
+    /// One flame of a fire; the measure is its own number, red is its heat.
+    Tongue,
     /// A streak whose upper end is its head.
     Spark,
     /// A ring that runs outwards; the measure is its width as a share.
@@ -78,6 +80,7 @@ impl Paint {
             Self::Star => -14.0,
             Self::Canopy => -15.0,
             Self::Dash => -16.0,
+            Self::Tongue => -17.0,
         }
     }
 }

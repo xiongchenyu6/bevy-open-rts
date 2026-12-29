@@ -81,12 +81,12 @@ pub(super) fn decide(
         waited += LONGEST_WAIT * 2.0;
     }
     if waited >= 0.0
-        && worth(&reserve) >= skill.enough(mind.waves, waited)
+        && worth(&reserve) >= skill.enough(mind, waited)
         && reserve.len() >= skill.enough_units(waited)
         && threat(side).is_none()
     {
         let units = if skill.holds_back(mind.waves) {
-            worth_as_much(reserve, skill.next_wave(mind.waves), skill.band)
+            worth_as_much(reserve, skill.next_wave(mind), skill.band)
         } else {
             reserve
         };
@@ -272,7 +272,7 @@ fn start_attack(
     let staging = senses
         .grid
         .find_way(search, from, to, 1.2, &[])
-        .and_then(|way| before_the_end(from, &way, STAGING_M));
+        .and_then(|route| before_the_end(from, &route.points, STAGING_M));
     mind.waves += 1;
     mind.attack = Some(Attack {
         units: units.iter().map(|unit| unit.entity).collect(),

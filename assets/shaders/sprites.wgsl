@@ -36,6 +36,7 @@ const ARROW: i32 = 13;
 const STAR: i32 = 14;
 const CANOPY: i32 = 15;
 const DASH: i32 = 16;
+const TONGUE: i32 = 17;
 
 struct Painted {
     @builtin(position) position: vec4<f32>,
@@ -136,6 +137,21 @@ fn fragment(in: Painted) -> @location(0) vec4<f32> {
             let tongue = 0.42 + 0.58 * pow(abs(sin(a * 2.5 + measure * 6.3)), 3.0);
             let body = smoothstep(tongue, tongue * 0.25, r);
             return vec4(tint * strength * (body * body * 1.4 + 1.5 * exp(-r * r * 18.0)) * shown, 0.0);
+        }
+        case TONGUE: {
+            // One flame of a fire: broad at the foot, torn at the tip, its pattern always rising.
+            let y = p.y * 0.5 + 0.5;
+            let rise = globals.time * 1.5 + measure * 61.0;
+            let sway = (value_noise(vec2(measure * 23.0, y * 2.2 - rise)) - 0.5) * 1.2 * y
+                + (value_noise(vec2(measure * 71.0 + p.x * 1.5, y * 5.0 - rise * 2.4)) - 0.5) * 0.45;
+            let x = p.x + sway;
+            let wide = 0.92 * sqrt(min(y * 3.2, 1.0)) * pow(max(1.0 - y, 0.0), 0.62) + 1e-3;
+            let torn = value_noise(vec2(x * 2.2 + measure * 47.0, y * 1.8 - rise * 1.6)) * 0.6
+                + value_noise(vec2(x * 5.2 + measure * 11.0, y * 4.0 - rise * 3.0)) * 0.4;
+            let cut = 1.0 - abs(x) / wide - (1.0 - torn) * (0.35 + 1.25 * y);
+            let body = smoothstep(-0.12, 0.45, cut) * smoothstep(1.0, 0.8, abs(p.x));
+            let heat = body * (0.3 + 1.25 * clamp(cut + 0.1, 0.0, 1.0)) * (1.2 - 0.75 * y);
+            return vec4(fire(heat * tint.x), body * 0.45) * strength * shown;
         }
         case SPARK: {
             let along = p.y * 0.5 + 0.5;

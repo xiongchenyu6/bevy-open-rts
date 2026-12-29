@@ -8,6 +8,8 @@ pub(super) enum Speck {
     Film((f32, f32)),
     /// Goes round from a frame of its own.
     Flame(f32),
+    /// Stands upright in a fire.
+    Tongue(f32),
     Glow(f32),
     Star(f32),
     /// Seconds of its way that it is long.
@@ -176,6 +178,13 @@ impl Particle {
                 let (first, count) = films::FLAME;
                 let frame = first + (own * count + self.age * 22.0).rem_euclid(count);
                 flat(Paint::Film(frame), self.heat)
+            }
+            Speck::Tongue(own) => {
+                let (right, up) = sprites.facing(vec2(0.75, 1.0) * half, self.turn);
+                let colour = Vec3::splat(self.heat).extend(colour.w);
+                Quad::new(Paint::Tongue, self.at, right, up, colour)
+                    .with_measure(own)
+                    .above(self.ground)
             }
             Speck::Glow(middle) => flat(Paint::Glow, middle),
             Speck::Star(own) => flat(Paint::Star, own),

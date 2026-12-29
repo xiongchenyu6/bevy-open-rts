@@ -78,6 +78,8 @@ pub(crate) struct Way {
     order: MoveOrder,
     points: Vec<Vec3>,
     next: usize,
+    /// So many of the first points lead out of a hole.
+    tight: usize,
     /// Version of the grid it was found on.
     grid: u64,
     /// How often it was changed because somebody stood in the way.
@@ -233,13 +235,14 @@ pub(crate) fn plan_ways(
             target: order.target,
             within: order.within,
         };
-        let points = grid
+        let route = grid
             .find_way(&mut search, here, to, body.half_width(), &others)
-            .unwrap_or_else(|| vec![order.target.at]);
+            .unwrap_or_else(|| Route::straight(order.target.at));
         commands.entity(entity).try_insert(Way {
             order: *order,
-            points,
+            points: route.points,
             next: 0,
+            tight: route.tight,
             grid: grid.version,
             detours: way.filter(|_| blocked).map_or(0, |way| way.detours + 1),
         });
@@ -268,6 +271,7 @@ struct Body {
     order: Option<MoveOrder>,
     points: Vec<Vec2>,
     next: usize,
+    tight: usize,
     face: Option<Vec2>,
     done: bool,
     /// The place outside of the gate it is coming out of.
@@ -287,6 +291,15 @@ impl Body {
     fn ends(&self) -> [Vec2; 2] {
         let reach = self.heading * self.footprint.spine();
         [self.at + reach, self.at - reach]
+    }
+
+    /// Its middle keeps this much room to walls, give or take a little.
+    fn girth(&self) -> f32 {
+        if self.next < self.tight {
+            SQUEEZE_M
+        } else {
+            self.footprint.half_width()
+        }
     }
 
     fn is_going(&self) -> bool {
@@ -496,7 +509,7 @@ fn keep_ends_clear(grid: &NavGrid, body: &mut Body, dt: f32) {
     if body.footprint.spine() <= 0.0 {
         return;
     }
-    let radius = body.footprint.half_width();
+    let radius = body.girth();
     let pace = ENDS_PUSH_MPS + body.motion.velocity.length();
     for end in body.ends() {
         let lacking = radius * WALL_SHARE - grid.room_at(end);
@@ -571,7 +584,7 @@ fn advance(
         } else if body.gate.is_some() {
             from + step
         } else {
-            step_beside_walls(grid, from, step, body.footprint.half_width())
+            step_beside_walls(grid, from, step, body.girth())
         };
         if !body.air && body.at.distance(from) < step.length() * 0.5 {
             body.motion.velocity *= 0.5;
@@ -813,6 +826,7 @@ pub(crate) fn move_units(
                 let speed = motion.pace.map_or(unit.speed, |pace| pace.min(unit.speed));
                 let disabled = emp.is_some_and(|emp| emp.remaining > 0.0);
                 let haste = haste.map_or(1.0, |haste| haste.speed_multiplier);
+                let way_out = way.map_or(0, |way| way.tight.saturating_sub(way.next));
                 Body {
                     entity,
                     team: *team,
@@ -837,6 +851,7 @@ pub(crate) fn move_units(
                             .collect()
                     }),
                     next: 0,
+                    tight: way_out,
                     face: face.map(|face| face.0).filter(|_| !disabled),
                     done: false,
                     gate: gate.map(|gate| gate.to.xz()),

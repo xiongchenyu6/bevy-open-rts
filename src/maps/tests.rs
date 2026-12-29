@@ -33,6 +33,7 @@ impl Battlefield {
         };
         self.grid
             .find_way(&mut NavSearch::default(), from, to, radius, &[])
+            .map(|route| route.points)
     }
 }
 

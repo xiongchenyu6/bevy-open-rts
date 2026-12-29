@@ -21,7 +21,7 @@ Cloudflare Workers (a directory object and one hibernating object per room,
 found by `(game_id, game_protocol, room_code)`:
 
 - `game_id` is the name of the game, `build_id` the exact build: another build is turned away before the connection;
-- `session_protocol` is the version of the service, `game_protocol` that of the game's packets, now 6.
+- `session_protocol` is the version of the service, `game_protocol` that of the game's packets, now 7.
 
 ```text
 GET  /healthz  /readyz  /metrics
@@ -34,7 +34,7 @@ wss  /v1/signal/{game_id}/{game_protocol}/{room_code}?name=…&role=host|player|
 
 ```sh
 curl -sS http://127.0.0.1:3536/v1/rooms -H 'content-type: application/json' -d '{
-  "game_id": "bevy-open-rts", "build_id": "0.1.0+git.abcdef0", "session_protocol": 1, "game_protocol": 6,
+  "game_id": "bevy-open-rts", "build_id": "0.1.0+git.abcdef0", "session_protocol": 1, "game_protocol": 7,
   "max_peers": 8, "visibility": "public", "metadata": {"map": "four_corners"}
 }'
 ```

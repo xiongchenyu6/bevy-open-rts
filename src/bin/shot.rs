@@ -8,7 +8,7 @@
 //!   shot battle <map[@weather]> <dir> <WxH> <side> <side> <moment>...
 //!       two computer players (sides like `duel`); a moment is second[+seconds][:distance[:x,z]]:
 //!       a picture at this second, or a film of so many seconds; without a place it looks at the
-//!       fight that is going on, or waits for the next one
+//!       battle that is going on, or waits for the next one
 //!   shot play <map|menu> <dir> <WxH> <step>...
 //!       plays like a person, against a computer on this map or from the main menu. Steps:
 //!       wait=<seconds> skip=<seconds> (undrawn and quicker; when the match is over it goes on
@@ -20,7 +20,8 @@
 //!       point=x,y click=x,y order=x,y (right button) frame=x,y,x,y tap=x,y swipe=x,y,x,y
 //!       hold=<x,y or name> lift=<x,y or name> (a finger that stays) key=<KeyCode> wheel=<lines>
 //!       look=x,z,distance see=<name of an own unit or building> site=x,z (looks at the best place
-//!       around there for the building in the hand) reveal; places in parts of the screen, 0..1
+//!       around there for the building in the hand) reveal unit=<id>,<side>,<x>,<z> (puts a unit
+//!       on the battlefield); places in parts of the screen, 0..1
 #![cfg_attr(target_arch = "wasm32", no_main)]
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -121,7 +122,7 @@ fn battle(
     let [first, second] = sides;
     let mut app = open(size)?;
     let (name, weather) = map.split_once('@').unwrap_or((map, ""));
-    shot_start_duel(&mut app, name, &[first?, second?], 0)?;
+    shot_start_duel(&mut app, name, &[first?, second?])?;
     wait_for(&mut app, "the battle", shot_match_runs)?;
     if !weather.is_empty() {
         shot_set_weather(&mut app, weather)?;
@@ -331,6 +332,11 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
                 run(&mut app, 3);
             }
             "reveal" => shot_reveal(&mut app),
+            "unit" => {
+                let (id, at) = how.split_once(',').ok_or(format!("{step}: no place"))?;
+                let [side, x, z] = numbers(at)?;
+                shot_add_unit(&mut app, id, side as usize, Vec2::new(x, z))?;
+            }
             _ => return Err(format!("{step}: no such step")),
         }
     }

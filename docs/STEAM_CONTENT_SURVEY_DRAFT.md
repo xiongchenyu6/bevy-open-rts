@@ -18,7 +18,7 @@ Not submitted. Steam asks what in the game was made with generative AI, before r
 
 ## Mature content
 
-> Stylised war between machines and armoured soldiers: gunfire, explosions, wrecks. Soldiers fall down when they are hit.
+> Stylized war between machines and armored soldiers: gunfire, explosions, wrecks. Soldiers fall down when they are hit.
 > There is no blood, no nudity, no gambling, no drugs and no strong language.
 
 Watch a whole campaign before answering; ratings in single countries have not been looked at.

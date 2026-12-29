@@ -164,7 +164,7 @@ pub(crate) fn apply_loaded_save(world: &mut World) {
     if let Some((_, fired)) = save.mission {
         world.resource_mut::<MissionTriggerState>().fired = fired;
     }
-    *world.resource_mut::<AiDirector>() = AiDirector::with_waves(&save.ai_waves);
+    world.resource_mut::<AiDirector>().recall(&save.ai_waves);
     *world.resource_mut::<WeatherState>() = save.weather;
     world.resource_mut::<FogOfWar>().explored = cells_from_runs(&save.explored);
     let known = world

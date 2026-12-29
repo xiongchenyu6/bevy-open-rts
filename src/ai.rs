@@ -168,8 +168,9 @@ const SMALLEST_WAVE: f32 = 700.0;
 
 impl Skill {
     /// What the next attack should cost.
-    fn next_wave(&self, waves: u32) -> f32 {
-        (self.first_wave * self.growth.powi(waves as i32)).min(self.largest_wave)
+    fn next_wave(&self, mind: &Mind) -> f32 {
+        let grown = self.first_wave * self.growth.powi(mind.waves as i32);
+        grown.min(self.largest_wave) * mind.taste.patience
     }
 
     /// Whether the next attack costs no more than planned.
@@ -179,11 +180,11 @@ impl Skill {
 
     /// What an army has to be worth to go, when it has been ready to go for some seconds: always
     /// less, in the end whoever is left, so that no match comes to a standstill.
-    fn enough(&self, waves: u32, waited: f32) -> f32 {
+    fn enough(&self, mind: &Mind, waited: f32) -> f32 {
         if waited > LONGEST_WAIT * 2.0 {
             return 1.0;
         }
-        (self.next_wave(waves) * (1.0 - waited / LONGEST_WAIT)).max(SMALLEST_WAVE)
+        (self.next_wave(mind) * (1.0 - waited / LONGEST_WAIT)).max(SMALLEST_WAVE)
     }
 
     /// How many have to go together after that time.
@@ -265,14 +266,61 @@ pub(crate) fn ai_controlled_teams<'a>(
         .filter(move |team| team_is_ai_controlled(*team, controlled_team, setup))
 }
 
+/// What a computer player is like in this match, so that no two matches go the same way.
+#[derive(Clone, Copy, Debug)]
+struct Taste {
+    /// It attacks early with less, or late with more.
+    patience: f32,
+    seed: u32,
+}
+
+impl Default for Taste {
+    fn default() -> Self {
+        Self {
+            patience: 1.0,
+            seed: 0,
+        }
+    }
+}
+
+impl Taste {
+    fn new(luck: u32, player: usize) -> Self {
+        let seed = luck.wrapping_mul(97).wrapping_add(player as u32);
+        Self {
+            patience: 0.8 + 0.45 * roll(seed),
+            seed,
+        }
+    }
+
+    /// How much more or less than usual it makes of a kind of unit.
+    fn liking(&self, id: &str) -> f32 {
+        let start = self.seed ^ 0x5bd1_e995;
+        let seed = id
+            .bytes()
+            .fold(start, |sum, byte| sum.wrapping_mul(31) ^ byte as u32);
+        0.6 + 0.8 * roll(seed)
+    }
+}
+
+/// A number between 0 and 1 for every seed.
+fn roll(seed: u32) -> f32 {
+    let mut n = seed.wrapping_add(0x9e37_79b9);
+    n = (n ^ (n >> 16)).wrapping_mul(0x85eb_ca6b);
+    n = (n ^ (n >> 13)).wrapping_mul(0xc2b2_ae35);
+    ((n ^ (n >> 16)) >> 8) as f32 / 16_777_216.0
+}
+
 /// What computer players remember, one for each team.
 #[derive(Resource, Default)]
 pub(crate) struct AiDirector {
     minds: Vec<Mind>,
+    /// Decides about their tastes.
+    pub(crate) luck: u32,
 }
 
 #[derive(Default)]
 struct Mind {
+    taste: Taste,
     next_round: f32,
     /// Attacks it has sent out so far.
     waves: u32,
@@ -308,20 +356,22 @@ impl AiDirector {
         })
     }
 
-    pub(crate) fn with_waves(waves: &[u32]) -> Self {
+    /// Puts back what a saved match has kept.
+    pub(crate) fn recall(&mut self, waves: &[u32]) {
         let minds = waves.iter().map(|waves| Mind {
             waves: *waves,
             ..default()
         });
-        Self {
-            minds: minds.collect(),
-        }
+        self.minds = minds.collect();
     }
 }
 
-/// Every match starts with an empty head. A loaded one puts back what it knew afterwards.
-pub(crate) fn reset_ai_director(mut director: ResMut<AiDirector>) {
-    *director = AiDirector::default();
+/// Every match starts with an empty head and another taste.
+pub(crate) fn reset_ai_director(time: Res<Time<Real>>, mut director: ResMut<AiDirector>) {
+    *director = AiDirector {
+        luck: time.elapsed().subsec_micros(),
+        ..default()
+    };
 }
 
 /// Lets every computer player think when it is its turn.
@@ -346,7 +396,9 @@ pub(crate) fn ai_director(
                 ..default()
             });
         }
+        let taste = Taste::new(director.luck, index);
         let mind = &mut director.minds[index];
+        mind.taste = taste;
         mind.next_round -= time.delta_secs();
         if mind.next_round > 0.0 {
             continue;

@@ -16,6 +16,12 @@ const BODY_SIZES: [f32; 3] = [0.4, 1.0, 1.25];
 /// Ways keep this much more distance from walls where there is space.
 const COMFORT_M: f32 = 0.7;
 const DISCOMFORT_COST: f32 = 0.4;
+/// Fewer connected cells than this are a hole between things and no place to be.
+const HOLE_CELLS: usize = 40;
+/// Who is in such a hole squeezes out where its middle has this much room, but rather where there
+/// is more.
+pub(crate) const SQUEEZE_M: f32 = 0.35;
+const SQUEEZE_COST: f32 = 8.0;
 
 type Cell = (i32, i32);
 
@@ -31,7 +37,7 @@ pub(crate) struct NavGrid {
     terrain: Vec<f32>,
     /// The same with buildings and deposits. Bodies go by this.
     room: Vec<f32>,
-    /// For each body size: cells with the same number are connected, 0 is too narrow.
+    /// For each body size: cells with the same number are connected, 0 is too narrow or a hole.
     regions: [Vec<u16>; 3],
 }
 
@@ -53,6 +59,22 @@ pub(crate) struct Destination {
     pub(crate) target: Plot,
     /// It is enough to come this close to the outline. 0: exactly to its middle.
     pub(crate) within: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Route {
+    pub(crate) points: Vec<Vec3>,
+    /// So many of the first points lead out of a hole. The body has to squeeze through.
+    pub(crate) tight: usize,
+}
+
+impl Route {
+    pub(crate) fn straight(to: Vec3) -> Self {
+        Self {
+            points: vec![to],
+            tight: 0,
+        }
+    }
 }
 
 fn size_class(radius: f32) -> usize {
@@ -134,9 +156,11 @@ impl NavGrid {
     }
 
     fn find_regions(&self, size: f32) -> Vec<u16> {
+        const HOLE: u16 = u16::MAX;
         let mut regions = vec![0u16; self.room.len()];
         let mut count = 0;
         let mut open = VecDeque::new();
+        let mut cells = Vec::new();
         for start in 0..self.room.len() {
             if regions[start] != 0 || self.room[start] < size {
                 continue;
@@ -144,7 +168,9 @@ impl NavGrid {
             count += 1;
             regions[start] = count;
             open.push_back(start as i32);
+            cells.clear();
             while let Some(index) = open.pop_front() {
+                cells.push(index as usize);
                 let (x, z) = (index % self.width, index / self.width);
                 for (nx, nz) in [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)] {
                     if nx < 0 || nz < 0 || nx >= self.width || nz >= self.depth {
@@ -156,6 +182,17 @@ impl NavGrid {
                         open.push_back(next as i32);
                     }
                 }
+            }
+            if cells.len() < HOLE_CELLS {
+                count -= 1;
+                for cell in &cells {
+                    regions[*cell] = HOLE;
+                }
+            }
+        }
+        for region in &mut regions {
+            if *region == HOLE {
+                *region = 0;
             }
         }
         regions
@@ -297,6 +334,20 @@ impl NavGrid {
         .map_or(place, |cell| self.cell_centre(cell).with_y(place.y))
     }
 
+    /// The cells from the one where a body stands to the nearest place for a body of its size. Only
+    /// its own one if that is a place already.
+    fn way_out(&self, search: &mut NavSearch, from: Cell, class: usize) -> Option<Vec<Cell>> {
+        let is_place = |cell: Cell| self.region_of(class, cell) != 0;
+        let open = |cell: Cell| self.room_of(cell) >= SQUEEZE_M;
+        let toll = |room: f32| 1.0 + SQUEEZE_COST * (BODY_SIZES[class] - room).max(0.0);
+        let mut cells = self.search(search, from, open, |_| 0.0, is_place, toll)?;
+        if is_place(*cells.last()?) {
+            return Some(cells.split_off(usize::from(cells.len() > 1)));
+        }
+        // It stands inside of something.
+        self.nearest_cell(from, 12, is_place).map(|cell| vec![cell])
+    }
+
     /// The way of a body to a destination, or to the closest place it can reach. `others` are
     /// bodies to go round. None if it stands where it cannot get out.
     pub(crate) fn find_way(
@@ -306,19 +357,20 @@ impl NavGrid {
         to: Destination,
         radius: f32,
         others: &[Plot],
-    ) -> Option<Vec<Vec3>> {
+    ) -> Option<Route> {
         let place = to.target.at;
         if self.room.is_empty() {
-            return Some(vec![place]);
+            return Some(Route::straight(place));
         }
         let class = size_class(radius);
         let size = BODY_SIZES[class];
         if others.is_empty() && to.within <= 0.0 && self.is_straight(from, place, size) {
-            return Some(vec![place]);
+            return Some(Route::straight(place));
         }
-        let start = self.nearest_cell(self.cell_of(from), 12, |cell| {
-            self.region_of(class, cell) != 0
-        })?;
+        let mut cells = self.way_out(search, self.cell_of(from), class)?;
+        let start = cells.pop()?;
+        // So many cells of the way still belong to the hole.
+        let out = cells.len();
         let region = self.region_of(class, start);
         let goal = self.cell_of(place);
         let near_enough = |cell: Cell| to.target.gap(self.cell_centre(cell)) <= to.within - 0.05;
@@ -360,13 +412,15 @@ impl NavGrid {
                     .iter()
                     .all(|other| other.gap(self.cell_centre(cell)) >= radius)
         };
-        let cells = self.search(search, start, open, left, done, size)?;
+        let toll = |room: f32| 1.0 + DISCOMFORT_COST * f32::from(room < size + COMFORT_M);
+        cells.extend(self.search(search, start, open, left, done, toll)?);
 
         let points = cells
             .iter()
             .map(|cell| self.cell_centre(*cell))
             .collect::<Vec<_>>();
         let mut way: Vec<Vec3> = Vec::new();
+        let mut tight = 0;
         let mut anchor = from;
         let mut i = 0;
         while i < points.len() {
@@ -380,8 +434,12 @@ impl NavGrid {
             while next + 1 < points.len() && clear(points[next + 1]) {
                 next += 1;
             }
+            let squeezes = next <= out && !self.is_straight(anchor, points[next], size);
             anchor = points[next];
             way.push(anchor);
+            if squeezes {
+                tight = way.len();
+            }
             i = next + 1;
         }
         // The exact place instead of the middle of its cell.
@@ -392,9 +450,10 @@ impl NavGrid {
         {
             *last = place;
         }
-        Some(way)
+        Some(Route { points: way, tight })
     }
 
+    /// `toll`: the price of a cell with so much room.
     fn search(
         &self,
         memory: &mut NavSearch,
@@ -402,7 +461,7 @@ impl NavGrid {
         open: impl Fn(Cell) -> bool,
         left: impl Fn(Cell) -> f32,
         done: impl Fn(Cell) -> bool,
-        size: f32,
+        toll: impl Fn(f32) -> f32,
     ) -> Option<Vec<Cell>> {
         let index = |cell: Cell| (cell.1 * self.width + cell.0) as usize;
         let key = |cost: f32| -((cost * 1024.0) as i64);
@@ -447,8 +506,7 @@ impl NavGrid {
                         continue;
                     }
                     let length = if dx != 0 && dz != 0 { 1.414 } else { 1.0 };
-                    let tight = self.room[index(next)] < size + COMFORT_M;
-                    let total = cost + length * if tight { 1.0 + DISCOMFORT_COST } else { 1.0 };
+                    let total = cost + length * toll(self.room[index(next)]);
                     let i = index(next);
                     if memory.seen[i] == memory.round && memory.cost[i] <= total {
                         continue;
@@ -539,8 +597,10 @@ mod tests {
 
     fn way_to(grid: &NavGrid, from: Vec3, target: Plot, within: f32, radius: f32) -> Vec<Vec3> {
         let to = Destination { target, within };
-        grid.find_way(&mut NavSearch::default(), from, to, radius, &[])
-            .expect("a way")
+        let route = grid.find_way(&mut NavSearch::default(), from, to, radius, &[]);
+        let route = route.expect("a way");
+        assert_eq!(route.tight, 0, "there is room everywhere");
+        route.points
     }
 
     fn assert_clear(grid: &NavGrid, from: Vec3, way: &[Vec3], radius: f32) {
@@ -600,6 +660,39 @@ mod tests {
         let tank = way(&grid, south, north, 0.0, 0.98);
         assert_clear(&grid, south, &tank, 0.98);
         assert!(tank.last().unwrap().z > 0.0, "it stops on its own side");
+    }
+
+    #[test]
+    fn a_way_leads_out_of_a_hole_between_buildings() {
+        // Four buildings around a place. Beside the small one there is a narrow gap.
+        let walls = [
+            square(-4.4, 0.0, 2.5, 0.0),
+            square(0.0, -4.4, 2.5, 0.0),
+            square(0.0, 4.4, 2.5, 0.0),
+            square(4.5, 0.0, 1.0, 0.0),
+        ];
+        let grid = plain(&walls);
+        let goal = at(14.0, 1.0);
+        assert!(grid.fits(at(0.0, 0.0), 0.95));
+        assert!(
+            !grid.connects(at(0.0, 0.0), goal, 0.95),
+            "a hole is no place"
+        );
+        let to = Destination {
+            target: Plot::point(goal),
+            within: 0.0,
+        };
+        let route = grid.find_way(&mut NavSearch::default(), at(0.0, 0.0), to, 0.95, &[]);
+        let Route { points, tight } = route.expect("a way");
+        assert_eq!(*points.last().unwrap(), goal);
+        assert!(tight > 0 && tight < points.len());
+        assert_clear(&grid, points[tight], &points[tight + 1..], 0.95);
+        let mut before = at(0.0, 0.0);
+        for point in &points[..tight] {
+            let room = walls.iter().map(|wall| wall.gap_to_way(before, *point));
+            assert!(room.fold(f32::MAX, f32::min) > 0.3, "through a wall");
+            before = *point;
+        }
     }
 
     #[test]

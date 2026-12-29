@@ -122,13 +122,8 @@ pub fn shot_start_match(app: &mut App, map: &str) -> Result<(), String> {
 }
 
 /// Starts a match of two computer players that is seen from above, without fog.
-pub fn shot_start_duel(
-    app: &mut App,
-    map: &str,
-    sides: &[DuelSide; 2],
-    variation: u32,
-) -> Result<(), String> {
-    let settings = crate::duel::duel_setup(map, sides, variation)?;
+pub fn shot_start_duel(app: &mut App, map: &str, sides: &[DuelSide; 2]) -> Result<(), String> {
+    let settings = crate::duel::duel_setup(map, sides)?;
     app.insert_resource(settings);
     app.world_mut().resource_mut::<Preferences>().first_steps = false;
     app.world_mut()
@@ -167,21 +162,38 @@ fn note_hits(time: Res<Time>, mut struck: MessageReader<Struck>, mut hits: ResMu
     }
 }
 
-/// Puts the camera over the place where most of the last hits landed. False when it is quiet.
+/// Puts the camera over the place where most of the last hits landed, when two armies are at it.
+/// False when there is no such place.
 pub fn shot_look_at_fight(app: &mut App, distance: f32) -> bool {
-    let hits = app
-        .world()
-        .resource::<Hits>()
-        .0
-        .iter()
-        .map(|hit| hit.0)
-        .collect::<Vec<_>>();
-    let near = |at: &Vec3| {
-        hits.iter()
-            .filter(|other| xz_distance(**other, *at) < 6.0)
-            .count()
+    let world = app.world_mut();
+    let mut armed = world.query::<(&Unit, &Team, &Transform)>();
+    let armed = armed.iter(world).filter_map(|(unit, team, transform)| {
+        registry::entity(unit.id)?.weapon?;
+        Some((*team, transform.translation))
+    });
+    let armed = armed.collect::<Vec<_>>();
+    let hits = world.resource::<Hits>().0.iter().map(|hit| hit.0);
+    let hits = hits.collect::<Vec<_>>();
+    let is_battle = |at: &Vec3| {
+        let near = armed
+            .iter()
+            .filter(|(_, place)| xz_distance(*place, *at) < 14.0);
+        let sides = near.map(|(team, _)| *team).collect::<Vec<_>>();
+        let strongest = sides
+            .iter()
+            .map(|side| sides.iter().filter(|team| *team == side).count());
+        let strongest = strongest.max().unwrap_or(0);
+        sides.len() >= 11 && sides.len() - strongest >= 3
     };
-    let Some(at) = hits.iter().max_by_key(|at| near(at)) else {
+    let near = |at: &Vec3| {
+        let near = hits.iter().filter(|other| xz_distance(**other, *at) < 6.0);
+        near.count()
+    };
+    let Some(at) = hits
+        .iter()
+        .filter(|at| is_battle(at))
+        .max_by_key(|at| near(at))
+    else {
         return false;
     };
     shot_look(app, at.x, at.z, distance);
@@ -409,6 +421,31 @@ pub fn shot_state(app: &mut App) -> String {
 /// Lifts the fog of war.
 pub fn shot_reveal(app: &mut App) {
     app.insert_resource(VisiblePlayer::all_players(OWN));
+}
+
+/// Puts a unit of a side on the battlefield, for a staged picture.
+pub fn shot_add_unit(app: &mut App, id: &str, side: usize, place: Vec2) -> Result<(), String> {
+    let def = registry::entity(id).ok_or_else(|| format!("{id}: no such unit"))?;
+    let spawn = |In((id, team, place)): In<(&'static str, Team, Vec3)>,
+                 mut commands: Commands,
+                 mut next_id: ResMut<NextSpawnId>,
+                 factions: Res<PlayerFactions>| {
+        let faction = factions.faction(team);
+        spawn_unit(
+            &mut commands,
+            &mut next_id,
+            id,
+            team,
+            faction,
+            place,
+            0,
+            OWN,
+        );
+    };
+    let place = Vec3::new(place.x, 0.0, place.y);
+    app.world_mut()
+        .run_system_cached_with(spawn, (def.id, Team::Player(side), place))
+        .map_err(|error| error.to_string())
 }
 
 /// Leaves only the battlefield on the picture.

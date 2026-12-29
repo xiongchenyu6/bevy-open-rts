@@ -1,4 +1,5 @@
-// Standing water, or lava on the ash maps. The vertex colour carries the depth of the bed.
+// Standing water, or lava on the ash maps. The vertex colour carries the depth of the bed and the
+// metres to the shore.
 #import bevy_pbr::{
     forward_io::VertexOutput,
     mesh_view_bindings::{globals, lights, view},
@@ -58,9 +59,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let p = in.world_position.xyz;
     let t = globals.time;
 #ifdef VERTEX_COLORS
-    let depth = in.color.r;
+    let depth = max(in.color.r, 0.0);
+    let from_shore = in.color.g;
 #else
     let depth = 1.0;
+    let from_shore = 4.0;
 #endif
     var pbr = pbr_input_from_vertex_output(in, is_front, false);
 
@@ -90,8 +93,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let slope = vec2(swell(p.xz + vec2(e, 0.0), t) - here, swell(p.xz + vec2(0.0, e), t) - here) / e;
     pbr.N = normalize(vec3(-slope.x * 0.20, 1.0, -slope.y * 0.20));
     let murk = 1.0 - exp(-depth * 1.9);
-    let edge = depth + (here - 0.5) * 0.10;
-    let line = smoothstep(0.01, 0.03, edge) * smoothstep(0.10 + 0.03 * sin(t * 0.9 + p.x * 0.7 + p.z * 0.5), 0.04, edge);
+    let edge = from_shore + (here - 0.5) * 0.30;
+    let line = smoothstep(0.02, 0.09, edge) * smoothstep(0.34 + 0.09 * sin(t * 0.9 + p.x * 0.7 + p.z * 0.5), 0.12, edge);
     let foam = line * smoothstep(0.35, 0.65, value_noise(p.xz * 6.0 + t * 0.25)) * 0.8;
     pbr.material.base_color = vec4(mix(mix(water.shallow.rgb, water.deep.rgb, murk), vec3(0.75), foam), 1.0);
     pbr.material.perceptual_roughness = mix(0.09, 0.7, foam);
