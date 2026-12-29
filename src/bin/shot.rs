@@ -11,13 +11,16 @@
 //!       fight that is going on, or waits for the next one
 //!   shot play <map|menu> <dir> <WxH> <step>...
 //!       plays like a person, against a computer on this map or from the main menu. Steps:
-//!       wait=<seconds> skip=<seconds> (undrawn, quicker) end=<seconds> (until the match is over)
+//!       wait=<seconds> skip=<seconds> (undrawn and quicker; when the match is over it goes on
+//!       after the step `end`, if there is one)
 //!       snap=<name> film=<name>,<seconds> press=<name of a control> try=<name> (press it if it
 //!       is there) touch=<name> (with a finger) rest=<name> (keep the pointer there)
-//!       until=<name> (waits for a control that comes from the net)
+//!       until=<name> (waits for a control that comes from the net) pace=<frames> (measures how
+//!       long a frame takes, with and without the picture)
 //!       point=x,y click=x,y order=x,y (right button) frame=x,y,x,y tap=x,y swipe=x,y,x,y
 //!       hold=<x,y or name> lift=<x,y or name> (a finger that stays) key=<KeyCode> wheel=<lines>
-//!       look=x,z,distance reveal; places in parts of the screen, 0..1
+//!       look=x,z,distance see=<name of an own unit or building> site=x,z (looks at the best place
+//!       around there for the building in the hand) reveal; places in parts of the screen, 0..1
 #![cfg_attr(target_arch = "wasm32", no_main)]
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -55,6 +58,7 @@ fn main() -> std::process::ExitCode {
         ["play", map, dir, size, steps @ ..] => play(map, Path::new(dir), size, steps),
         _ => Err("usage: see the head of src/bin/shot.rs".into()),
     };
+    finish_tasks();
     match outcome {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
@@ -166,7 +170,10 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
     }
     let [width, height] = numbers(&size.replace('x', ","))?;
     let screen = Vec2::new(width, height);
-    for step in steps {
+    let end = steps.iter().position(|step| *step == "end").unwrap_or(0);
+    let mut next = 0;
+    while let Some(step) = steps.get(next) {
+        next += 1;
         let (what, how) = step.split_once('=').unwrap_or((step, ""));
         let place = |how: &str| numbers(how).map(|[x, y]| Vec2::new(x, y) * screen);
         let button = |what: &str| match what {
@@ -178,18 +185,37 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
                 let [seconds] = numbers(how)?;
                 run(&mut app, (seconds * 30.0) as usize);
             }
-            "skip" | "end" => {
+            "skip" => {
                 let [seconds] = numbers(how)?;
                 let until = shot_clock(&app) + seconds;
                 shot_draw(&mut app, false);
-                while shot_clock(&app) < until && !(what == "end" && shot_match_is_over(&app)) {
+                while shot_clock(&app) < until && !shot_match_is_over(&app) {
                     app.update();
                 }
-                println!("{what}: {:.0} s of the match", shot_clock(&app));
+                println!("skip: {}", shot_state(&mut app));
+                if shot_match_is_over(&app) {
+                    next = next.max(end);
+                }
                 shot_draw(&mut app, true);
                 run(&mut app, 8);
             }
+            "end" => {}
             "snap" => save(&mut app, dir.join(format!("{how}.png")))?,
+            "pace" => {
+                let [frames] = numbers(how)?;
+                let mut measure = |is_drawn: bool| -> Outcome<f32> {
+                    shot_draw(&mut app, is_drawn);
+                    // A saved picture is behind everything that the card had to do.
+                    save(&mut app, dir.join("pace.png"))?;
+                    let begin = Instant::now();
+                    run(&mut app, frames as usize);
+                    save(&mut app, dir.join("pace.png"))?;
+                    Ok(begin.elapsed().as_secs_f32() * 1000.0 / frames)
+                };
+                let (without, with) = (measure(false)?, measure(true)?);
+                let state = shot_state(&mut app);
+                println!("pace: {with:.1} ms a frame, {without:.1} without the picture; {state}");
+            }
             "film" => {
                 let (name, seconds) = how.split_once(',').ok_or("film=<name>,<seconds>")?;
                 let [seconds] = numbers(seconds)?;
@@ -288,6 +314,20 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
             "look" => {
                 let [x, z, distance] = numbers(how)?;
                 shot_look(&mut app, x, z, distance);
+                run(&mut app, 3);
+            }
+            "see" => match shot_find_own(&mut app, how) {
+                Some(place) => {
+                    shot_look(&mut app, place.x, place.z, 26.0);
+                    run(&mut app, 3);
+                }
+                None => println!("{step}: there is none"),
+            },
+            "site" => {
+                let [x, z] = numbers(how)?;
+                let site = shot_find_site(&mut app, x, z).ok_or(format!("{step}: no place"))?;
+                println!("site: {},{}", site.x, site.z);
+                shot_look(&mut app, site.x, site.z, 26.0);
                 run(&mut app, 3);
             }
             "reveal" => shot_reveal(&mut app),

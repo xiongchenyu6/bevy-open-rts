@@ -7,8 +7,10 @@ use registry::{Armour, WeaponKind};
 
 use crate::*;
 
+mod help;
 mod support;
 mod veterancy;
+pub(crate) use help::help_friends;
 pub(crate) use support::*;
 pub(crate) use veterancy::*;
 
@@ -107,8 +109,16 @@ pub(crate) struct Aim {
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct AttackOrder {
     pub(crate) target: Entity,
-    /// Where the unit stood when it picked the target itself.
-    pub(crate) post: Option<Vec3>,
+    /// Only for a target that the unit picked itself.
+    pub(crate) post: Option<Post>,
+}
+
+/// Where a unit comes back to after a fight.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Post {
+    at: Vec3,
+    /// It goes so far away from there, and as far as its gun reaches.
+    leash: f32,
 }
 
 impl AttackOrder {
@@ -116,10 +126,15 @@ impl AttackOrder {
         Self { target, post: None }
     }
 
-    pub(crate) fn picked(target: Entity, post: Vec3) -> Self {
+    pub(crate) fn picked(target: Entity, here: Vec3) -> Self {
+        Self::from_post(target, here, LEASH_M)
+    }
+
+    /// Goes no further than `leash` from a place, and as far as its gun reaches.
+    fn from_post(target: Entity, at: Vec3, leash: f32) -> Self {
         Self {
             target,
-            post: Some(post),
+            post: Some(Post { at, leash }),
         }
     }
 }
@@ -338,13 +353,18 @@ impl Targets<'_> {
     /// others see.
     fn is_noticed(&self, gunner: &Gunner, target: &TargetSnapshot) -> bool {
         if gunner.weapon.kind == WeaponKind::Mortar {
-            self.eyes.iter().any(|eye| {
-                self.relations.are_allied(gunner.team, eye.team)
-                    && eye.sees(target.middle(), target.is_in_air(), self.field)
-            })
+            self.is_seen_by(gunner.team, target)
         } else {
             gunner.has_line_to(target.middle(), target.is_in_air(), self.field)
         }
+    }
+
+    /// Whether a team or its allies see a target.
+    fn is_seen_by(&self, team: Team, target: &TargetSnapshot) -> bool {
+        self.eyes.iter().any(|eye| {
+            self.relations.are_allied(team, eye.team)
+                && eye.sees(target.middle(), target.is_in_air(), self.field)
+        })
     }
 
     /// The best thing to shoot at within `sight`: what the weapon hurts most, what can shoot back,
@@ -421,9 +441,11 @@ pub(crate) fn chase_attack_targets(
             if let Some(post) = attack.post
                 && !on_march
                 && !on_patrol
-                && xz_distance(transform.translation, post) > 1.0
+                && xz_distance(transform.translation, post.at) > MARCH_REACHED_M
             {
-                unit_commands.try_insert(MoveOrder::to(post));
+                // There may be more of them on the way back.
+                let destination = post.at;
+                unit_commands.try_insert(AttackMoveOrder { destination });
             }
             continue;
         };
@@ -444,12 +466,12 @@ pub(crate) fn chase_attack_targets(
             continue;
         }
         if let Some(post) = attack.post {
-            let astray = xz_distance(target.translation, post) > weapon.range + LEASH_M;
-            let out_of_sight = gap > sight.0.max(weapon.range) + 2.0;
+            let astray = xz_distance(target.translation, post.at) > weapon.range + post.leash;
+            let out_of_sight = gap > sight.0.max(weapon.range).max(post.leash) + 2.0;
             if out_of_sight || (astray && !on_march && !on_patrol) {
                 unit_commands.try_remove::<(AttackOrder, MoveOrder)>();
                 if !on_march && !on_patrol {
-                    unit_commands.try_insert(MoveOrder::to(post));
+                    unit_commands.try_insert(MoveOrder::to(post.at));
                 }
                 continue;
             }
@@ -800,7 +822,7 @@ impl Victims<'_, '_> {
         health.current -= through;
         self.commands
             .entity(victim)
-            .try_insert(RecentDamage::fresh());
+            .try_insert(RecentDamage::new(source));
         if health.current <= 0.0 {
             self.kill_credits.0.push(Kill {
                 by,

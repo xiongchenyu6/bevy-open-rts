@@ -236,6 +236,32 @@ fn who_picks_a_fight_comes_back_to_the_post() {
 }
 
 #[test]
+fn idle_units_help_friends_who_are_attacked_close_by() {
+    let mut battle = battle();
+    let bait = battle.building("Barracks", US, at(0.0, 0.0));
+    let [helper, holder, far] = [(-14.0, 0.0), (-14.0, 4.0), (-28.0, 0.0)].map(|(x, z)| {
+        let tank = battle.unit("Tank", US, at(x, z));
+        (tank, at(x, z))
+    });
+    battle.unit("Tank", US, at(-14.0, -4.0));
+    let mut hold = battle.app.world_mut().get_mut::<HoldPosition>(holder.0);
+    hold.as_mut().unwrap().enabled = true;
+    let raider = battle.unit("Tank", THEM, at(8.0, 0.0));
+    let whole = battle.health(bait);
+    battle.run(8.0);
+    assert!(battle.health(bait) < whole);
+    let way = |battle: &Battle, (tank, post)| xz_distance(battle.place(tank), post);
+    assert!(way(&battle, helper) > 4.0, "it goes there");
+    assert!(way(&battle, holder) < 0.5, "it was told to stay");
+    assert!(way(&battle, far) < 0.5, "it hears nothing");
+    battle
+        .until(40.0, |world| world.get::<Health>(raider).is_none())
+        .expect("the raider falls");
+    battle.run(12.0);
+    assert!(way(&battle, helper) < 2.5, "it comes back");
+}
+
+#[test]
 fn everybody_shoots_back() {
     for id in ["LightRifleInfantry", "RocketInfantry", "Tank", "ScoutRover"] {
         let mut battle = battle();

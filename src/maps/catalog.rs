@@ -7,7 +7,7 @@ use bevy::math::{Mat2, Vec2, vec2};
 
 use super::*;
 
-const ORE_PER_NODE: i32 = 6000;
+const ORE_PER_NODE: i32 = 9000;
 const CRYSTAL_PER_NODE: i32 = 1500;
 
 /// The authored share of one player.
@@ -241,8 +241,8 @@ fn four_corners() -> Plan {
                 (-8.0, -60.0),
                 (-9.0, -46.0),
                 (-1.0, -40.0),
-                (9.0, -44.0),
-                (10.0, -60.0),
+                (7.2, -45.0),
+                (9.0, -60.0),
             ])],
             rocks: vec![disc(-22.0, -20.0, 3.0), disc(16.0, -34.0, 2.2)],
             woods: vec![

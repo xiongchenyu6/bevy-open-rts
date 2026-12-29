@@ -44,12 +44,14 @@ impl AiDifficulty {
                 peace: 420.0,
                 first_wave: 700.0,
                 growth: 1.25,
-                largest_wave: 2600.0,
+                largest_wave: 4000.0,
+                rest: 120.0,
                 training_pause: 26.0,
                 guns: 1,
                 tech: 0,
                 powers: false,
                 goes_out: false,
+                all_in: false,
                 retreats: false,
             },
             Self::Easy => &Skill {
@@ -57,15 +59,17 @@ impl AiDifficulty {
                 workers: 4,
                 refineries: 1,
                 sites: 1,
-                peace: 270.0,
+                peace: 300.0,
                 first_wave: 1500.0,
-                growth: 1.35,
+                growth: 1.25,
                 largest_wave: 6500.0,
+                rest: 90.0,
                 training_pause: 13.0,
                 guns: 2,
                 tech: 1,
                 powers: false,
                 goes_out: true,
+                all_in: false,
                 retreats: false,
             },
             Self::Normal => &Skill {
@@ -73,15 +77,17 @@ impl AiDifficulty {
                 workers: 6,
                 refineries: 2,
                 sites: 2,
-                peace: 190.0,
-                first_wave: 2600.0,
-                growth: 1.45,
-                largest_wave: 14_000.0,
+                peace: 200.0,
+                first_wave: 3000.0,
+                growth: 1.3,
+                largest_wave: 11_000.0,
+                rest: 35.0,
                 training_pause: 3.0,
                 guns: 4,
                 tech: 2,
                 powers: true,
                 goes_out: true,
+                all_in: true,
                 retreats: true,
             },
             Self::Hard => &Skill {
@@ -89,15 +95,17 @@ impl AiDifficulty {
                 workers: 9,
                 refineries: 3,
                 sites: 3,
-                peace: 130.0,
-                first_wave: 3000.0,
-                growth: 1.5,
-                largest_wave: 22_000.0,
+                peace: 150.0,
+                first_wave: 4200.0,
+                growth: 1.3,
+                largest_wave: 16_000.0,
+                rest: 15.0,
                 training_pause: 0.0,
                 guns: 5,
                 tech: 2,
                 powers: true,
                 goes_out: true,
+                all_in: true,
                 retreats: true,
             },
         }
@@ -118,6 +126,8 @@ struct Skill {
     first_wave: f32,
     growth: f32,
     largest_wave: f32,
+    /// Seconds between the end of an attack and the next one.
+    rest: f32,
     /// A building rests this long between two units.
     training_pause: f32,
     /// Defensive buildings.
@@ -127,8 +137,28 @@ struct Skill {
     powers: bool,
     /// It scouts and takes neutral buildings and crates.
     goes_out: bool,
+    /// It attacks with everything it has. Otherwise only with what the attack should cost, and it
+    /// stops training when it has twice as much.
+    all_in: bool,
     /// It takes a beaten attack back.
     retreats: bool,
+}
+
+/// An army that cannot grow any more goes as it is after this many seconds.
+const LONGEST_WAIT: f32 = 200.0;
+const SMALLEST_WAVE: f32 = 700.0;
+
+impl Skill {
+    /// What the next attack should cost.
+    fn next_wave(&self, waves: u32) -> f32 {
+        (self.first_wave * self.growth.powi(waves as i32)).min(self.largest_wave)
+    }
+
+    /// What an army has to be worth to go, when it has been ready to go for some seconds: always
+    /// less, so that no match comes to a standstill.
+    fn enough(&self, waves: u32, waited: f32) -> f32 {
+        (self.next_wave(waves) * (1.0 - waited / LONGEST_WAIT)).max(SMALLEST_WAVE)
+    }
 }
 
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,6 +239,10 @@ struct Mind {
     /// Attacks it has sent out so far.
     waves: u32,
     attack: Option<army::Attack>,
+    /// When the last attack was over, or when it began to think.
+    calm_since: Option<f32>,
+    /// How many places it has searched for the last buildings of an enemy.
+    searched: usize,
     /// Buildings of enemies it has seen and not seen fall.
     known: HashMap<Entity, Sighting>,
     scout: Option<Entity>,

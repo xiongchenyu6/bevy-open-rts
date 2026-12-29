@@ -406,8 +406,8 @@ impl Table {
 pub(super) fn character(faction: SkirmishFaction) -> &'static str {
     match faction {
         SkirmishFaction::Alliance => t(
-            "科技与射程。建筑会自行修复。",
-            "Technology and range. Its buildings repair themselves.",
+            "火炮威力更大、射程更远。建筑会自行修复。",
+            "Its guns hit harder and reach further. Its buildings repair themselves.",
         ),
         SkirmishFaction::Demon => t(
             "重装甲与火焰。部队便宜且会自愈。",

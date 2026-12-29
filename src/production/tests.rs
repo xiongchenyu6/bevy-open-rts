@@ -203,7 +203,7 @@ fn two_workers_build_faster_than_one() {
 }
 
 #[test]
-fn a_refinery_brings_a_worker_that_digs() {
+fn a_refinery_brings_a_worker_and_both_dig() {
     let mut battle = Battle::on_open_ground([Alliance, Demon]);
     battle.deposit(ResourceKind::Ore, at(-24.0, -36.0));
     battle.unit("Worker", US, at(-36.0, -36.0));
@@ -222,7 +222,40 @@ fn a_refinery_brings_a_worker_that_digs() {
         .into_iter()
         .filter(|worker| battle.get::<HarvestOrder>(*worker).is_some())
         .count();
-    assert_eq!(digging, 1);
+    assert_eq!(digging, 2, "the new one and the builder");
+}
+
+#[test]
+fn builders_go_back_to_what_they_gathered() {
+    let mut battle = Battle::on_open_ground([Alliance, Demon]);
+    battle.deposit(ResourceKind::Ore, at(-28.0, -36.0));
+    let crystal = battle.deposit(ResourceKind::Crystal, at(-26.0, -44.0));
+    let worker = battle.unit("Worker", US, at(-28.0, -44.0));
+    let state = HarvestState::MovingToResource;
+    let target = crystal;
+    battle.order(worker, UnitQueuedOrder::Harvest { target, state });
+    battle.run(3.0);
+    for x in [-34.0, -28.0] {
+        battle.tell(
+            US,
+            PlayerCommand::Place {
+                builders: if x < -30.0 { vec![worker] } else { Vec::new() },
+                structure: "PowerReactor",
+                place: at(x, -33.0),
+                yaw: GATE_YAW,
+            },
+        );
+    }
+    battle
+        .until(60.0, |world| {
+            world.query::<&UnderConstruction>().iter(world).count() == 0
+        })
+        .expect("both buildings, one after the other");
+    battle.run(0.2);
+    assert_eq!(
+        battle.get::<HarvestOrder>(worker).unwrap().resource,
+        Some(crystal)
+    );
 }
 
 #[test]

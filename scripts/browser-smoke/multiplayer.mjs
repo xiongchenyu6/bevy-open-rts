@@ -49,8 +49,7 @@ try {
   result.room = (await host.goes("Open a room", (marks) => marks.room)).room;
   await guest.page.keyboard.type(result.room, { delay: 200 });
   await guest.goes("Join", (marks) => marks.room === result.room);
-  await guest.press("Ready");
-  // The host cannot start before the guest is ready.
+  await guest.goes("Ready", (marks) => marks.ready === "2/2");
   await host.goes("Start", (marks) => marks.appScreen === "InMatch");
   await Promise.all(games.map((game) => game.plays(10)));
   result.host = await host.frame("host");

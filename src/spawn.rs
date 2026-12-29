@@ -104,7 +104,7 @@ pub(crate) fn spawn_unit(
         0
     };
     let mut weapon = def.weapon.map(Weapon::from);
-    apply_rank(def, rank, &mut health, weapon.as_mut(), &mut sight);
+    apply_rank(def, faction, rank, &mut health, weapon.as_mut(), &mut sight);
     let shield = FactionShield::full(health.max);
     let looks = Vec2::from_angle(thing.0 as f32 * 1.7);
     let entity = commands

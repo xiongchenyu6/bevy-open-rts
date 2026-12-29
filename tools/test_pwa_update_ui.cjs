@@ -281,7 +281,7 @@ async function main() {
     assert.match(await page.locator('#cache-status').textContent(), /new version/);
     pass('update offer survives a full browser restart and natural worker activation');
     await page.locator('#cache-update').click();
-    await page.waitForFunction(() => document.querySelector('#cache-status').textContent.includes('Launcher saved'));
+    await page.waitForFunction(() => document.querySelector('#cache-status').textContent.includes('Saved on this device'));
     await page.locator('#start').click();
     await page.waitForFunction(() => document.body.classList.contains('playing'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v2');
@@ -294,7 +294,7 @@ async function main() {
     await page.locator('#cache-update').click();
     await page.locator('#cache-status').filter({hasText: 'The update failed'}).waitFor();
     assert.equal(await page.locator('#start').isEnabled(), true);
-    assert.match(await page.locator('#cache-update').textContent(), /Retry update/);
+    assert.match(await page.locator('#cache-update').textContent(), /Try again/);
     await page.screenshot({path: path.join(OUTPUT, 'failed-update-old-version-available.png')});
     await page.locator('#start').click();
     await page.waitForFunction(() => document.body.classList.contains('playing'));

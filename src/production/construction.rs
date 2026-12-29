@@ -7,6 +7,8 @@ const FIRST_HEALTH: f32 = 0.08;
 /// Every further worker adds this share of the pace of the first one.
 const HELPER_PACE: f32 = 0.5;
 const STRUCTURE_SELL_REFUND_RATIO: f32 = 0.5;
+/// Workers who are done with a building take over a site this close that nobody works on.
+const NEXT_SITE_M: f32 = 16.0;
 
 #[derive(Component, Clone, Copy)]
 pub(crate) struct UnderConstruction {
@@ -33,6 +35,8 @@ impl UnderConstruction {
 #[derive(Component, Clone, Copy)]
 pub(crate) struct ConstructOrder {
     pub(crate) target: Entity,
+    /// What the worker gathered before.
+    pub(crate) dug_for: Option<ResourceKind>,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -138,7 +142,8 @@ pub(crate) fn update_construct_orders(
     }
 }
 
-/// Opens buildings that are finished. A new refinery brings a worker along.
+/// Opens buildings that are finished, and sends their workers on. A new refinery brings another
+/// worker along.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn finish_construction(
     mut commands: Commands,
@@ -157,10 +162,16 @@ pub(crate) fn finish_construction(
         &Health,
         &UnderConstruction,
     )>,
+    builders: Query<(Entity, &Transform, &ConstructOrder, Has<OrderQueue>)>,
     resources: Query<ResourceItem<'_>>,
     harvesters: Query<&HarvestOrder>,
 ) {
     let player = visible_player_team(visible_player.as_deref());
+    let dig = |here: Vec3, kind: Option<ResourceKind>| {
+        let target = free_resource(here, kind, &resources, &harvesters)?;
+        let state = HarvestState::MovingToResource;
+        Some(UnitQueuedOrder::Harvest { target, state })
+    };
     for (entity, structure, team, transform, body, health, construction) in &sites {
         if construction.remaining > 0.0 || health.current <= 0.0 {
             continue;
@@ -183,13 +194,31 @@ pub(crate) fn finish_construction(
                 0,
                 player,
             );
-            if let Some(target) = free_resource(place, None, &resources, &harvesters) {
-                let state = HarvestState::MovingToResource;
-                issue_unit_order(
-                    &mut commands,
-                    worker,
-                    UnitQueuedOrder::Harvest { target, state },
-                );
+            if let Some(order) = dig(place, None) {
+                issue_unit_order(&mut commands, worker, order);
+            }
+        }
+        // Whoever has no other orders raises the next building close by, or gathers.
+        for (worker, place, done, has_orders) in &builders {
+            if done.target != entity || has_orders {
+                continue;
+            }
+            let here = place.translation;
+            let is_abandoned = |site: Entity| builders.iter().all(|other| other.2.target != site);
+            let next = sites
+                .iter()
+                .filter(|(site, _, owner, .., construction)| {
+                    *owner == team && construction.remaining > 0.0 && is_abandoned(*site)
+                })
+                .map(|(site, _, _, place, ..)| (xz_distance(place.translation, here), site))
+                .filter(|(far, _)| *far <= NEXT_SITE_M)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let order = match next {
+                Some((_, site)) => Some(UnitQueuedOrder::Construct(site)),
+                None => dig(here, done.dug_for).or_else(|| dig(here, None)),
+            };
+            if let Some(order) = order {
+                issue_unit_order(&mut commands, worker, order);
             }
         }
         if let Some(tally) = match_state.tally_mut(*team) {

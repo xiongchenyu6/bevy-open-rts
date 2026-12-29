@@ -22,6 +22,8 @@ const FINGER_REACH: f32 = 0.028;
 pub(crate) struct PointerInput {
     pub(crate) at: Option<Vec2>,
     pub(crate) is_finger: bool,
+    /// Where the mouse was seen last. It stays there while fingers are used.
+    mouse_at: Option<Vec2>,
     /// The pointer is over the interface.
     pub(crate) covered: bool,
     /// Left click or short touch on the battlefield.
@@ -65,10 +67,22 @@ impl PointerInput {
         *self = Self {
             at: self.at,
             is_finger: self.is_finger,
+            mouse_at: self.mouse_at,
             covered: self.covered,
             press: self.press.take(),
             ..default()
         };
+    }
+
+    /// Goes to the finger as long as there is one, and back to the mouse when that moves.
+    fn follow(&mut self, finger: Option<Vec2>, mouse: Option<Vec2>) {
+        if finger.is_some() {
+            self.is_finger = true;
+        } else if mouse != self.mouse_at {
+            self.is_finger = false;
+        }
+        self.mouse_at = mouse;
+        self.at = if self.is_finger { finger } else { mouse };
     }
 
     fn mouse(&mut self, at: Vec2, button: &ButtonInput<MouseButton>) {
@@ -181,19 +195,7 @@ pub(crate) fn read_pointer(
         .next()
         .map(|touch| touch.position());
     let finger = fingers.first().map(|finger| finger.0).or(lifted);
-    if finger.is_some() {
-        input.is_finger = true;
-    } else if window
-        .cursor_position()
-        .is_some_and(|at| input.at != Some(at))
-    {
-        input.is_finger = false;
-    }
-    input.at = if input.is_finger {
-        finger
-    } else {
-        window.cursor_position()
-    };
+    input.follow(finger, window.cursor_position());
     input.covered = input.at.is_some_and(|at| {
         let at = at * window.scale_factor();
         covers
@@ -343,6 +345,21 @@ mod tests {
         assert!((input.spread - 1.0).abs() < 1e-4);
         lift(&mut input, Vec2::new(100.0, 0.0));
         assert_eq!(input.click, None);
+    }
+
+    #[test]
+    fn a_lifted_finger_does_not_wake_the_resting_mouse() {
+        let mut input = PointerInput::default();
+        let (mouse, finger) = (Some(Vec2::splat(30.0)), Some(Vec2::splat(200.0)));
+        let mut at = |finger, mouse| {
+            input.follow(finger, mouse);
+            input.at
+        };
+        assert_eq!(at(None, mouse), mouse);
+        assert_eq!(at(finger, mouse), finger);
+        assert_eq!(at(None, mouse), None);
+        let moved = Some(Vec2::splat(31.0));
+        assert_eq!(at(None, moved), moved);
     }
 
     #[test]

@@ -84,6 +84,7 @@ pub(crate) fn collect_supply_crates(
     mut commands: Commands,
     mut economies: ResMut<Economies>,
     relations: Res<TeamRelations>,
+    factions: Res<PlayerFactions>,
     mut news: MessageWriter<News>,
     crates: Query<(Entity, &Transform, &SupplyCrate)>,
     mut units: Query<FinderItem<'_>>,
@@ -126,7 +127,15 @@ pub(crate) fn collect_supply_crates(
                     veterancy.rank += 1;
                     veterancy.experience_points = kills_for_rank(veterancy.rank);
                     let weapon = weapon.map(|weapon| weapon.into_inner());
-                    apply_rank(def, veterancy.rank, &mut health, weapon, &mut sight);
+                    let faction = factions.faction(*owner);
+                    apply_rank(
+                        def,
+                        faction,
+                        veterancy.rank,
+                        &mut health,
+                        weapon,
+                        &mut sight,
+                    );
                 }
             }
         }

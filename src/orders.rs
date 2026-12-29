@@ -207,6 +207,10 @@ pub(crate) fn apply_unit_order(
     actor: &mut bevy::ecs::world::EntityWorldMut<'_>,
     order: UnitQueuedOrder,
 ) {
+    let dug_for = match (actor.get::<HarvestOrder>(), actor.get::<ConstructOrder>()) {
+        (Some(digs), _) => digs.last_kind,
+        (None, builds) => builds.and_then(|builds| builds.dug_for),
+    };
     actor.remove::<AnyOrder>();
     match order {
         UnitQueuedOrder::Move(target) => actor.insert(MoveOrder::to(target)),
@@ -223,7 +227,7 @@ pub(crate) fn apply_unit_order(
             last_kind: None,
         }),
         UnitQueuedOrder::Repair(target) => actor.insert(RepairOrder { target }),
-        UnitQueuedOrder::Construct(target) => actor.insert(ConstructOrder { target }),
+        UnitQueuedOrder::Construct(target) => actor.insert(ConstructOrder { target, dug_for }),
         UnitQueuedOrder::Follow(target) => actor.insert(FollowOrder {
             target,
             allow_enemy: false,

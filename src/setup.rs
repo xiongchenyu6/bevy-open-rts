@@ -199,7 +199,8 @@ pub(crate) fn skirmish_team_relations_from_team_ids(
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum VictoryCondition {
-    /// A side lives as long as it has a command center or a worker, who could build one.
+    /// A side lives as long as it has a command center, or a worker who could build one and any
+    /// building.
     #[default]
     Annihilation,
     /// Whoever has no command center any more is out.

@@ -431,6 +431,14 @@ fn show_plan(
     ));
 }
 
+/// Pictures for the menus show the battlefield without bars and rings.
+#[derive(Resource)]
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(dead_code, reason = "only `shot` asks for it")
+)]
+pub(crate) struct Unmarked;
+
 pub(crate) struct MarksPlugin;
 
 impl Plugin for MarksPlugin {
@@ -439,7 +447,8 @@ impl Plugin for MarksPlugin {
             Update,
             (mark_reaches, mark_things, mark_orders, show_plan)
                 .chain()
-                .in_set(ViewPhase::Marks),
+                .in_set(ViewPhase::Marks)
+                .run_if(not(resource_exists::<Unmarked>)),
         );
     }
 }

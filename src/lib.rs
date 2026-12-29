@@ -116,6 +116,8 @@ pub(crate) use things::*;
 pub(crate) use view::*;
 pub(crate) use weather::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use app::finish_tasks;
 pub use app::{GameAppMode, build_game_app, run_game_app};
 #[cfg(not(target_arch = "wasm32"))]
 pub use duel::{DuelMoment, DuelResult, DuelSide, run_duel};

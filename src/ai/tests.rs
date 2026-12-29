@@ -54,6 +54,55 @@ fn a_computer_player_attacks_somebody_who_does_nothing() {
 }
 
 #[test]
+fn an_easy_opponent_attacks_with_no_more_than_planned() {
+    let controllers = [Human, Ai(AiDifficulty::Easy)];
+    let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));
+    let mut strength = None;
+    let clock = battle.until(500.0, |world| {
+        let mind = world.resource::<AiDirector>().minds.get(1);
+        strength = mind
+            .and_then(|mind| mind.attack.as_ref())
+            .map(|attack| attack.strength);
+        strength.is_some()
+    });
+    let (clock, strength) = (clock.expect("an attack"), strength.unwrap());
+    let skill = AiDifficulty::Easy.skill();
+    let planned = skill.next_wave(0);
+    assert!(clock >= skill.peace, "after {clock} s");
+    assert!(
+        (planned..planned + 1500.0).contains(&strength),
+        "{strength} instead of {planned}"
+    );
+}
+
+#[test]
+fn an_army_that_cannot_grow_goes_as_it_is() {
+    let skill = AiDifficulty::Hard.skill();
+    assert_eq!(skill.enough(5, 0.0), skill.next_wave(5));
+    assert!(skill.enough(5, LONGEST_WAIT * 0.5) < skill.next_wave(5) * 0.6);
+    assert_eq!(skill.enough(5, LONGEST_WAIT * 2.0), SMALLEST_WAVE);
+}
+
+#[test]
+fn workers_drive_to_far_fields_when_the_own_one_is_empty() {
+    let controllers = [Human, Ai(AiDifficulty::Easy)];
+    let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));
+    let home = battle.all(THEM, "CommandCenter")[0];
+    let home = battle.place(home);
+    let world = battle.app.world_mut();
+    let mut fields = world.query::<(&Transform, &mut ResourceNode)>();
+    for (place, mut field) in fields.iter_mut(world) {
+        if xz_distance(place.translation, home) < 30.0 {
+            field.amount = 0;
+        }
+    }
+    battle.run(30.0);
+    let workers = battle.all(THEM, "Worker");
+    let is_digging = |worker: &Entity| battle.get::<HarvestOrder>(*worker).is_some();
+    assert!(workers.iter().any(is_digging));
+}
+
+#[test]
 fn a_computer_player_does_not_touch_the_side_of_a_person() {
     let controllers = [Human, Ai(AiDifficulty::Hard)];
     let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));

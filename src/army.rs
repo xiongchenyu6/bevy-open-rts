@@ -643,7 +643,6 @@ impl Plugin for ArmyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ModelShelf>()
             .init_resource::<Cast>()
-            .init_resource::<Hovered>()
             .add_systems(
                 Update,
                 (

@@ -205,6 +205,8 @@ fn tell_page(
     let clock = battle.clock as u32;
     mark_canvas("data-match", &format!("{:?} {clock}", battle.phase));
     mark_canvas("data-room", session.room_code().unwrap_or_default());
+    let (ready, people) = session.lobby.as_ref().map_or((0, 0), Lobby::attendance);
+    mark_canvas("data-ready", &format!("{ready}/{people}"));
     let is_ready = *screen.get() != AppScreen::AssetLoading;
     mark_canvas(
         "data-game-assets-ready",

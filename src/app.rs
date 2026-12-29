@@ -49,6 +49,21 @@ pub(crate) enum SimulationPhase {
 
 pub fn run_game_app() {
     build_game_app(GameAppMode::Interactive).run();
+    #[cfg(not(target_arch = "wasm32"))]
+    finish_tasks();
+}
+
+/// Lets the connections of an online match close before the program ends. A task that outlives
+/// the runtime of its network code brings the program down with a panic.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn finish_tasks() {
+    if bevy::tasks::IoTaskPool::try_get().is_none() {
+        return;
+    }
+    for _ in 0..25 {
+        bevy::tasks::tick_global_task_pools_on_main_thread();
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
 }
 
 pub fn build_game_app(mode: GameAppMode) -> App {
@@ -322,6 +337,7 @@ fn add_phases(app: &mut App) {
                 update_harvest_orders,
                 update_construct_orders,
                 progress_queued_orders,
+                help_friends,
             )
                 .chain(),
             (

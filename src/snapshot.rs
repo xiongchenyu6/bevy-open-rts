@@ -598,7 +598,15 @@ fn change_unit(
         let mut weapon = actor.get::<Weapon>().copied();
         let mut health = *actor.get::<Health>().unwrap_or(&Health::new(def.health));
         let mut sight = VisionRadius(def.sight_range);
-        apply_rank(def, unit.rank, &mut health, weapon.as_mut(), &mut sight);
+        let faction = actor.get::<VisualFaction>().map(|look| look.0);
+        apply_rank(
+            def,
+            faction,
+            unit.rank,
+            &mut health,
+            weapon.as_mut(),
+            &mut sight,
+        );
         actor.insert((health, sight));
         if let Some(weapon) = weapon {
             actor.insert(weapon);

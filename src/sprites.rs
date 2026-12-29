@@ -281,13 +281,11 @@ fn hang_up_layers(
     mut meshes: ResMut<Assets<Mesh>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut materials: ResMut<Assets<SpriteMaterial>>,
-    mut arrivals: ResMut<Arrivals>,
 ) {
     let films = assets
         .load_builder()
         .with_settings(|settings: &mut ImageLoaderSettings| settings.is_srgb = false)
         .load("effects/films.jpg");
-    arrivals.expect(&films);
     let sizes = [GROUND_SPRITES, AIR_SPRITES, TOP_SPRITES];
     let handles = [0, 1, 2].map(|layer| {
         let buffer = buffers.add(ShaderBuffer::from(vec![Quad::default(); sizes[layer]]));
@@ -308,6 +306,16 @@ fn hang_up_layers(
         buffer
     });
     commands.insert_resource(SpriteBuffers(handles));
+    commands.insert_resource(Films(films));
+}
+
+/// The films of flames, sparks and smoke.
+#[derive(Resource)]
+struct Films(Handle<Image>);
+
+/// Only a battle waits for them: in a browser they come after the menu.
+fn expect_films(films: Res<Films>, mut arrivals: ResMut<Arrivals>) {
+    arrivals.expect(&films.0);
 }
 
 /// Clears the sheet for a new frame and notes how the camera looks at it.
@@ -363,6 +371,7 @@ impl Plugin for SpritePlugin {
         app.add_plugins(MaterialPlugin::<SpriteMaterial>::default())
             .init_resource::<Sprites>()
             .add_systems(Startup, hang_up_layers)
+            .add_systems(OnEnter(AppScreen::InMatch), expect_films)
             .add_systems(PreUpdate, start_sprites)
             .add_systems(PostUpdate, upload_sprites);
     }

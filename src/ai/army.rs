@@ -11,14 +11,15 @@ const CLOSE_M: f32 = 7.0;
 const STAGING_M: f32 = 21.0;
 /// Seconds that an attack waits for its last units.
 const STAGING_SECONDS: f32 = 22.0;
-/// A beaten attack has lost all but this share of its strength.
+/// A beaten attack has lost all but this share of its strength, or sees so much more against it.
 const BEATEN: f32 = 0.35;
+const OUTNUMBERED: f32 = 2.0;
 
 /// Units that have been sent out together.
 #[derive(Clone, Debug)]
 pub(super) struct Attack {
     units: Vec<Entity>,
-    strength: f32,
+    pub(super) strength: f32,
     target: Vec3,
     /// Where they wait for each other.
     staging: Option<Vec3>,
@@ -57,15 +58,39 @@ pub(super) fn decide(
         told.extend(gather(side, &reserve, senses));
     }
     told.extend(lead_attack(side, mind, skill, senses));
-    if mind.attack.is_none() && side.clock >= skill.peace {
-        let strength = reserve.iter().map(|unit| price(unit.def)).sum::<f32>();
-        let wanted =
-            (skill.first_wave * skill.growth.powi(mind.waves as i32)).min(skill.largest_wave);
-        if strength >= wanted && threat(side).is_none() {
-            told.extend(start_attack(side, mind, &reserve, strength, senses, search));
-        }
+    if mind.attack.is_some() {
+        mind.calm_since = Some(side.clock);
+        return told;
+    }
+    let calm_since = *mind.calm_since.get_or_insert(side.clock);
+    let waited = side.clock - (calm_since + skill.rest).max(skill.peace);
+    if waited >= 0.0
+        && worth(&reserve) >= skill.enough(mind.waves, waited)
+        && threat(side).is_none()
+    {
+        let units = if skill.all_in {
+            reserve
+        } else {
+            worth_as_much(reserve, skill.next_wave(mind.waves))
+        };
+        told.extend(start_attack(side, mind, &units, senses, search));
     }
     told
+}
+
+fn worth(units: &[&OwnUnit]) -> f32 {
+    units.iter().map(|unit| price(unit.def)).sum()
+}
+
+/// The first units that are worth so much together.
+fn worth_as_much<'a>(units: Vec<&'a OwnUnit>, wanted: f32) -> Vec<&'a OwnUnit> {
+    let mut sum = 0.0;
+    let is_missing = |unit: &&OwnUnit| {
+        let is_missing = sum < wanted;
+        sum += price(unit.def);
+        is_missing
+    };
+    units.into_iter().take_while(is_missing).collect()
 }
 
 /// Whether a unit belongs to the army.
@@ -161,7 +186,7 @@ fn defend(
         .filter(|enemy| !enemy.is_building && xz_distance(enemy.place, threat) < ALARM_M)
         .map(|enemy| price(enemy.def))
         .sum::<f32>();
-    let at_home = reserve.iter().map(|unit| price(unit.def)).sum::<f32>();
+    let at_home = worth(reserve);
     let mut called = reserve.to_vec();
     if at_home < intruders
         && let Some(attack) = &mind.attack
@@ -182,27 +207,28 @@ fn defend(
     march(&called, threat, senses)
 }
 
-/// The building an attack should go for: the nearest one it knows, or where an enemy started.
+/// The building an attack should go for: the nearest one it knows. Otherwise it searches, first
+/// where enemies started.
 fn next_target(side: &Side, mind: &Mind, from: Vec3) -> Option<Vec3> {
     let known = mind
         .known
         .values()
         .map(|building| (building.place, xz_distance(from, building.place)))
-        // What makes units or takes in ore is worth a longer way.
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(place, _)| place);
     known.or_else(|| {
-        let starts = &side.enemy_starts;
-        let i = mind.waves as usize % starts.len().max(1);
-        starts.get(i).copied()
+        let starts = side.enemy_starts.iter().copied();
+        let fields = side.deposits.iter().step_by(5).map(|field| field.place);
+        let others = side.neutral.iter().map(|building| building.place);
+        let places = starts.chain(fields).chain(others).collect::<Vec<_>>();
+        places.get(mind.searched % places.len().max(1)).copied()
     })
 }
 
 fn start_attack(
     side: &Side,
     mind: &mut Mind,
-    reserve: &[&OwnUnit],
-    strength: f32,
+    units: &[&OwnUnit],
     senses: &Senses,
     search: &mut NavSearch,
 ) -> Option<PlayerCommand> {
@@ -218,13 +244,13 @@ fn start_attack(
         .and_then(|way| before_the_end(from, &way, STAGING_M));
     mind.waves += 1;
     mind.attack = Some(Attack {
-        units: reserve.iter().map(|unit| unit.entity).collect(),
-        strength,
+        units: units.iter().map(|unit| unit.entity).collect(),
+        strength: worth(units),
         target,
         staging,
         since: side.clock,
     });
-    march(reserve, staging.unwrap_or(target), senses)
+    march(units, staging.unwrap_or(target), senses)
 }
 
 /// The place on a way that is this far from its end, unless the way is not much longer than that.
@@ -260,8 +286,16 @@ fn lead_attack(
         return None;
     }
     attack.units = units.iter().map(|unit| unit.entity).collect();
-    let left = units.iter().map(|unit| price(unit.def)).sum::<f32>();
-    if skill.retreats && left < attack.strength * BEATEN {
+    let left = worth(&units);
+    let middle = units.iter().map(|unit| unit.place()).sum::<Vec3>() / units.len() as f32;
+    let against = side
+        .seen
+        .iter()
+        .filter(|enemy| enemy.def.weapon.is_some() && xz_distance(enemy.place, middle) < ALARM_M)
+        .map(|enemy| price(enemy.def))
+        .sum::<f32>();
+    let is_beaten = left < attack.strength * BEATEN || against > left * OUTNUMBERED;
+    if skill.retreats && is_beaten {
         let home = gathering_place(side, senses);
         let orders = units
             .iter()
@@ -272,7 +306,6 @@ fn lead_attack(
             queue: false,
         });
     }
-    let middle = units.iter().map(|unit| unit.place()).sum::<Vec3>() / units.len() as f32;
     if let Some(staging) = attack.staging {
         let there = units
             .iter()
@@ -326,8 +359,7 @@ fn lead_attack(
                 command = march(&units, target, senses);
             }
             _ => {
-                // Nothing left that it knows of: look at the next start.
-                mind.waves += 1;
+                mind.searched += 1;
                 attack.target = next_target(side, mind, middle)?;
                 command = march(&idle, attack.target, senses);
             }

@@ -3,6 +3,7 @@
 
 use bevy::{
     camera::RenderTarget,
+    ecs::system::RunSystemOnce,
     input::{
         ButtonState,
         keyboard::KeyboardInput,
@@ -15,6 +16,9 @@ use bevy::{
 };
 
 use crate::*;
+
+/// The side of whoever plays here.
+const OWN: Team = Team::Player(0);
 
 /// The picture that the game draws on.
 #[derive(Resource, Clone)]
@@ -353,14 +357,65 @@ pub fn shot_look(app: &mut App, x: f32, z: f32, distance: f32) {
         });
 }
 
+/// The good place nearest to a point for the building that is in the hand.
+pub fn shot_find_site(app: &mut App, x: f32, z: f32) -> Option<Vec3> {
+    let find = move |mode: Res<CommandMode>, sites: BuildingSites| {
+        let plan = mode.pending_structure_placement?;
+        let def = registry::entity(plan.id)?;
+        sites.find(OWN, def, Vec3::new(x, 0.0, z), plan.yaw)
+    };
+    app.world_mut().run_system_once(find).ok()?
+}
+
+/// Where an own unit or finished building with this name stands, the newest one if there are more.
+pub fn shot_find_own(app: &mut App, name: &str) -> Option<Vec3> {
+    let world = app.world_mut();
+    let faction = Some(world.resource::<PlayerFactions>().slot_faction(OWN));
+    let mut things = world.query_filtered::<
+        (Entity, &Transform, &Team, Option<&Unit>, Option<&Structure>),
+        Without<UnderConstruction>,
+    >();
+    things
+        .iter(world)
+        .filter(|(_, _, team, unit, structure)| {
+            let id = unit.map(|unit| unit.id).or(structure.map(|made| made.id));
+            **team == OWN && id.is_some_and(|id| entity_name(id, faction) == name)
+        })
+        .max_by_key(|(entity, ..)| *entity)
+        .map(|(_, place, ..)| place.translation)
+}
+
+/// How the match stands, in a line.
+pub fn shot_state(app: &mut App) -> String {
+    let world = app.world_mut();
+    let money = world.resource::<Economies>().get(OWN).ore;
+    let mut things = world.query::<(&Team, Has<Structure>, Has<Unit>)>();
+    let [mut units, mut buildings, mut foes, mut foreign] = [0; 4];
+    for (team, is_building, is_unit) in things.iter(world) {
+        *match (*team == OWN, is_building, is_unit) {
+            (true, true, _) => &mut buildings,
+            (true, _, true) => &mut units,
+            (_, true, _) => &mut foreign,
+            (_, _, true) => &mut foes,
+            _ => continue,
+        } += 1;
+    }
+    let clock = shot_clock(app);
+    format!(
+        "{clock:.0} s, {money} ore; own {units} units, {buildings} buildings; others {foes} units, {foreign} buildings"
+    )
+}
+
 /// Lifts the fog of war.
 pub fn shot_reveal(app: &mut App) {
-    app.insert_resource(VisiblePlayer::all_players(Team::Player(0)));
+    app.insert_resource(VisiblePlayer::all_players(OWN));
 }
 
 /// Leaves only the battlefield on the picture.
 pub fn shot_hide_interface(app: &mut App) {
     let world = app.world_mut();
+    world.insert_resource(marks::Unmarked);
+    world.resource_mut::<Preferences>().first_steps = false;
     let mut roots = world.query_filtered::<&mut Visibility, (With<Node>, Without<ChildOf>)>();
     for mut visibility in roots.iter_mut(world) {
         *visibility = Visibility::Hidden;

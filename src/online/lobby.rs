@@ -135,6 +135,13 @@ impl Lobby {
             .count()
     }
 
+    /// How many people are ready, and how many there are.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn attendance(&self) -> (usize, usize) {
+        let is_ready = |seat: &&Seat| matches!(seat.occupant, Occupant::Human { ready: true, .. });
+        (self.seats.iter().filter(is_ready).count(), self.humans())
+    }
+
     /// At least two people, all of them connected and ready, and two sides.
     pub(crate) fn can_start(&self) -> bool {
         let is_waiting = |seat: &Seat| matches!(seat.occupant, Occupant::Human { ready, connected, .. } if !ready || !connected);

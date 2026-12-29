@@ -149,10 +149,7 @@ fn credits() -> [(&'static str, &'static str); 6] {
             t("士兵动作", "Movement of the soldiers"),
             "Mesh2Motion (CC0)",
         ),
-        (
-            t("地面与天空", "Ground and sky"),
-            "Poly Haven (CC0)",
-        ),
+        (t("地面与天空", "Ground and sky"), "Poly Haven (CC0)"),
         (
             t("字体", "Letters"),
             "Barlow, The Barlow Project Authors (SIL OFL) · WenQuanYi Micro Hei (Apache 2.0)",

@@ -43,11 +43,21 @@ export const launchOptions = {
 const SCREENS = {
   desk: {
     options: { viewport: { width: 1280, height: 720 } },
-    places: {},
+    places: {
+      Skirmish: [270, 354],
+      Online: [270, 420],
+      Start: [1186, 64],
+      Ready: [1186, 64],
+      "Open a room": [142, 640],
+      Join: [1050, 640],
+    },
   },
   phone: {
     options: { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true },
-    places: {},
+    places: {
+      Skirmish: [402, 190],
+      Start: [787, 32],
+    },
   },
 };
 

@@ -235,12 +235,15 @@ pub(crate) fn evaluate_match_end(
         .clone()
         .filter(|(structure, ..)| structure.id == "CommandCenter")
         .map(|(_, team, _)| *team);
-    // Workers can build a new command center, unless it is all about the first one.
+    // Workers can build a new command center as long as anything stands, unless it is all about
+    // the first one. Nobody has to look for the last truck.
+    let has_building = |team: Team| structures.clone().any(|(_, owner, _)| *owner == team);
     let workers = units
         .clone()
         .filter(|(unit, ..)| unit.id == "Worker")
         .filter(|_| settings.victory_condition == VictoryCondition::Annihilation)
-        .map(|(_, team, _)| *team);
+        .map(|(_, team, _)| *team)
+        .filter(|team| has_building(*team));
     let mut alive = vec![false; settings.active_teams.len()];
     for index in headquarters.chain(workers).filter_map(Team::economy_index) {
         if let Some(alive) = alive.get_mut(index) {
@@ -262,9 +265,10 @@ pub(crate) fn evaluate_match_end(
                 // Only the clock ends it.
                 Some(MissionVictory::SurviveFor(_)) => true,
                 Some(MissionVictory::DestroyAllEnemies) => {
+                    let fighters = units.filter(|(unit, ..)| unit.id != "Worker");
                     let everybody = structures
                         .map(|item| item.1)
-                        .chain(units.map(|item| item.1));
+                        .chain(fighters.map(|item| item.1));
                     everybody
                         .into_iter()
                         .any(|team| relations.are_enemies(player, *team))
@@ -380,4 +384,30 @@ pub(crate) enum RadarState {
     Online,
     MissingRadar,
     LowPower,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::*;
+
+    #[test]
+    fn who_has_only_trucks_left_has_lost() {
+        let factions = [SkirmishFaction::Alliance, SkirmishFaction::Demon];
+        let mut battle = Battle::on_open_ground(factions);
+        battle.unit("Worker", THEM, at(30.0, 30.0));
+        let barracks = battle.building("Barracks", THEM, at(30.0, 40.0));
+        let home = battle.all(THEM, "CommandCenter")[0];
+        let raze = |battle: &mut Battle, building: Entity| {
+            let world = battle.app.world_mut();
+            world.get_mut::<Health>(building).unwrap().current = 0.0;
+            battle.run(0.5);
+        };
+        raze(&mut battle, home);
+        let is_running = battle.resource::<MatchState>().is_running();
+        assert!(is_running, "the worker can build a new command center");
+        raze(&mut battle, barracks);
+        let phase = battle.resource::<MatchState>().phase;
+        assert_eq!(phase, MatchPhase::HumanVictory);
+    }
 }

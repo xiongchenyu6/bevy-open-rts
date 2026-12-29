@@ -274,6 +274,21 @@ fn arrange(field: &TerrainField) -> Vec<Item> {
         }
     });
 
+    // How far impassable ground reaches around a point, up to 1.6 m.
+    let room = |p: Vec2| {
+        let is_blocked = |reach: &f32| {
+            (0..8).all(|i| {
+                let way = Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4);
+                !kind_at(p + way * reach).is_passable()
+            })
+        };
+        [0.35, 0.6, 0.85, 1.1, 1.35, 1.6]
+            .into_iter()
+            .take_while(is_blocked)
+            .last()
+            .unwrap_or(0.0)
+    };
+
     // Boulders, the large ones first; smaller ones fill the gaps.
     for (spacing, least, most) in [(2.3, 0.9, 2.1), (1.25, 0.45, 0.85), (0.75, 0.22, 0.42)] {
         visit(spacing, (spacing * 100.0) as u32, &mut |p, own| {
@@ -286,6 +301,18 @@ fn arrange(field: &TerrainField) -> Vec<Item> {
                 1.6
             } else if sample.rock < 0.1 {
                 0.5 - sample.rock
+            } else if kind_at(p) == Ground::Water {
+                // Stones line the shores here and there.
+                let room = room(p);
+                if own(3) > 0.4 || !(0.3..1.5).contains(&room) {
+                    return;
+                }
+                room * 0.9
+            } else if kind_at(p) == Ground::Cliff
+                && walls.iter().all(|wall| wall.xz().distance(p) > 1.4)
+            {
+                // Steps that are too short for a wall, as beside the ways up.
+                room(p) + 0.35
             } else if kind_at(p) == Ground::Cliff {
                 // Some have fallen down and lie at the foot.
                 let slope = [Vec2::X, Vec2::Y].map(|way| {
@@ -310,9 +337,10 @@ fn arrange(field: &TerrainField) -> Vec<Item> {
                 return;
             }
             boulders.push((p, radius));
+            let foot = sample.height.max(WATER_LEVEL - radius * 0.3);
             items.push(Item {
                 what: What::Boulder((own(5) * ROCKS as f32) as usize % ROCKS),
-                at: on_ground(p) - Vec3::Y * radius * 0.12,
+                at: Vec3::new(p.x, foot - radius * 0.12, p.y),
                 scale: Vec3::new(1.0, 0.8 + 0.5 * own(6), 1.0) * radius,
                 turn: own(7) * std::f32::consts::TAU,
             });

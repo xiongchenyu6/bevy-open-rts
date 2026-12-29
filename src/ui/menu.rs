@@ -17,7 +17,10 @@ pub(crate) use options::Setting;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum MenuAct {
     Go(AppScreen),
-    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "one closes the page"))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "one closes the page")
+    )]
     Quit,
     /// What the browser keeps for playing without a connection.
     #[cfg(target_arch = "wasm32")]

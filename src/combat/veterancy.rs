@@ -20,6 +20,7 @@ pub(crate) struct Veterancy {
 /// Puts a unit on a rank and keeps its share of hit points.
 pub(crate) fn apply_rank(
     def: &registry::EntityDef,
+    faction: Option<SkirmishFaction>,
     rank: u8,
     health: &mut Health,
     weapon: Option<&mut Weapon>,
@@ -30,8 +31,9 @@ pub(crate) fn apply_rank(
     health.max = (def.health * HEALTH_BY_RANK[rank]).round();
     health.current = health.max * share;
     if let (Some(weapon), Some(base)) = (weapon, def.weapon) {
-        weapon.damage = base.damage * DAMAGE_BY_RANK[rank];
-        weapon.range = base.range + RANGE_BONUS_BY_RANK[rank];
+        let (harder, further) = faction_gun(faction);
+        weapon.damage = base.damage * harder * DAMAGE_BY_RANK[rank];
+        weapon.range = base.range + further + RANGE_BONUS_BY_RANK[rank];
     }
     sight.0 = unit_vision_radius(def) + SIGHT_BONUS_BY_RANK[rank];
 }
@@ -81,13 +83,21 @@ pub(crate) fn apply_kill_credits(
         if health.current <= 0.0 {
             continue;
         }
-        veterancy.experience_points += faction_xp_per_kill(player_factions.faction(*team));
+        let faction = player_factions.faction(*team);
+        veterancy.experience_points += faction_xp_per_kill(faction);
         let rank = rank_for_experience_points(veterancy.experience_points);
         let Some(def) = registry::entity(unit.id).filter(|_| rank > veterancy.rank) else {
             continue;
         };
         veterancy.rank = rank;
-        apply_rank(def, rank, &mut health, weapon.as_deref_mut(), &mut sight);
+        apply_rank(
+            def,
+            faction,
+            rank,
+            &mut health,
+            weapon.as_deref_mut(),
+            &mut sight,
+        );
         let promotion = Happening::Promoted {
             unit: unit.id,
             rank,

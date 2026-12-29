@@ -291,15 +291,15 @@ impl TerrainSpec {
         let seed = self.seed;
         // Outlines wander a little, so that drawn straight lines become natural edges.
         let wander = noise(p / 6.5, seed) * 0.9 + noise(p / 2.3, seed ^ 7) * 0.4;
-        let nearest = |shapes: &[Shape], amount: f32| {
+        let distance = |shapes: &[Shape], p: Vec2| {
             shapes
                 .iter()
                 .map(|s| s.distance(p))
                 .fold(f32::INFINITY, f32::min)
-                + wander * amount
         };
+        let nearest = |shapes: &[Shape], amount: f32| distance(shapes, p) + wander * amount;
         let track = nearest(&self.roads, 0.9);
-        // Away from the ways up, cliffs also swing in wide bends.
+        // Away from roads and ramps, cliffs and shores also swing in wide bends.
         let ways = (self.ramps.iter())
             .map(|r| segment_distance(p, r.low, r.high) - r.half_width)
             .fold(track, f32::min);
@@ -337,7 +337,8 @@ impl TerrainSpec {
         height += noise(p / 9.0, seed ^ 11) * 0.14 + noise(p / 3.4, seed ^ 13) * 0.05;
 
         if !self.water.is_empty() {
-            let shore = nearest(&self.water, 0.8);
+            let ragged = noise(p / 1.1, seed ^ 61) * 0.22;
+            let shore = distance(&self.water, bent) + wander * 0.8 + ragged;
             if shore < 1.5 {
                 let sunk = |depth: f32, into: f32| height + (depth - height) * smooth(into);
                 let bed = sunk(BED_HEIGHT, (1.2 - shore) / 3.4);

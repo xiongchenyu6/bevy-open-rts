@@ -1,6 +1,7 @@
 //! What sets the factions apart beyond their units.
 //!
-//! - Alliance: troops learn twice as fast, and buildings mend themselves out of combat.
+//! - Alliance: guns hit harder and reach further, troops learn twice as fast, and buildings mend
+//!   themselves out of combat.
 //! - Demon: units are cheaper and come faster, mend themselves out of combat, and fight harder
 //!   when badly hurt.
 //! - Chaos: every unit has a shield that takes damage first and fills up again out of combat.
@@ -8,7 +9,7 @@
 use crate::*;
 
 /// Capacity of a shield and what comes back per second, as shares.
-const CHAOS_SHIELD_PER_HEALTH: f32 = 0.35;
+const CHAOS_SHIELD_PER_HEALTH: f32 = 0.3;
 const CHAOS_SHIELD_RECHARGE_PER_SECOND: f32 = 0.12;
 /// Shares of the full health per second.
 const DEMON_REGENERATION_PER_SECOND: f32 = 0.01;
@@ -16,9 +17,11 @@ const ALLIANCE_REPAIR_PER_SECOND: f32 = 0.004;
 const DEMON_FURY_HEALTH_RATIO: f32 = 0.4;
 pub(crate) const DEMON_FURY_DAMAGE_MULTIPLIER: f32 = 1.2;
 pub(crate) const DEMON_FURY_COOLDOWN_MULTIPLIER: f32 = 0.8;
-const DEMON_UNIT_COST_SCALE: f32 = 0.85;
-const DEMON_PRODUCTION_SPEED_MULTIPLIER: f32 = 1.25;
+const DEMON_UNIT_COST_SCALE: f32 = 0.9;
+const DEMON_PRODUCTION_SPEED_MULTIPLIER: f32 = 1.15;
 const ALLIANCE_XP_PER_KILL: u32 = 2;
+const ALLIANCE_DAMAGE_MULTIPLIER: f32 = 1.2;
+const ALLIANCE_RANGE_BONUS_M: f32 = 0.6;
 /// Seconds after the last hit until shields and wounds begin to recover.
 const RECOVERY_DELAY_SECONDS: f32 = 4.5;
 
@@ -33,12 +36,15 @@ pub(crate) struct FactionShield {
 #[derive(Component, Clone, Copy)]
 pub(crate) struct RecentDamage {
     pub(crate) remaining: f32,
+    /// Who did it last.
+    pub(crate) by: Option<Entity>,
 }
 
 impl RecentDamage {
-    pub(crate) fn fresh() -> Self {
+    pub(crate) fn new(by: Option<Entity>) -> Self {
         Self {
             remaining: RECOVERY_DELAY_SECONDS,
+            by,
         }
     }
 }
@@ -94,6 +100,15 @@ pub(crate) fn faction_production_speed(faction: Option<SkirmishFaction>) -> f32 
         DEMON_PRODUCTION_SPEED_MULTIPLIER
     } else {
         1.0
+    }
+}
+
+/// What a faction makes of a unit's gun: a factor for the damage, and metres of range on top.
+pub(crate) fn faction_gun(faction: Option<SkirmishFaction>) -> (f32, f32) {
+    if faction == Some(SkirmishFaction::Alliance) {
+        (ALLIANCE_DAMAGE_MULTIPLIER, ALLIANCE_RANGE_BONUS_M)
+    } else {
+        (1.0, 0.0)
     }
 }
 

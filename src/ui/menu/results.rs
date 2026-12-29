@@ -165,7 +165,7 @@ impl Results {
             (Glyph::Cancel, t("损失", "Lost"), |tally| {
                 tally.units_lost.to_string()
             }),
-            (Glyph::Build, t("摧毁建筑", "Buildings"), |tally| {
+            (Glyph::Build, t("摧毁建筑", "Razed"), |tally| {
                 tally.buildings_destroyed.to_string()
             }),
             (Glyph::Ore, t("矿石", "Ore"), |tally| {

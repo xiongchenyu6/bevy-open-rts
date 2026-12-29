@@ -6,6 +6,8 @@ use super::*;
 const REPAIR_BELOW: f32 = 0.75;
 /// Workers dig no further than this from a building that takes the ore.
 const DIG_REACH_M: f32 = 26.0;
+/// When there is nothing left close to the base they go so far, but not to fields of an enemy.
+const FAR_DIG_REACH_M: f32 = 75.0;
 /// Deposits this close to each other are one field.
 const FIELD_M: f32 = 11.0;
 
@@ -108,7 +110,7 @@ fn dig(side: &Side, skill: &Skill, crystal: i32) -> Vec<PlayerCommand> {
         .iter()
         .map(|deposit| deposit.workers)
         .collect::<Vec<_>>();
-    let mut best = |from: Vec3, kind: Option<ResourceKind>| {
+    let mut best = |from: Vec3, kind: Option<ResourceKind>, reach: f32| {
         let (i, _) = side
             .deposits
             .iter()
@@ -119,7 +121,10 @@ fn dig(side: &Side, skill: &Skill, crystal: i32) -> Vec<PlayerCommand> {
                     .iter()
                     .map(|home| xz_distance(*home, deposit.place))
                     .min_by(f32::total_cmp)
-                    .filter(|way| *way <= DIG_REACH_M)?;
+                    .filter(|way| *way <= reach)?;
+                if way > DIG_REACH_M && belongs_to_enemy(side, deposit.place) {
+                    return None;
+                }
                 let walk = xz_distance(from, deposit.place) * 0.3;
                 Some((i, way + walk + crowd[i] as f32 * 4.0))
             })
@@ -131,9 +136,10 @@ fn dig(side: &Side, skill: &Skill, crystal: i32) -> Vec<PlayerCommand> {
     for worker in side.workers().filter(|unit| unit.task == Task::Idle) {
         let kind = (digging < wanted).then_some(ResourceKind::Crystal);
         let deposit = kind
-            .and_then(|kind| best(worker.place(), Some(kind)))
-            .or_else(|| best(worker.place(), Some(ResourceKind::Ore)))
-            .or_else(|| best(worker.place(), None));
+            .and_then(|kind| best(worker.place(), Some(kind), DIG_REACH_M))
+            .or_else(|| best(worker.place(), Some(ResourceKind::Ore), DIG_REACH_M))
+            .or_else(|| best(worker.place(), None, DIG_REACH_M))
+            .or_else(|| best(worker.place(), None, FAR_DIG_REACH_M));
         if let Some(deposit) = deposit {
             digging += usize::from(deposit.kind == ResourceKind::Crystal);
             orders.push((worker.entity, deposit));
@@ -149,7 +155,7 @@ fn dig(side: &Side, skill: &Skill, crystal: i32) -> Vec<PlayerCommand> {
         .find(|unit| unit.task == Task::Digs(from) && !unit.is_loaded)
         .filter(|_| digging < wanted || digging > wanted + 1);
     if let Some(worker) = change
-        && let Some(deposit) = best(worker.place(), Some(to))
+        && let Some(deposit) = best(worker.place(), Some(to), DIG_REACH_M)
     {
         orders.push((worker.entity, deposit));
     }
@@ -399,6 +405,14 @@ fn site_for(side: &Side, def: &'static registry::EntityDef, senses: &Senses) -> 
     senses.sites.find(side.team, def, wanted, GATE_YAW)
 }
 
+/// Whether an enemy started closer to a place.
+fn belongs_to_enemy(side: &Side, place: Vec3) -> bool {
+    let home = xz_distance(side.home, place);
+    side.enemy_starts
+        .iter()
+        .any(|enemy| xz_distance(*enemy, place) < home)
+}
+
 /// The nearest field that has no refinery of its own yet and does not belong to an enemy.
 fn refinery_site(side: &Side, def: &'static registry::EntityDef, senses: &Senses) -> Option<Vec3> {
     let is_served = |place: Vec3| {
@@ -406,16 +420,10 @@ fn refinery_site(side: &Side, def: &'static registry::EntityDef, senses: &Senses
             .iter()
             .any(|other| other.def.id == "Refinery" && xz_distance(other.place, place) < 12.0)
     };
-    let is_foreign = |place: Vec3| {
-        let home = xz_distance(side.home, place);
-        side.enemy_starts
-            .iter()
-            .any(|enemy| xz_distance(*enemy, place) < home)
-    };
     let deposit = side
         .deposits
         .iter()
-        .filter(|deposit| !is_served(deposit.place) && !is_foreign(deposit.place))
+        .filter(|deposit| !is_served(deposit.place) && !belongs_to_enemy(side, deposit.place))
         .min_by(|a, b| {
             xz_distance(side.home, a.place).total_cmp(&xz_distance(side.home, b.place))
         })?;
@@ -511,6 +519,9 @@ fn train(
     let Some(faction) = faction_def(side.faction) else {
         return Vec::new();
     };
+    if !skill.all_in && army::strength(side) > skill.next_wave(mind.waves) * 2.0 {
+        return Vec::new();
+    }
     let enemies = side
         .seen
         .iter()

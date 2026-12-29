@@ -52,7 +52,6 @@ impl SkirmishFaction {
             Team::Neutral => Self::Alliance,
         }
     }
-
 }
 
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
@@ -154,7 +153,6 @@ impl Team {
             Team::Neutral => t("中立", "Neutral").to_string(),
         }
     }
-
 }
 
 pub(crate) fn player_teams(count: usize) -> impl Iterator<Item = Team> {
@@ -190,7 +188,10 @@ impl VisiblePlayer {
     }
 
     /// For the simulator and the capture tool.
-    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "no tools in a browser"))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "no tools in a browser")
+    )]
     pub(crate) fn all_players(team: Team) -> Self {
         Self {
             team,
