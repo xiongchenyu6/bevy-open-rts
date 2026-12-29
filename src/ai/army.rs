@@ -15,6 +15,10 @@ const CLOSE_M: f32 = 7.0;
 const STAGING_M: f32 = 21.0;
 /// Seconds that an attack waits for its last units.
 const STAGING_SECONDS: f32 = 22.0;
+/// An attack in which nobody fights or marches any more is over after so many seconds.
+const IDLE_SECONDS: f32 = 25.0;
+/// No attack takes longer.
+const LONGEST_ATTACK: f32 = 240.0;
 /// A beaten attack has lost all but this share of its strength, or sees so much more against it.
 const BEATEN: f32 = 0.35;
 const OUTNUMBERED: f32 = 2.0;
@@ -27,7 +31,11 @@ pub(super) struct Attack {
     target: Vec3,
     /// Where they wait for each other.
     staging: Option<Vec3>,
+    /// When the first ones got there, as a negative number, or when the attack began.
     since: f32,
+    began: f32,
+    /// When one of them last fought or was on its way.
+    active: f32,
 }
 
 pub(super) fn decide(
@@ -263,6 +271,8 @@ fn start_attack(
         target,
         staging,
         since: side.clock,
+        began: side.clock,
+        active: side.clock,
     });
     march(units, staging.unwrap_or(target), senses)
 }
@@ -300,6 +310,14 @@ fn lead_attack(
         return None;
     }
     attack.units = units.iter().map(|unit| unit.entity).collect();
+    if (units.iter()).any(|unit| matches!(unit.task, Task::Fights | Task::Marches(_))) {
+        attack.active = side.clock;
+    }
+    let is_stranded = side.clock - attack.active > IDLE_SECONDS;
+    if is_stranded || side.clock - attack.began > LONGEST_ATTACK {
+        // Whoever is left goes with the next one.
+        return None;
+    }
     let left = worth(&units);
     let middle = units.iter().map(|unit| unit.place()).sum::<Vec3>() / units.len() as f32;
     let against = side
@@ -385,14 +403,17 @@ fn lead_attack(
     command
 }
 
-/// One fast unit looks after the fields and the enemy.
+/// One fast unit on the ground looks after the fields and the enemy. Aircraft would begin the war.
 fn scout(side: &Side, mind: &mut Mind, senses: &Senses) -> Option<PlayerCommand> {
     let scout = mind
         .scout
         .and_then(|scout| side.units.iter().find(|unit| unit.entity == scout))
         .or_else(|| {
             side.units.iter().find(|unit| {
-                unit.def.speed >= 4.5 && unit.def.weapon.is_some() && unit.task == Task::Idle
+                unit.def.speed >= 4.5
+                    && unit.def.domain != registry::MoveDomain::Air
+                    && unit.def.weapon.is_some()
+                    && unit.task == Task::Idle
             })
         });
     mind.scout = scout.map(|scout| scout.entity);

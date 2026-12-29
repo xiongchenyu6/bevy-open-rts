@@ -63,7 +63,6 @@ pub(crate) fn building_place(
     wanted: Vec3,
     taken: &[Plot],
 ) -> Option<Vec3> {
-    const LANE_M: f32 = 2.6;
     let fits = |place: Vec3| {
         let plan = plan_plot(def, place, GATE_YAW);
         terrain.is_buildable(&plan)

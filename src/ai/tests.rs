@@ -42,6 +42,35 @@ fn every_faction_builds_up_a_base_and_an_army() {
 }
 
 #[test]
+fn the_widest_tanks_get_out_of_a_computer_base() {
+    for (map, faction) in [
+        ("dust_basin", Demon),
+        ("dust_basin", Alliance),
+        ("canyon_pass", Chaos),
+        ("highland_bastion", Demon),
+    ] {
+        let controllers = [Human, Ai(AiDifficulty::Hard)];
+        let mut battle = Battle::start(duel(map, [Alliance, faction], controllers));
+        battle.run(230.0);
+        let factories = battle.all(THEM, "VehicleFactory");
+        let factory = *factories.first().expect("tanks come from somewhere");
+        let half = battle.get::<Footprint>(factory).unwrap().half_length();
+        let gate = gate_place(battle.get::<Transform>(factory).unwrap(), half, 1.6);
+        let home = battle.all(US, "CommandCenter")[0];
+        let home = battle.place(home);
+        let goal = home - home.normalize() * 9.0;
+        let to = Destination {
+            target: Plot::point(goal),
+            within: 0.0,
+        };
+        let grid = battle.resource::<NavGrid>();
+        let way = grid.find_way(&mut NavSearch::default(), gate, to, 1.25, &[]);
+        let end = way.and_then(|way| way.last().copied()).unwrap_or(gate);
+        assert!(xz_distance(end, goal) < 4.0, "{map} {faction:?}: {end}");
+    }
+}
+
+#[test]
 fn a_computer_player_attacks_somebody_who_does_nothing() {
     let controllers = [Human, Ai(AiDifficulty::Hard)];
     let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));

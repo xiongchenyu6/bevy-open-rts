@@ -10,6 +10,8 @@ const DIG_REACH_M: f32 = 26.0;
 const FAR_DIG_REACH_M: f32 = 75.0;
 /// An army worth less than this in ore wins nothing any more.
 const HOPELESS: f32 = 900.0;
+/// For so many of the next buildings it looks for a place in one round.
+const PLANS: usize = 3;
 /// Deposits this close to each other are one field.
 const FIELD_M: f32 = 11.0;
 /// The middle of the field at home is no further from the command center.
@@ -55,12 +57,16 @@ pub(super) fn decide(
         .iter()
         .filter(|building| building.is_site)
         .count();
-    if let Some(def) = next_building(side, skill, mind, economy) {
+    for def in next_buildings(side, skill, mind, economy).take(PLANS) {
         if !purse.holds(def.cost, registry::Cost::default()) {
             saving = def.cost;
-        } else if sites < skill.sites
-            && let Some(place) = site_for(side, def, senses)
-        {
+            break;
+        }
+        if sites >= skill.sites {
+            break;
+        }
+        // Where there is no room for it, the next one has its turn.
+        if let Some(place) = site_for(side, def, senses) {
             purse.pay(def.cost);
             told.push(PlayerCommand::Place {
                 builders: Vec::new(),
@@ -68,6 +74,7 @@ pub(super) fn decide(
                 place,
                 yaw: GATE_YAW,
             });
+            break;
         }
     }
     // An enemy at the gate is more urgent than the next building, and so is having no army at all.
@@ -260,9 +267,11 @@ fn train_worker(
 /// there is nothing left to dig. When that one has fallen, all the rest goes: it gives up.
 fn sell_off(side: &Side, senses: &Senses, purse: &Purse) -> Option<PlayerCommand> {
     let homes = drop_offs(side);
+    // Nothing can be bought for crystal alone.
     let can_dig = side
         .deposits
         .iter()
+        .filter(|deposit| deposit.kind == ResourceKind::Ore)
         .any(|deposit| haul(side, &homes, deposit.place).is_some());
     let has_worker = side.workers().next().is_some()
         || (senses.queue.0.iter()).any(|job| job.team == side.team && job.product == "Worker");
@@ -390,23 +399,30 @@ fn goals(side: &Side, skill: &Skill, mind: &Mind, ore: i32) -> Vec<(&'static str
     goals
 }
 
-/// The next building it wants and may build; power first when the next one would starve the base.
-fn next_building(
+/// The buildings it wants and may build, most important first. A power plant takes the place of
+/// one that would starve the base.
+fn next_buildings(
     side: &Side,
     skill: &Skill,
     mind: &Mind,
     economy: &TeamEconomy,
-) -> Option<&'static registry::EntityDef> {
-    let faction = faction_def(side.faction)?;
+) -> impl Iterator<Item = &'static registry::EntityDef> {
+    let builds = |id: &str| faction_def(side.faction).is_some_and(|it| it.can_construct(id));
     let gets_crystal = side
         .workers()
         .any(|worker| worker.task == Task::Digs(ResourceKind::Crystal));
-    let next = goals(side, skill, mind, economy.ore)
+    let mut wanted = goals(side, skill, mind, economy.ore)
         .into_iter()
-        .filter(|(id, count)| side.count(id) < *count && faction.can_construct(id))
+        .filter(|(id, count)| side.count(id) < *count && builds(id))
         .filter_map(|(id, _)| registry::entity(id))
         .filter(|def| gets_crystal || economy.crystal >= def.cost.crystal)
-        .find(|def| side.can_have(def));
+        .filter(|def| side.can_have(def))
+        .map(Some)
+        .collect::<Vec<_>>();
+    if wanted.is_empty() {
+        // Power may still be short.
+        wanted.push(None);
+    }
     let in_work = side
         .buildings
         .iter()
@@ -414,31 +430,38 @@ fn next_building(
         .map(|building| building.def.power_delta)
         .sum::<i32>();
     let spare = economy.power_capacity - economy.power_used + in_work;
-    if spare + next.map_or(0, |def| def.power_delta.min(0)) >= 0 || !side.has("PowerReactor") {
-        return next;
-    }
-    ["AdvancedReactorPlant", "PowerReactor"]
+    let has_power = side.has("PowerReactor");
+    let plant = ["AdvancedReactorPlant", "PowerReactor"]
         .into_iter()
-        .filter(|id| faction.can_construct(id))
+        .filter(|id| builds(id))
         .filter_map(registry::entity)
         .find(|def| side.can_have(def) && economy.can_afford(def.cost))
-        .or(registry::entity("PowerReactor"))
+        .or(registry::entity("PowerReactor"));
+    wanted.into_iter().filter_map(move |def| {
+        let needs = def.map_or(0, |def| def.power_delta.min(0));
+        if has_power && spare + needs < 0 {
+            plant
+        } else {
+            def
+        }
+    })
 }
 
-/// Where to put a building: refineries next to ore, guns in front, the rest around the middle.
+/// Where to put a building: refineries next to ore, guns in front, the rest beside the command
+/// center. Behind it is the ore.
 fn site_for(side: &Side, def: &'static registry::EntityDef, senses: &Senses) -> Option<Vec3> {
     let front = side.front();
     let right = Vec3::new(-front.z, 0.0, front.x);
     let count = side.count(def.id) as i32;
     let (ahead, aside) = match def.id {
         "Refinery" => return refinery_site(side, def, senses),
-        "PowerReactor" | "AdvancedReactorPlant" => (-7.0, 5.0 - count as f32 * 4.6),
+        "PowerReactor" | "AdvancedReactorPlant" => (0.0, -8.5 - count as f32 * 6.0),
         "Barracks" => (6.5, 5.5 - count as f32 * 9.0),
         "VehicleFactory" => (7.0, -5.5 + count as f32 * 12.0),
-        "AircraftFactory" => (-8.0, -7.0),
-        "RadarUplink" => (0.0, 8.5),
-        "TechLab" => (-9.0, 7.0),
-        "RepairPad" => (2.0, -10.0),
+        "AircraftFactory" => (8.0, -15.0),
+        "RadarUplink" => (0.0, 15.0),
+        "TechLab" => (8.0, 14.0),
+        "RepairPad" => (16.0, -6.0),
         "CommandCenter" => (0.0, 0.0),
         // Guns: a wide front, those against aircraft further back.
         _ => {

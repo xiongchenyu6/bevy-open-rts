@@ -240,7 +240,6 @@ impl BuildingSites<'_, '_> {
         wanted: Vec3,
         yaw: f32,
     ) -> Option<Vec3> {
-        const LANE_M: f32 = 2.6;
         (0..22)
             .flat_map(|ring| {
                 let count = if ring == 0 { 1 } else { ring * 5 };
@@ -260,6 +259,10 @@ impl BuildingSites<'_, '_> {
             })
     }
 }
+
+/// Computer players leave this much room between buildings. The widest tank gets through, also
+/// between walls that stand askew to the grid.
+pub(crate) const LANE_M: f32 = 3.4;
 
 /// Buildings stand on the corners of the cells of the ground.
 fn snapped(place: Vec3) -> Vec3 {
