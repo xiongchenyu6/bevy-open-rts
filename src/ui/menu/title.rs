@@ -138,13 +138,33 @@ impl Title {
 }
 
 /// Everything in the game that others have made, with its licence.
-fn credits() -> [(&'static str, &'static str); 6] {
+fn credits() -> [(&'static str, &'static str); 9] {
     [
         (
             t("引擎", "Engine"),
             "Bevy and the Rust community (MIT / Apache 2.0)",
         ),
         (t("联机", "Online play"), "Matchbox (MIT / Apache 2.0)"),
+        (
+            t("音乐", "Music"),
+            "Juggernaut, Machina, Intervention, Goliath, Red (No Vocals Alternative Mix) and \
+             Monomyth – The Fall by Scott Buckley – released under CC-BY 4.0. \
+             www.scottbuckley.com.au (shortened)",
+        ),
+        (
+            t("音效", "Sounds"),
+            t(
+                "Freesound 与 OpenGameArt 上的录音 (CC0)",
+                "Recordings from Freesound and OpenGameArt (CC0)",
+            ),
+        ),
+        (
+            t("语音", "Voices"),
+            t(
+                "由语音模型 Kokoro-82M 朗读 (Apache 2.0)",
+                "Spoken by the speech model Kokoro-82M (Apache 2.0)",
+            ),
+        ),
         (
             t("士兵动作", "Movement of the soldiers"),
             "Mesh2Motion (CC0)",
@@ -192,13 +212,26 @@ pub(super) fn show_credits(
                         flex_grow: 1.0,
                         ..default()
                     };
+                    let list = Node {
+                        flex_wrap: FlexWrap::Wrap,
+                        column_gap: percent(4),
+                        row_gap: px(paper.text * 0.5),
+                        ..default()
+                    };
                     section(page, paper, "", node, |section| {
-                        for (what, who) in credits() {
-                            section.spawn(column(1.0)).with_children(|entry| {
-                                entry.spawn(words(what, Letters::Strong(paper.text), ink::GOLD));
-                                entry.spawn(words(who, Letters::Plain(paper.text), ink::TEXT));
-                            });
-                        }
+                        section.spawn(list).with_children(|list| {
+                            for (what, who) in credits() {
+                                let entry = Node {
+                                    width: percent(47),
+                                    ..column(1.0)
+                                };
+                                list.spawn(entry).with_children(|entry| {
+                                    let title = Letters::Strong(paper.text);
+                                    entry.spawn(words(what, title, ink::GOLD));
+                                    entry.spawn(words(who, Letters::Plain(paper.text), ink::TEXT));
+                                });
+                            }
+                        });
                     });
                 },
             );

@@ -43,7 +43,17 @@ Blasts, thrown dirt, flames and smoke, simulated with Blender's gas solver (`fir
 | `web/icons/*.png` | the icon of the game, the tank of the Alliance, by `icons.py` |
 | `ui/cameos.jpg` | portraits of all units and buildings, rendered from the game's own models by `cameos.py`; `montage` puts them on the sheet in the order of `cameos.txt` |
 | `ui/title.jpg` | the picture behind the menus, by `title.py`: the game's own models, ground and fire under a photographed sky, belfast_sunset_puresky of Poly Haven (CC0) |
-| `campaign/mission_*.jpg` | the battlefields of the missions, taken with `shot look` in the game itself |
+| `campaign/mission_*.jpg` | scenes from the battlefields of the missions, taken with `shot battle` in the game itself |
 | `fonts/BarlowCondensed-*.ttf` | [Barlow](https://github.com/jpt/barlow) by Jeremy Tribby, SIL Open Font License 1.1 |
 | `fonts/wqy-microhei-ui.ttf` | the Chinese signs that the game uses, cut out of WenQuanYi Micro Hei (Apache-2.0 or GPL-3 with font exception) by `scripts/subset_font.sh`; see `fonts/WQY-LICENSE-PROVENANCE.md` |
 
+## Sounds, music and voices (`assets/sfx`, `assets/music`, `assets/voice`)
+
+Made by the scripts in `tools/audio/`; its [README](tools/audio/README.md) says how, and
+[`sources.csv`](tools/audio/sources.csv) names author, licence and address of every single recording.
+
+| | |
+| --- | --- |
+| `sfx/*` | recordings from Freesound and OpenGameArt, all CC0 1.0, and synthetic tones and noise |
+| `music/*` | six pieces by [Scott Buckley](https://www.scottbuckley.com.au), shortened, CC-BY 4.0. The credits of the game name them: that is a condition of the licence |
+| `voice/*` | spoken by the speech model Kokoro-82M (Apache-2.0). The voices are not those of real people |

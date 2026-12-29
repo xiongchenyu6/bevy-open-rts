@@ -6,11 +6,11 @@ Not submitted. Steam asks what in the game was made with generative AI, before r
 ## Made before release
 
 > The bodies of the infantry were shaped by an open image-to-3D model from generated pictures, and then rebuilt, rigged,
-> painted and armed by hand-written scripts. Large parts of the program, the texts and the scripts that build the other
-> models, textures and sounds were written with the help of an AI coding tool.
+> painted and armed by scripts. All spoken lines were made with an open text-to-speech model. Large parts of the program,
+> the texts and the scripts that build the other models, textures and sounds were written with the help of an AI coding
+> tool. The music and the recordings behind the sound effects are the work of people.
 
-`ASSETS.md` lists the origin of every file. The answer has to be compared with it, and with the sounds and voices, before
-it is submitted.
+`ASSETS.md` lists the origin of every file. The answer has to be compared with it before it is submitted.
 
 ## Made while the game runs
 

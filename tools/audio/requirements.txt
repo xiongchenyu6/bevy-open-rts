@@ -1,0 +1,12 @@
+numpy
+scipy
+soundfile
+Pillow
+# the voices
+kokoro-onnx
+misaki[zh]
+addict
+pypinyin-dict
+pyworld
+# reading them back
+faster-whisper
