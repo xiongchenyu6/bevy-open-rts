@@ -82,8 +82,8 @@ impl Step {
                 "Drag the ground with one finger. Two fingers bring you closer.",
             ),
             (Self::Worker, _) => t(
-                "工程车采矿,也负责建造。",
-                "Workers gather ore, and they build. Yours stand beside the command center.",
+                "工程车采矿,也负责建造。点选一辆,或使用上方的按钮。",
+                "Workers gather ore, and they build. Click one, or use the button at the top.",
             ),
             (Self::Power, _) => t(
                 "在命令面板打开建筑页,选择它,再选一块绿色的地面。",
@@ -122,6 +122,7 @@ impl Step {
                 .into_iter()
                 .chain([HudAct::Turn(card::Page::Buildings)])
                 .collect(),
+            Self::Worker => vec![HudAct::IdleWorker],
             Self::Soldiers => vec![HudAct::Train("LightRifleInfantry")],
             Self::March => vec![HudAct::Army],
             _ => Vec::new(),

@@ -190,17 +190,26 @@ pub(crate) fn powered_combat_offline(
     })
 }
 
-pub(crate) fn monitor_low_power_audio_feedback(
+/// Tells the player when the power runs low and when it is back.
+pub(crate) fn watch_power(
     economies: Res<Economies>,
-    visible_player: Option<Res<VisiblePlayer>>,
-    mut feedback: ResMut<AudioFeedback>,
-    mut battle_log: ResMut<BattleLog>,
+    visible_player: Res<VisiblePlayer>,
+    mut was_low: Local<bool>,
+    mut news: MessageWriter<News>,
 ) {
-    let player = visible_player_team(visible_player.as_deref());
-    if record_low_power_audio_feedback(&mut feedback, economies.get(player).low_power()) {
-        let text = t("电力不足：生产减速", "Low power: production slows down");
-        battle_log.say(Tone::Alarm, text, None);
+    let Some(player) = controlled_player_team(Some(&*visible_player)) else {
+        return;
+    };
+    let is_low = economies.get(player).low_power();
+    if is_low != *was_low {
+        let what = if is_low {
+            Happening::PowerLow
+        } else {
+            Happening::PowerBack
+        };
+        news.write(News::new(player, what));
     }
+    *was_low = is_low;
 }
 
 #[cfg(test)]

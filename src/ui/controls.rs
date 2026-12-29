@@ -76,6 +76,13 @@ pub(crate) struct Hand {
 }
 
 impl Hand {
+    /// Whether the pointer is on something that can be pressed.
+    pub(crate) fn is_over_control(&self) -> bool {
+        self.over
+            .as_ref()
+            .is_some_and(|(_, act)| *act != Act::Nothing)
+    }
+
     /// The control that has to be explained now.
     pub(crate) fn question(&self, is_finger: bool) -> Option<Entity> {
         let asks = if is_finger {
@@ -186,6 +193,34 @@ fn press_controls(
     }
 }
 
+/// What is pressed clicks, what is touched ticks.
+fn sound_controls(
+    hand: Res<Hand>,
+    input: Res<PointerInput>,
+    controls: Query<&Control>,
+    mut chosen: MessageReader<Chosen>,
+    mut touched: Local<Option<Act>>,
+    mut cues: MessageWriter<Cue>,
+) {
+    if chosen.read().count() > 0 {
+        cues.write(Cue::Sound(Sound::Press));
+    }
+    let over = hand
+        .over
+        .as_ref()
+        .filter(|_| !input.is_finger)
+        .filter(|(entity, act)| {
+            *act != Act::Nothing && controls.get(*entity).is_ok_and(|control| control.is_on)
+        });
+    let act = over.map(|(_, act)| act);
+    if act.is_some() && act != touched.as_ref() {
+        cues.write(Cue::Sound(Sound::Touch));
+    }
+    if act != touched.as_ref() {
+        *touched = act.cloned();
+    }
+}
+
 /// Plates light up under the pointer.
 fn light_controls(
     hand: Res<Hand>,
@@ -216,6 +251,7 @@ impl Plugin for ControlsPlugin {
         app.init_resource::<Hand>()
             .add_message::<Chosen>()
             .add_systems(PreUpdate, press_controls.after(read_pointer))
+            .add_systems(Update, sound_controls)
             .add_systems(
                 PostUpdate,
                 light_controls.before(bevy::ui::UiSystems::Prepare),

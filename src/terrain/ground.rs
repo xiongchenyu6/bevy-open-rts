@@ -390,10 +390,11 @@ pub(crate) fn lay_ground(
             rough: Vec4::from_slice(&rough),
             cliff: Vec4::new(1.0 / metres[4], rough[4], 0.90, 0.76),
             wet: wet.extend(WATER_LEVEL),
-            glow: if spec.biome == Biome::Ash {
-                Vec4::new(2.6, 0.62, 0.08, 0.0)
-            } else {
-                Vec4::ZERO
+            glow: match spec.biome {
+                Biome::Ash => Vec4::new(2.6, 0.62, 0.08, 0.0),
+                Biome::Desert => Vec4::W,
+                Biome::Snow => Vec4::W * 0.8,
+                Biome::Highland => Vec4::ZERO,
             },
         },
         colours: images.add(blank([90, 80, 70, 255])),

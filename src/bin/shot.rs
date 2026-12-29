@@ -11,10 +11,13 @@
 //!       fight that is going on, or waits for the next one
 //!   shot play <map|menu> <dir> <WxH> <step>...
 //!       plays like a person, against a computer on this map or from the main menu. Steps:
-//!       wait=<seconds> snap=<name> film=<name>,<seconds> press=<name of a control> rest=<name>
-//!       point=x,y click=x,y order=x,y (right button) frame=x,y,x,y tap=x,y hold=x,y swipe=x,y,x,y
-//!       key=<KeyCode> wheel=<lines> look=x,z,distance reveal; places in parts of the screen,
-//!       0..1; `rest` keeps the pointer there
+//!       wait=<seconds> skip=<seconds> (undrawn, quicker) end=<seconds> (until the match is over)
+//!       snap=<name> film=<name>,<seconds> press=<name of a control> try=<name> (press it if it
+//!       is there) touch=<name> (with a finger) rest=<name> (keep the pointer there)
+//!       until=<name> (waits for a control that comes from the net)
+//!       point=x,y click=x,y order=x,y (right button) frame=x,y,x,y tap=x,y swipe=x,y,x,y
+//!       hold=<x,y or name> lift=<x,y or name> (a finger that stays) key=<KeyCode> wheel=<lines>
+//!       look=x,z,distance reveal; places in parts of the screen, 0..1
 #![cfg_attr(target_arch = "wasm32", no_main)]
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -29,6 +32,9 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_dis
 use bevy_open_rts::*;
 
 type Outcome<T = ()> = Result<T, String>;
+
+/// For what comes from another machine, in real time.
+const PATIENCE: Duration = Duration::from_secs(90);
 
 fn main() -> std::process::ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -172,17 +178,49 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
                 let [seconds] = numbers(how)?;
                 run(&mut app, (seconds * 30.0) as usize);
             }
+            "skip" | "end" => {
+                let [seconds] = numbers(how)?;
+                let until = shot_clock(&app) + seconds;
+                shot_draw(&mut app, false);
+                while shot_clock(&app) < until && !(what == "end" && shot_match_is_over(&app)) {
+                    app.update();
+                }
+                println!("{what}: {:.0} s of the match", shot_clock(&app));
+                shot_draw(&mut app, true);
+                run(&mut app, 8);
+            }
             "snap" => save(&mut app, dir.join(format!("{how}.png")))?,
             "film" => {
                 let (name, seconds) = how.split_once(',').ok_or("film=<name>,<seconds>")?;
                 let [seconds] = numbers(seconds)?;
                 film(&mut app, size, &dir.join(format!("{name}.mp4")), seconds)?;
             }
-            "press" | "rest" => {
-                let at = shot_find_control(&mut app, how).ok_or(format!("no control {how}"))?;
+            "until" => {
+                let begin = Instant::now();
+                while shot_find_control(&mut app, how).is_none() {
+                    if begin.elapsed() > PATIENCE {
+                        return Err(format!("{how} does not come"));
+                    }
+                    run(&mut app, 1);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            "press" | "rest" | "touch" | "try" => {
+                let Some(at) = shot_find_control(&mut app, how) else {
+                    println!("{what} {how}: not there");
+                    if what == "try" {
+                        continue;
+                    }
+                    return Err(format!("no control {how}"));
+                };
+                println!("{what} {how}: {:.0},{:.0}", at.x, at.y);
+                if what == "touch" {
+                    tap(&mut app, at);
+                    continue;
+                }
                 shot_move_pointer(&mut app, at);
                 run(&mut app, 12);
-                if what == "press" {
+                if what != "rest" {
                     click(&mut app, MouseButton::Left);
                 }
             }
@@ -209,18 +247,18 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
                 shot_press_button(&mut app, MouseButton::Left, false);
                 run(&mut app, 2);
             }
-            "tap" | "hold" => {
-                let at = place(how)?;
-                shot_touch(&mut app, 1, at, TouchPhase::Started);
-                run(&mut app, if what == "tap" { 2 } else { 20 });
-                if what == "tap" {
-                    shot_touch(&mut app, 1, at, TouchPhase::Ended);
-                }
-                run(&mut app, 2);
-            }
-            "lift" => {
-                shot_touch(&mut app, 1, place(how)?, TouchPhase::Ended);
-                run(&mut app, 2);
+            "tap" => tap(&mut app, place(how)?),
+            "hold" | "lift" => {
+                let control = shot_find_control(&mut app, how);
+                let at = control.map_or_else(|| place(how), Ok)?;
+                let is_down = what == "hold";
+                let phase = if is_down {
+                    TouchPhase::Started
+                } else {
+                    TouchPhase::Ended
+                };
+                shot_touch(&mut app, 1, at, phase);
+                run(&mut app, if is_down { 40 } else { 2 });
             }
             "swipe" => {
                 let [x0, y0, x1, y1] = numbers(how)?;
@@ -264,6 +302,13 @@ fn click(app: &mut App, button: MouseButton) {
     run(app, 2);
     shot_press_button(app, button, false);
     run(app, 3);
+}
+
+fn tap(app: &mut App, at: Vec2) {
+    shot_touch(app, 1, at, TouchPhase::Started);
+    run(app, 2);
+    shot_touch(app, 1, at, TouchPhase::Ended);
+    run(app, 4);
 }
 
 fn key_named(name: &str) -> Option<KeyCode> {
@@ -384,6 +429,8 @@ fn film(app: &mut App, size: &str, path: &Path, seconds: f32) -> Outcome {
     let target = app.world().resource::<ShotCanvas>().0.clone();
     let count = (seconds * 30.0) as usize;
     app.insert_resource(Reel::default());
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    shot_note_film(app, &name);
     let mut written = 0;
     for i in 0..count + 200 {
         if i < count {
@@ -412,6 +459,8 @@ fn film(app: &mut App, size: &str, path: &Path, seconds: f32) -> Outcome {
             "{written} of {count} frames, ffmpeg {status}"
         )));
     }
+    let sounds = path.with_file_name("sounds.txt");
+    std::fs::write(&sounds, shot_sounds(app)).map_err(|error| problem(&error))?;
     println!("{}", path.display());
     Ok(())
 }

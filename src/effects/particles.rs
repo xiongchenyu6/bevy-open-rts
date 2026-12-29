@@ -2,55 +2,6 @@
 
 use super::*;
 
-/// Random numbers for the picture. The rules never see them.
-pub(super) struct Dice(u32);
-
-impl Default for Dice {
-    fn default() -> Self {
-        Self(0x9e37_79b9)
-    }
-}
-
-impl Dice {
-    /// 0..1
-    pub(super) fn unit(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        (self.0 >> 8) as f32 / 16_777_216.0
-    }
-
-    pub(super) fn within(&mut self, low: f32, high: f32) -> f32 {
-        low + (high - low) * self.unit()
-    }
-
-    pub(super) fn chance(&mut self, share: f32) -> bool {
-        self.unit() < share
-    }
-
-    /// How often something with this rate happens in a moment.
-    pub(super) fn times(&mut self, rate: f32, dt: f32) -> usize {
-        (rate * dt + self.unit()).floor().max(0.0) as usize
-    }
-
-    /// Any direction along the ground.
-    pub(super) fn around(&mut self) -> Vec3 {
-        let angle = self.within(0.0, TAU);
-        Vec3::new(angle.cos(), 0.0, angle.sin())
-    }
-
-    /// Any direction above the ground.
-    pub(super) fn upwards(&mut self) -> Vec3 {
-        (self.around() + Vec3::Y * self.within(0.25, 1.6)).normalize()
-    }
-
-    /// A point in a ball.
-    pub(super) fn jitter(&mut self, radius: f32) -> Vec3 {
-        let [x, y, z] = [(); 3].map(|()| self.within(-1.0, 1.0));
-        Vec3::new(x, y, z).clamp_length_max(1.0) * radius
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Speck {
     /// Plays once.

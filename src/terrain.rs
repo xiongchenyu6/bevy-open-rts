@@ -26,6 +26,10 @@ pub(crate) use water::WaterPlugin;
 pub(crate) const TERRAIN_CELL_M: f32 = 0.5;
 /// Height difference across one cell from which ground counts as a cliff (about 36 degrees).
 const CLIFF_STEP_M: f32 = 0.36;
+/// Boulders stand this high in the way of looks and shots.
+const BOULDER_COVER_M: f32 = 1.7;
+/// Land that reaches less than this into a line is not in its way.
+const GRAZE_M: f32 = 0.3;
 
 /// What covers a cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -55,6 +59,8 @@ pub(crate) struct TerrainField {
     depth: i32,
     heights: Arc<[f32]>,
     ground: Arc<[Ground]>,
+    /// How high each cell stands in the way of looks and shots.
+    cover: Arc<[f32]>,
 }
 
 impl Default for TerrainField {
@@ -66,6 +72,7 @@ impl Default for TerrainField {
             depth: 0,
             heights: Arc::default(),
             ground: Arc::default(),
+            cover: Arc::default(),
         }
     }
 }
@@ -133,12 +140,23 @@ impl TerrainField {
         for i in feet {
             ground[i as usize] = Ground::Cliff;
         }
+        let cover = (0..width * depth)
+            .map(|i| {
+                let boulders = if ground[i as usize] == Ground::Rock {
+                    BOULDER_COVER_M
+                } else {
+                    0.0
+                };
+                level(i % width, i / width) + boulders
+            })
+            .collect();
         Self {
             spec,
             width,
             depth,
             heights,
             ground: ground.into(),
+            cover,
         }
     }
 
@@ -161,11 +179,6 @@ impl TerrainField {
 
     pub(crate) fn spec(&self) -> &'static TerrainSpec {
         self.spec
-    }
-
-    /// Cells along x and z.
-    pub(crate) fn cells(&self) -> (i32, i32) {
-        (self.width, self.depth)
     }
 
     pub(crate) fn cell_centre(&self, x: i32, z: i32) -> Vec3 {
@@ -216,6 +229,7 @@ impl TerrainField {
         Vec3::new(-slope(Vec3::X * reach), 1.0, -slope(Vec3::Z * reach)).normalize()
     }
 
+    #[cfg(test)]
     /// True when a ground step enters a cell that cannot be entered. A body that already stands
     /// in one may leave.
     pub(crate) fn step_blocked(&self, from: Vec3, to: Vec3) -> bool {
@@ -245,6 +259,29 @@ impl TerrainField {
                 plan.gap(self.cell_centre(x, z)) > 0.0 || self.ground(x, z) == Ground::Open
             })
         })
+    }
+
+    /// How high the land stands in the way of looks and shots at a place, with its boulders.
+    pub(crate) fn cover_at(&self, place: Vec2) -> f32 {
+        let cell = ((place + self.spec.half) / TERRAIN_CELL_M)
+            .floor()
+            .as_ivec2();
+        let is_inside = |at: i32, size: i32| (0..size).contains(&at);
+        if is_inside(cell.x, self.width) && is_inside(cell.y, self.depth) {
+            self.cover[(cell.y * self.width + cell.x) as usize]
+        } else {
+            0.0
+        }
+    }
+
+    /// Whether neither a cliff nor a boulder stands between two points.
+    pub(crate) fn is_clear(&self, from: Vec3, to: Vec3) -> bool {
+        let steps = (xz_distance(from, to) / TERRAIN_CELL_M).ceil() as i32;
+        self.is_empty()
+            || (1..steps).all(|i| {
+                let point = from.lerp(to, i as f32 / steps as f32);
+                self.cover_at(point.xz()) < point.y + GRAZE_M
+            })
     }
 
     /// Where a camera ray meets the ground.
@@ -304,21 +341,6 @@ pub(crate) fn settle_new_entities_on_terrain(
     }
 }
 
-/// Flat ground without anything neutral on it, for tests that lay out their own situation.
-#[cfg(test)]
-pub(crate) fn clear_open_ground(app: &mut App) {
-    app.insert_resource(TerrainField::default());
-    let neutral = app
-        .world_mut()
-        .query_filtered::<(Entity, &Team), With<Footprint>>()
-        .iter(app.world())
-        .filter_map(|(entity, team)| (*team == Team::Neutral).then_some(entity))
-        .collect::<Vec<_>>();
-    for entity in neutral {
-        app.world_mut().despawn(entity);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,7 +353,10 @@ mod tests {
     fn field() -> TerrainField {
         TerrainField::new(Box::leak(Box::new(TerrainSpec {
             half: vec2(20.0, 20.0),
-            high: vec![(1, slab(14.0, 0.0, 9.0, 30.0))],
+            high: vec![(
+                1,
+                poly(&[(5.0, -30.0), (23.0, -30.0), (23.0, 30.0), (5.0, 30.0)]),
+            )],
             ramps: vec![ramp((-1.0, 0.0), (6.0, 0.0), 2.5, 0)],
             water: vec![path(3.0, &[(-10.0, -30.0), (-10.0, 30.0)])],
             fords: vec![path(2.5, &[(-15.0, 0.0), (-5.0, 0.0)])],
@@ -357,6 +382,24 @@ mod tests {
         assert!(field.step_blocked(at(-3.0, 6.0), at(-3.0, 13.0)), "rocks");
         assert!(!field.step_blocked(at(-3.0, 0.0), at(12.0, 0.0)), "ramp");
         assert!(!field.step_blocked(at(-3.0, 0.0), at(-16.0, 0.0)), "ford");
+    }
+
+    #[test]
+    fn cliffs_and_boulders_stand_in_the_way_of_looks() {
+        let field = field();
+        let eye = |x: f32, z: f32| {
+            let place = at(x, z);
+            place.with_y(field.height_at(place) + 1.2)
+        };
+        let clear = |from: (f32, f32), to: (f32, f32)| {
+            field.is_clear(eye(from.0, from.1), eye(to.0, to.1))
+                && field.is_clear(eye(to.0, to.1), eye(from.0, from.1))
+        };
+        assert!(clear((-3.0, 0.0), (-16.0, 0.0)), "over water");
+        assert!(!clear((2.0, -9.0), (19.0, -9.0)), "up the cliff");
+        assert!(clear((-6.0, -9.0), (6.5, -9.0)), "to the edge of a cliff");
+        assert!(!clear((-3.0, 8.0), (-3.0, 18.0)), "through boulders");
+        assert!(clear((9.0, -9.0), (15.0, 9.0)), "along the high ground");
     }
 
     #[test]

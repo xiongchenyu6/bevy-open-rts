@@ -24,13 +24,16 @@ map, the players and their armies and teams, how good the computer players are, 
   next piece by themselves. More workers and short ways make you rich.
 - **Power.** Without enough of it training takes longer and the heavy defences and the radar go out. Watch the
   lightning sign at the top.
-- **Everything has an answer.** Rockets stop tanks and aircraft, guns and fire stop soldiers, tanks stop vehicles
-  and buildings. Rest the pointer on a unit's button to see what it is good for.
-- **The land.** Nothing on the ground crosses cliffs, rocks, woods or water. Ramps are the only ways up. Who stands
-  high sees and shoots further.
-- **Neutral buildings.** Soldiers next to an oil derrick, a hospital or a bunker take it for your side.
-- **Losing** your headquarters and everything that could replace it, or all buildings, ends the battle. The goals
-  are at the top left.
+- **Everything has an answer.** Rockets stop tanks and aircraft, machine guns and fire stop soldiers, tanks stop
+  light vehicles, howitzers and bombs break buildings. Rest the pointer on a unit's button to see what it is good
+  for.
+- **The land.** Nothing on the ground crosses cliffs, rocks, woods or water. Ramps are the only ways up. Cliffs and
+  boulders also stop straight shots and hide what is behind them, and from below you do not see who stands above.
+  Howitzers fire over them when somebody sees the target. Aircraft see and pass over everything.
+- **Neutral buildings.** The cheap riflemen of every army can take an oil derrick, a hospital or a bunker for your
+  side. Select them and give the order on the building.
+- **Defeat** comes when you have neither a headquarters nor a worker who could build a new one. With the goal
+  "Headquarters" the building alone decides. What a mission asks for is written at the top left.
 
 ## With mouse and keyboard
 

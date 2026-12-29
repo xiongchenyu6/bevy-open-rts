@@ -31,8 +31,6 @@ pub(crate) struct UnitGroups {
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SelectionRequest {
     Nothing,
-    /// One thing, with the view on it.
-    Visit(Entity),
     /// Only those of the selection that are of this kind.
     OnlyKind(&'static str),
     NextIdleWorker,
@@ -40,8 +38,6 @@ pub(crate) enum SelectionRequest {
     Army {
         on_screen: bool,
     },
-    /// The next building of this kind.
-    Next(&'static str),
     Group(usize),
     SetGroup(usize),
     AddToGroup(usize),
@@ -71,7 +67,6 @@ pub(crate) fn select_by_pointer(
     command_mode: Res<CommandMode>,
     mut pointer: BattlePointer,
     mut last_click: Local<LastClick>,
-    mut audio_feedback: ResMut<AudioFeedback>,
     things: Query<SelectionItem<'_>>,
 ) {
     let Some(team) = controlled_player_team(Some(&*visible_player)) else {
@@ -162,7 +157,6 @@ pub(crate) fn select_by_pointer(
     } else {
         select_only(&mut commands, &things, &chosen);
     }
-    greet(&mut audio_feedback, team, &things, &chosen);
 }
 
 /// Number keys: select, with Ctrl set, with Shift add to it. Twice shows the group.
@@ -199,7 +193,7 @@ pub(crate) fn serve_selection_requests(
     mut requests: MessageReader<SelectionRequest>,
     mut groups: ResMut<UnitGroups>,
     mut camera: ResMut<RtsCamera>,
-    mut audio_feedback: ResMut<AudioFeedback>,
+    mut cues: MessageWriter<Cue>,
     mut last_worker: Local<Option<Entity>>,
     things: Query<SelectionItem<'_>>,
     idle: Query<(), (With<Unit>, IdleUnitOrderFilter, Without<OrderQueue>)>,
@@ -214,10 +208,6 @@ pub(crate) fn serve_selection_requests(
         let mut focus = None;
         let chosen = match *request {
             SelectionRequest::Nothing => Vec::new(),
-            SelectionRequest::Visit(entity) => {
-                focus = place_of(entity);
-                vec![entity]
-            }
             SelectionRequest::OnlyKind(id) => own()
                 .filter(|(_, _, _, _, _, unit, structure, selected)| {
                     *selected
@@ -243,7 +233,7 @@ pub(crate) fn serve_selection_requests(
                     .copied();
                 *last_worker = next;
                 let Some(worker) = next else {
-                    record_sound_audio_feedback(&mut audio_feedback, SoundEffectKind::Error);
+                    cues.write(Cue::Sound(Sound::Error));
                     continue;
                 };
                 focus = place_of(worker);
@@ -256,23 +246,6 @@ pub(crate) fn serve_selection_requests(
                 })
                 .map(|item| item.0)
                 .collect(),
-            SelectionRequest::Next(id) => {
-                let mut buildings = own()
-                    .filter(|(_, _, _, _, _, _, structure, _)| {
-                        structure.is_some_and(|structure| structure.id == id)
-                    })
-                    .map(|item| (item.0, item.7))
-                    .collect::<Vec<_>>();
-                buildings.sort_unstable();
-                let now = buildings.iter().position(|(_, selected)| *selected);
-                let next = now.map_or(0, |now| (now + 1) % buildings.len());
-                let Some((building, _)) = buildings.get(next).copied() else {
-                    record_sound_audio_feedback(&mut audio_feedback, SoundEffectKind::Error);
-                    continue;
-                };
-                focus = place_of(building);
-                vec![building]
-            }
             SelectionRequest::SetGroup(slot) | SelectionRequest::AddToGroup(slot) => {
                 let mut group = own()
                     .filter(|item| item.7)
@@ -312,7 +285,6 @@ pub(crate) fn serve_selection_requests(
             }
         };
         select_only(&mut commands, &things, &chosen);
-        greet(&mut audio_feedback, team, &things, &chosen);
         if let Some(focus) = focus {
             camera.look_at(focus, *bounds);
         }
@@ -327,22 +299,6 @@ fn select_only(commands: &mut Commands, things: &Query<SelectionItem<'_>>, chose
             _ => {}
         }
     }
-}
-
-/// The voice or the sound of those who have been selected.
-fn greet(
-    audio_feedback: &mut AudioFeedback,
-    team: Team,
-    things: &Query<SelectionItem<'_>>,
-    chosen: &[Entity],
-) {
-    let own = chosen
-        .iter()
-        .filter_map(|entity| things.get(*entity).ok())
-        .filter(|item| *item.3 == team)
-        .collect::<Vec<_>>();
-    let speaks = own.iter().any(|item| item.5.is_some_and(is_voice_unit));
-    record_selection_audio_feedback(audio_feedback, !own.is_empty(), speaks);
 }
 
 /// The kinds of units in the full selection, while Tab goes through them one by one.
@@ -428,7 +384,7 @@ mod tests {
             .init_resource::<Time<Real>>()
             .init_resource::<MapBounds>()
             .init_resource::<RtsCamera>()
-            .init_resource::<AudioFeedback>()
+            .add_message::<Cue>()
             .init_resource::<PointerInput>()
             .insert_resource(VisiblePlayer::per_player(Team::Player(0)))
             .add_message::<SelectionRequest>();

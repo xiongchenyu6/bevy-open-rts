@@ -1,10 +1,16 @@
 //! Fog of war: what the viewing player sees now, has seen before, and has never seen.
 
+use std::f32::consts::TAU;
+
 use crate::*;
 
-pub(crate) const FOG_REVEAL_RADIUS: f32 = 11.5;
-
-pub(crate) const FOG_COMPENSATION: f32 = 2.0;
+/// Things have a size, so they are noticed this much further away.
+const NOTICE_M: f32 = 2.0;
+/// Eyes of units and of buildings above the ground.
+const EYE_M: f32 = 1.2;
+const TOWER_EYE_M: f32 = 3.0;
+/// Looks are followed over the land in steps of this length, side by side as far apart.
+const LOOK_STEP_M: f32 = 0.4;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct VisibilityState {
@@ -17,10 +23,105 @@ pub(crate) struct FogMemoryVisible;
 #[derive(Component)]
 pub(crate) struct VisionRadius(pub(crate) f32);
 
+/// Somebody who looks around. Cliffs and boulders are in the way, except from the air.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Eye {
+    pub(crate) team: Team,
+    at: Vec3,
+    reach: f32,
+    is_high: bool,
+}
+
+pub(crate) type EyeItem<'a> = (
+    &'a Team,
+    &'a Transform,
+    &'a VisionRadius,
+    Option<&'a MovementDomain>,
+    Has<Structure>,
+);
+
+impl Eye {
+    pub(crate) fn of(
+        (team, transform, sight, domain, is_building): (
+            &Team,
+            &Transform,
+            &VisionRadius,
+            Option<&MovementDomain>,
+            bool,
+        ),
+    ) -> Self {
+        let height = if is_building { TOWER_EYE_M } else { EYE_M };
+        Self {
+            team: *team,
+            at: transform.translation + Vec3::Y * height,
+            reach: sight.0 + NOTICE_M,
+            is_high: domain != Some(&MovementDomain::Terrain),
+        }
+    }
+
+    /// Whether it sees a point, which may be up in the air itself.
+    pub(crate) fn sees(&self, point: Vec3, is_in_air: bool, field: &TerrainField) -> bool {
+        xz_distance(self.at, point) <= self.reach
+            && (self.is_high || is_in_air || field.is_clear(self.at, point))
+    }
+
+    /// The cells of the fog that it looks into. `marks` is all false before and after.
+    fn view(&self, bounds: MapBounds, field: &TerrainField, marks: &mut [bool]) -> Vec<u32> {
+        let mut cells = Vec::new();
+        if self.is_high || field.is_empty() {
+            mark_disc(marks, bounds, self.at, self.reach);
+            cells.extend((0..marks.len() as u32).filter(|cell| marks[*cell as usize]));
+        } else {
+            let steps = (self.reach / LOOK_STEP_M).ceil() as usize;
+            let looks = (TAU * self.reach / LOOK_STEP_M).ceil() as usize;
+            for look in 0..looks {
+                let towards = Vec2::from_angle(TAU * look as f32 / looks as f32);
+                // How steeply the land so far makes it look upwards.
+                let mut horizon = f32::NEG_INFINITY;
+                for step in 0..=steps {
+                    let far = (step as f32 * LOOK_STEP_M).min(self.reach);
+                    let place = self.at.xz() + towards * far;
+                    if !bounds.contains_ground_point(place.extend(0.0).xzy()) {
+                        break;
+                    }
+                    let rise = (field.cover_at(place) - self.at.y) / far.max(LOOK_STEP_M);
+                    if rise + SEEN_ABOVE_M / far.max(LOOK_STEP_M) < horizon {
+                        continue;
+                    }
+                    horizon = horizon.max(rise);
+                    // Next to each other, looks leave gaps of less than a cell.
+                    let cell = FogOfWar::cell(place.extend(0.0).xzy(), bounds);
+                    for near in [cell, cell + 1, cell + FOG_TEXELS, cell + FOG_TEXELS + 1] {
+                        if near < marks.len() && !std::mem::replace(&mut marks[near], true) {
+                            cells.push(near as u32);
+                        }
+                    }
+                }
+            }
+        }
+        for cell in &cells {
+            marks[*cell as usize] = false;
+        }
+        cells
+    }
+}
+
+/// The ground is seen if something of this height on it would be.
+const SEEN_ABOVE_M: f32 = 0.25;
+
+/// What somebody saw when it was last worked out.
+pub(crate) struct View {
+    eye: Eye,
+    cells: Vec<u32>,
+    is_used: bool,
+}
+
 /// Grid cells along each side of the map in which sight is remembered and drawn.
 pub(crate) const FOG_TEXELS: usize = 256;
 /// The picture of the fog follows sight at this pace.
 const FOG_REDRAW_SECONDS: f32 = 0.05;
+/// Who has moved this far looks around anew.
+const LOOK_AGAIN_M: f32 = 0.5;
 const FOG_GLIDE_PER_SECOND: f32 = 7.0;
 
 /// What the viewing player has seen of the map.
@@ -77,16 +178,22 @@ pub(crate) fn initial_visibility_state(team: Team, visible_team: Team) -> Visibi
 
 /// Remembers what the viewing player and allies see now and draws it into the fog picture that
 /// every world material reads (red: seen now, green: seen before).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_fog_of_war(
     time: Res<Time>,
     visible_player: Res<VisiblePlayer>,
     relations: Res<TeamRelations>,
     bounds: Res<MapBounds>,
+    field: Res<TerrainField>,
     mut fog: ResMut<FogOfWar>,
-    revealers: Query<(&Team, &Transform, &VisionRadius, &VisibilityState)>,
+    mut views: Local<HashMap<Entity, View>>,
+    eyes: Query<(Entity, EyeItem, &VisibilityState)>,
     shared: Option<Res<WorldShared>>,
     images: Option<ResMut<Assets<Image>>>,
 ) {
+    if field.is_changed() || bounds.is_changed() {
+        views.clear();
+    }
     fog.since_redraw += time.delta_secs();
     if fog.since_redraw < FOG_REDRAW_SECONDS {
         return;
@@ -96,12 +203,33 @@ pub(crate) fn update_fog_of_war(
     let everything = visible_player.all_players_visible();
     let mut seen = vec![everything; FOG_TEXELS * FOG_TEXELS];
     if !everything {
-        for (team, transform, vision, state) in &revealers {
-            if state.visible && relations.are_allied(visible_player.team, *team) {
-                let radius = vision.0 + FOG_COMPENSATION;
-                mark_disc(&mut seen, *bounds, transform.translation, radius);
+        let mut marks = Vec::new();
+        for (entity, eye, state) in &eyes {
+            let eye = Eye::of(eye);
+            if !state.visible || !relations.are_allied(visible_player.team, eye.team) {
+                continue;
+            }
+            let is_same = |view: &View| {
+                view.eye.reach == eye.reach && view.eye.at.distance(eye.at) < LOOK_AGAIN_M
+            };
+            if !views.get(&entity).is_some_and(is_same) {
+                marks.resize(seen.len(), false);
+                let view = View {
+                    eye,
+                    cells: eye.view(*bounds, &field, &mut marks),
+                    is_used: true,
+                };
+                views.insert(entity, view);
+            }
+            let Some(view) = views.get_mut(&entity) else {
+                continue;
+            };
+            view.is_used = true;
+            for cell in &view.cells {
+                seen[*cell as usize] = true;
             }
         }
+        views.retain(|_, view| std::mem::take(&mut view.is_used));
         for (explored, seen) in fog.explored.iter_mut().zip(&seen) {
             *explored |= seen;
         }
@@ -189,18 +317,25 @@ fn softened(cells: &[bool]) -> Vec<f32> {
     across(&across(&numbers, 1), FOG_TEXELS)
 }
 
+/// Where others look when they look at a body.
+pub(crate) fn middle_of(place: Vec3, is_building: bool) -> Vec3 {
+    place + Vec3::Y * if is_building { 1.5 } else { BODY_HEIGHT_M }
+}
+
 pub(crate) fn update_visibility(
     mut commands: Commands,
     visible_player: Res<VisiblePlayer>,
     relations: Res<TeamRelations>,
-    mut visibility_params: ParamSet<(
-        Query<(&Team, &Transform, &VisionRadius, &VisibilityState)>,
+    field: Res<TerrainField>,
+    mut bodies: ParamSet<(
+        Query<(EyeItem, &VisibilityState)>,
         Query<(
             Entity,
             &Team,
             &Transform,
-            Option<&Structure>,
-            Option<&FogMemoryVisible>,
+            Option<&MovementDomain>,
+            Has<Structure>,
+            Has<FogMemoryVisible>,
             &mut VisibilityState,
         )>,
     )>,
@@ -208,28 +343,30 @@ pub(crate) fn update_visibility(
     let visible_team = visible_player.team;
     let all_players_visible = visible_player.all_players_visible();
     // Allies share what they see.
-    let revealers = visibility_params
+    let eyes = bodies
         .p0()
         .iter()
-        .filter(|(team, .., state)| relations.are_allied(visible_team, **team) && state.visible)
-        .map(|(_, transform, sight, _)| (transform.translation, sight.0))
+        .filter(|(_, state)| state.visible)
+        .map(|(eye, _)| Eye::of(eye))
+        .filter(|eye| relations.are_allied(visible_team, eye.team))
         .collect::<Vec<_>>();
 
-    for (entity, team, transform, structure, remembered, mut state) in &mut visibility_params.p1() {
+    for (entity, team, transform, domain, is_building, is_remembered, mut state) in &mut bodies.p1()
+    {
+        let is_in_air = domain == Some(&MovementDomain::Air);
+        let point = middle_of(transform.translation, is_building);
         let is_seen = all_players_visible
             || relations.are_allied(visible_team, *team)
-            || revealers.iter().any(|(source, radius)| {
-                xz_distance(transform.translation, *source) <= *radius + FOG_COMPENSATION
-            });
+            || eyes.iter().any(|eye| eye.sees(point, is_in_air, &field));
         let was_seen = std::mem::replace(&mut state.visible, is_seen);
         if is_seen {
-            if remembered.is_some() {
+            if is_remembered {
                 commands.entity(entity).try_remove::<FogMemoryVisible>();
             }
             continue;
         }
         commands.entity(entity).try_remove::<Selected>();
-        if structure.is_some() && was_seen {
+        if is_building && was_seen {
             commands.entity(entity).try_insert(FogMemoryVisible);
         }
     }
@@ -253,6 +390,52 @@ mod tests {
             );
             assert_eq!(*cell, at.distance(centre) <= 9.0, "{at}");
         }
+    }
+
+    /// What somebody sees who stands in the middle of a map with high ground in the east. Places
+    /// are metres from the edge of the high ground.
+    fn view_from(place: f32, is_high: bool) -> impl Fn(f32) -> bool {
+        let field = TerrainField::new(Box::leak(Box::new(TerrainSpec {
+            half: Vec2::splat(45.0),
+            high: vec![(
+                1,
+                poly(&[(5.0, -50.0), (50.0, -50.0), (50.0, 50.0), (5.0, 50.0)]),
+            )],
+            ..default()
+        })));
+        let ground = |x: f32| Vec3::new(x, field.height_at(Vec3::X * x), 0.0);
+        let edge = (0..100)
+            .map(|i| i as f32 * 0.1)
+            .find(|x| ground(*x).y > LEVEL_HEIGHT * 0.8)
+            .unwrap();
+        let eye = Eye {
+            team: Team::Player(0),
+            at: ground(edge + place) + Vec3::Y * EYE_M,
+            reach: 12.0,
+            is_high,
+        };
+        let bounds = MapBounds::from_size((90.0, 90.0));
+        let mut marks = vec![false; FOG_TEXELS * FOG_TEXELS];
+        let cells = eye.view(bounds, &field, &mut marks);
+        assert!(!marks.contains(&true));
+        move |x| cells.contains(&(FogOfWar::cell(Vec3::X * (edge + x), bounds) as u32))
+    }
+
+    #[test]
+    fn a_cliff_hides_what_is_above_it() {
+        let sees = view_from(-5.0, false);
+        assert!(sees(-16.0) && sees(-8.0) && sees(-2.0));
+        assert!(!sees(-18.0), "too far");
+        assert!(!sees(6.0), "on the high ground");
+    }
+
+    #[test]
+    fn who_stands_above_or_flies_sees_what_is_below() {
+        let sees = view_from(1.5, false);
+        assert!(sees(10.0) && sees(-8.0));
+        assert!(!sees(-1.0), "at the foot of the cliff");
+        let sees = view_from(-5.0, true);
+        assert!(sees(6.0));
     }
 
     #[test]

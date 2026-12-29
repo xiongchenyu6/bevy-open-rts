@@ -46,9 +46,7 @@ pub(crate) enum Happening {
     BuildingLost(#[serde(deserialize_with = "known_id")] Id),
     BuildingSold,
     RepairStarted,
-    UnderAttack {
-        building: bool,
-    },
+    UnderAttack(Attacked),
     /// The team took a building from another one.
     Captured {
         #[serde(deserialize_with = "known_id")]
@@ -61,11 +59,24 @@ pub(crate) enum Happening {
         unit: Id,
         rank: u8,
     },
+    /// A worker finds no more resources in its reach.
+    NothingToMine,
+    /// The reactors give less than the base needs.
+    PowerLow,
+    PowerBack,
     PowerCharging(SupportPowerKind),
     PowerReady(SupportPowerKind),
     PowerUsed(SupportPowerKind),
     /// A command could not be carried out.
     Refused(Refusal),
+}
+
+/// Who has been hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Attacked {
+    Base,
+    Worker,
+    Unit,
 }
 
 /// How a line is meant.
@@ -156,7 +167,7 @@ pub(crate) fn tell_news(
     relations: Res<TeamRelations>,
     factions: Res<PlayerFactions>,
     mut battle_log: ResMut<BattleLog>,
-    mut audio: ResMut<AudioFeedback>,
+    mut cues: MessageWriter<Cue>,
 ) {
     let Some(player) = controlled_player_team(visible_player.as_deref()) else {
         news.clear();
@@ -170,7 +181,7 @@ pub(crate) fn tell_news(
         } else {
             Concern::Ally
         };
-        if matches!(news.what, Happening::UnderAttack { .. }) && concern != Concern::Enemy {
+        if matches!(news.what, Happening::UnderAttack(_)) && concern != Concern::Enemy {
             if battle_log.attack_silence > 0.0 {
                 continue;
             }
@@ -186,10 +197,10 @@ pub(crate) fn tell_news(
             battle_log.latest_place = news.place().or(battle_log.latest_place);
         }
         if let Some(sound) = told.sound {
-            record_sound_audio_feedback(&mut audio, sound);
+            cues.write(Cue::Sound(sound));
         }
         if let Some(voice) = told.voice {
-            record_voice_audio_feedback(&mut audio, voice);
+            cues.write(Cue::Line(voice));
         }
     }
 }
@@ -201,13 +212,46 @@ enum Concern {
     Enemy,
 }
 
+/// What a player reads and hears about something that happened to a team.
+#[derive(Default)]
 struct Told {
     line: Option<(Tone, String)>,
-    sound: Option<SoundEffectKind>,
-    voice: Option<UnitVoiceEvent>,
+    sound: Option<Sound>,
+    voice: Option<Line>,
 }
 
-/// What a player hears about something that happened to a team.
+impl Told {
+    fn read(tone: Tone, text: impl Into<String>) -> Self {
+        Self {
+            line: Some((tone, text.into())),
+            ..Self::default()
+        }
+    }
+
+    /// A line about somebody or something.
+    fn about(tone: Tone, text: &str, name: &str) -> Self {
+        Self::read(tone, format!("{text}: {name}"))
+    }
+
+    fn heard(sound: Sound) -> Self {
+        Self::default().with(sound)
+    }
+
+    fn with(self, sound: Sound) -> Self {
+        Self {
+            sound: Some(sound),
+            ..self
+        }
+    }
+
+    fn said(self, voice: Line) -> Self {
+        Self {
+            voice: Some(voice),
+            ..self
+        }
+    }
+}
+
 fn tell(
     what: Happening,
     concern: Concern,
@@ -217,121 +261,145 @@ fn tell(
 ) -> Option<Told> {
     use Concern::{Ally, Enemy, Own};
     use Happening::*;
-    use {SoundEffectKind as Sound, UnitVoiceEvent as Voice};
+    use Tone::{Alarm, Bad, Good, Plain};
 
-    let told = |line: Option<(Tone, String)>, sound, voice| Some(Told { line, sound, voice });
-    let line = |tone, text: &str| Some((tone, text.to_string()));
-    let about = |tone, text: &str, name: &str| Some((tone, format!("{text}: {name}")));
-    match (what, concern) {
-        (TrainingStarted, Own) => told(None, Some(Sound::ProductionStart), None),
-        (UnitReady(id), Own) => told(
-            about(Tone::Plain, t("就绪", "Ready"), &name(id)),
-            Some(Sound::ProductionReady),
-            Some(Voice::UnitReady),
-        ),
-        (UnitLost, Own) => told(None, None, Some(Voice::UnitLost)),
-        (SiteStarted, Own) => told(None, Some(Sound::ConstructionStarted), None),
-        (SiteGivenUp, Own) => told(None, Some(Sound::ConstructionCanceled), None),
-        (BuildingReady(id), Own) => told(
-            about(Tone::Good, t("建造完成", "Completed"), &name(id)),
-            Some(Sound::ProductionReady),
-            Some(Voice::ConstructionComplete),
-        ),
-        (BuildingLost(id), Own) => told(
-            about(Tone::Bad, t("失去", "Lost"), &name(id)),
-            Some(Sound::StructureLost),
-            None,
-        ),
-        (BuildingSold, Own) => told(None, Some(Sound::StructureSold), None),
-        (RepairStarted, Own) => told(None, Some(Sound::RepairStarted), None),
-        (UnderAttack { building: true }, Own) => told(
-            line(Tone::Alarm, t("基地遭到攻击", "Base under attack")),
-            None,
-            Some(Voice::BaseUnderAttack),
-        ),
-        (UnderAttack { building: true }, Ally) => told(
-            line(Tone::Alarm, t("盟友基地遭到攻击", "Ally under attack")),
-            None,
-            None,
-        ),
-        (UnderAttack { building: false }, Own) => told(
-            line(Tone::Alarm, t("单位遭到攻击", "Units under attack")),
-            None,
-            Some(Voice::UnitUnderAttack),
-        ),
-        (Captured { building, .. }, Own) => told(
-            about(Tone::Good, t("已占领", "Captured"), &name(building)),
-            Some(Sound::StructureCaptured),
-            None,
-        ),
-        (Captured { building, from }, Enemy) if relations.are_allied(from, player) => told(
-            about(
-                Tone::Bad,
-                t("被敌人占领", "Taken by the enemy"),
-                &name(building),
-            ),
-            Some(Sound::StructureLost),
-            None,
-        ),
-        (CrateFound(effect), Own) => told(
-            line(Tone::Good, effect.label()),
-            Some(Sound::SupplyCrate),
-            None,
-        ),
+    let told = match (what, concern) {
+        (TrainingStarted, Own) => Told::heard(Sound::Training).said(Line::Training),
+        (UnitReady(id), Own) => Told::about(Plain, t("就绪", "Ready"), name(id))
+            .with(Sound::Ready)
+            .said(Line::UnitReady),
+        (UnitLost, Own) => Told::default().said(Line::UnitLost),
+        (SiteStarted, Own) => Told::heard(Sound::Place),
+        (SiteGivenUp | BuildingSold, Own) => Told::heard(Sound::Sold),
+        (BuildingReady(id), Own) => Told::about(Good, t("建造完成", "Completed"), name(id))
+            .with(Sound::Ready)
+            .said(Line::ConstructionComplete),
+        (BuildingLost(id), Own) => {
+            Told::about(Bad, t("失去", "Lost"), name(id)).said(Line::BuildingLost)
+        }
+        (RepairStarted, Own) => Told::heard(Sound::Order),
+        (UnderAttack(Attacked::Base), Own) => {
+            Told::read(Alarm, t("基地遭到攻击", "Base under attack"))
+                .with(Sound::Alert)
+                .said(Line::BaseUnderAttack)
+        }
+        (UnderAttack(Attacked::Worker), Own) => {
+            Told::read(Alarm, t("工程车遭到攻击", "Workers under attack"))
+                .with(Sound::Alert)
+                .said(Line::MinersUnderAttack)
+        }
+        (UnderAttack(Attacked::Unit), Own) => {
+            Told::read(Alarm, t("单位遭到攻击", "Units under attack")).said(Line::UnitUnderAttack)
+        }
+        (UnderAttack(Attacked::Base), Ally) => {
+            Told::read(Alarm, t("盟友基地遭到攻击", "Ally under attack"))
+                .with(Sound::Alert)
+                .said(Line::AllyUnderAttack)
+        }
+        (Captured { building, .. }, Own) => {
+            Told::about(Good, t("已占领", "Captured"), name(building))
+                .with(Sound::Captured)
+                .said(Line::BuildingCaptured)
+        }
+        (Captured { building, from }, Enemy) if relations.are_allied(from, player) => {
+            Told::about(Bad, t("被敌人占领", "Taken by the enemy"), name(building))
+                .with(Sound::Alert)
+                .said(Line::BuildingLost)
+        }
+        (CrateFound(effect), Own) => Told::read(Good, effect.label())
+            .with(Sound::Crate)
+            .said(Line::CrateFound),
         (Promoted { unit, rank }, Own) => {
             let who = format!("{} ({})", name(unit), veterancy_rank_label(rank));
-            let sound = Some(Sound::UnitPromoted);
-            told(about(Tone::Good, t("晋升", "Promoted"), &who), sound, None)
+            Told::about(Good, t("晋升", "Promoted"), &who)
+                .with(Sound::Promoted)
+                .said(Line::UnitPromoted)
         }
-        (PowerCharging(power), Enemy) if power.is_superweapon() => told(
-            about(
-                Tone::Alarm,
-                t("敌方正在准备超级武器", "Enemy prepares a superweapon"),
-                power.label(),
-            ),
-            Some(Sound::SuperweaponWarning),
-            None,
-        ),
-        (PowerReady(power), Own) => told(
-            about(Tone::Good, t("支援就绪", "Ready"), power.label()),
-            Some(Sound::SupportPowerReady),
-            Some(Voice::SupportPowerReady),
-        ),
-        (PowerReady(power), Enemy) if power.is_superweapon() => told(
-            about(
-                Tone::Alarm,
-                t("敌方超级武器就绪", "Enemy superweapon ready"),
-                power.label(),
-            ),
-            Some(Sound::SuperweaponWarning),
-            Some(Voice::EnemySuperweaponReady),
-        ),
-        (PowerUsed(power), Own | Ally) => told(
-            line(Tone::Plain, power.label()),
-            Some(Sound::SupportPowerFire),
-            (concern == Own).then_some(Voice::SupportPowerFired),
-        ),
-        (PowerUsed(power), Enemy) if power.is_superweapon() => told(
-            about(
-                Tone::Alarm,
-                t("敌方超级武器来袭", "Incoming"),
-                power.label(),
-            ),
-            Some(Sound::SuperweaponWarning),
-            Some(Voice::EnemySuperweaponLaunched),
-        ),
-        (PowerUsed(power), Enemy) => told(
-            about(Tone::Alarm, t("敌方支援", "Enemy uses"), power.label()),
-            None,
-            Some(Voice::EnemySupportPowerFired),
-        ),
+        (NothingToMine, Own) => Told::read(Bad, t("附近没有资源了", "Nothing left to mine nearby"))
+            .said(Line::OreExhausted),
+        (PowerLow, Own) => Told::read(
+            Alarm,
+            t("电力不足：生产减速", "Low power: production slows down"),
+        )
+        .with(Sound::PowerDown)
+        .said(Line::LowPower),
+        (PowerBack, Own) => Told::read(Good, t("电力恢复", "Power restored"))
+            .with(Sound::PowerUp)
+            .said(Line::PowerRestored),
+        (PowerCharging(power), Enemy) if power.is_superweapon() => {
+            let text = t("敌方正在准备超级武器", "Enemy prepares a superweapon");
+            Told::about(Alarm, text, power.label()).with(Sound::Alert)
+        }
+        (PowerReady(power), Own) => {
+            let voice = if power.is_superweapon() {
+                Line::SuperweaponReady
+            } else {
+                Line::PowerAvailable
+            };
+            Told::about(Good, t("支援就绪", "Ready"), power.label())
+                .with(Sound::PowerReady)
+                .said(voice)
+        }
+        (PowerReady(power), Enemy) if power.is_superweapon() => {
+            let text = t("敌方超级武器就绪", "Enemy superweapon ready");
+            Told::about(Alarm, text, power.label())
+                .with(Sound::Alert)
+                .said(Line::EnemySuperweaponReady)
+        }
+        // Powers are heard on the battlefield.
+        (PowerUsed(power), Own | Ally) => Told::read(Plain, power.label()),
+        (PowerUsed(power), Enemy) if power.is_superweapon() => {
+            Told::about(Alarm, t("敌方超级武器来袭", "Incoming"), power.label())
+                .said(Line::EnemySuperweaponLaunched)
+        }
+        (PowerUsed(power), Enemy) => Told::about(Alarm, t("敌方支援", "Enemy uses"), power.label())
+            .said(Line::EnemyPowerUsed),
         (Refused(why), Own) => {
-            let is_poor = matches!(why, Refusal::NoOre | Refusal::NoCrystal);
-            let voice = is_poor.then_some(Voice::NotEnoughResources);
-            told(line(Tone::Bad, why.text()), Some(Sound::Error), voice)
+            let told = Told::read(Bad, why.text()).with(Sound::Error);
+            match why {
+                Refusal::NoOre => told.said(Line::NotEnoughOre),
+                Refusal::NoCrystal => told.said(Line::NotEnoughCrystal),
+                Refusal::Site(_) => told.said(Line::CannotBuildHere),
+                _ => told,
+            }
         }
-        _ => None,
+        _ => return None,
+    };
+    Some(told)
+}
+
+/// Says who is out while the others fight on.
+pub(crate) fn tell_defeats(
+    battle: Res<MatchState>,
+    visible_player: Res<VisiblePlayer>,
+    relations: Res<TeamRelations>,
+    mut before: Local<Vec<bool>>,
+    mut battle_log: ResMut<BattleLog>,
+    mut cues: MessageWriter<Cue>,
+) {
+    if battle.is_running() && before.len() == battle.alive.len() {
+        for (index, _) in before
+            .iter()
+            .enumerate()
+            .filter(|(index, was_alive)| **was_alive && !battle.alive[*index])
+        {
+            let team = Team::Player(index);
+            if team == visible_player.team {
+                continue;
+            }
+            let (tone, text) = if relations.are_enemies(visible_player.team, team) {
+                (
+                    Tone::Good,
+                    t("一名敌人被击败", "An enemy has been defeated"),
+                )
+            } else {
+                (Tone::Bad, t("一名盟友被击败", "An ally has been defeated"))
+            };
+            battle_log.say(tone, text, None);
+            cues.write(Cue::Line(Line::PlayerDefeated));
+        }
     }
+    before.clone_from(&battle.alive);
 }
 
 #[cfg(test)]
@@ -342,7 +410,7 @@ mod tests {
         let mut app = App::new();
         app.add_message::<News>()
             .init_resource::<BattleLog>()
-            .init_resource::<AudioFeedback>()
+            .add_message::<Cue>()
             .init_resource::<PlayerFactions>()
             .insert_resource(VisiblePlayer::per_player(Team::Player(player)))
             .insert_resource(TeamRelations::default())
@@ -382,7 +450,7 @@ mod tests {
         let poor = News::new(Team::Player(0), Happening::Refused(Refusal::NoOre));
         let hit = News::at(
             Team::Player(0),
-            Happening::UnderAttack { building: true },
+            Happening::UnderAttack(Attacked::Base),
             Vec3::Z,
         );
         let log = hear(0, &[poor, hit, poor, hit, poor]);

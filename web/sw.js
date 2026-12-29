@@ -9,7 +9,7 @@ const key = (type, id) => new URL('__pwa/' + type + '/' + encodeURIComponent(id)
 const blobKey = file => key('sha256', file.sha256);
 const groupOf = file => file.group || (
   file.path.startsWith('THIRD_PARTY_NOTICES/') || file.path.startsWith('assets/licenses/') ? 'optional' :
-  !file.path.startsWith('assets/') || /^assets\/(fonts|ui|shaders|campaign)\//.test(file.path) ? 'core' : 'combat');
+  !file.path.startsWith('assets/') || /^assets\/(fonts\/|ui\/|shaders\/|campaign\/|sfx\/ui_|music\/menu\.)/.test(file.path) ? 'core' : 'combat');
 const allGroups = manifest => [...new Set(manifest.files.map(groupOf))];
 const selected = (manifest, encoding, groups) => manifest.files.filter(f =>
   (!f.encoding || f.encoding === encoding) && (!groups || groups.includes(groupOf(f))));

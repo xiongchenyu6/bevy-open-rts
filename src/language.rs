@@ -39,14 +39,6 @@ pub(crate) fn t(zh: &'static str, en: &'static str) -> &'static str {
     }
 }
 
-pub(crate) fn signed_number(value: i32) -> String {
-    if value > 0 {
-        format!("+{value}")
-    } else {
-        value.to_string()
-    }
-}
-
 /// The name of a thing as its faction calls it.
 pub(crate) fn entity_name(id: &str, faction: Option<SkirmishFaction>) -> &'static str {
     registry::appearance(id, faction).map_or("?", |look| t(look.name_zh, look.name))

@@ -4,27 +4,17 @@ use crate::*;
 
 pub(crate) const MAX_SKIRMISH_LOBBY_SLOTS: usize = 8;
 
-pub(crate) const PLAYER_COLOR_PALETTE: [[f32; 3]; 20] = [
-    [0.26, 0.72, 0.38],
-    [0.86, 0.26, 0.22],
-    [0.58, 0.36, 0.86],
-    [0.20, 0.68, 0.82],
-    [0.92, 0.62, 0.18],
-    [0.82, 0.28, 0.62],
-    [0.62, 0.78, 0.22],
-    [0.24, 0.42, 0.88],
-    [0.80, 0.46, 0.22],
-    [0.20, 0.76, 0.58],
-    [0.62, 0.34, 0.36],
-    [0.46, 0.62, 0.92],
-    [0.72, 0.70, 0.36],
-    [0.36, 0.56, 0.32],
-    [0.78, 0.48, 0.86],
-    [0.90, 0.38, 0.42],
-    [0.38, 0.78, 0.72],
-    [0.54, 0.50, 0.26],
-    [0.30, 0.50, 0.66],
-    [0.76, 0.54, 0.54],
+pub(crate) const PLAYER_COLOR_PALETTE: [[f32; 3]; 10] = [
+    [0.03, 0.42, 0.96], // blue
+    [0.90, 0.09, 0.08], // red
+    [1.00, 0.78, 0.06], // yellow
+    [0.04, 0.55, 0.20], // green
+    [0.54, 0.16, 0.90], // purple
+    [1.00, 0.42, 0.03], // orange
+    [0.04, 0.78, 0.88], // cyan
+    [1.00, 0.36, 0.70], // pink
+    [0.90, 0.92, 0.95], // white
+    [0.60, 0.92, 0.10], // lime
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,14 +32,6 @@ impl SkirmishFaction {
             Self::Alliance => "alliance",
             Self::Demon => "demon",
             Self::Chaos => "chaos",
-        }
-    }
-
-    pub(crate) fn index(self) -> usize {
-        match self {
-            Self::Alliance => 0,
-            Self::Demon => 1,
-            Self::Chaos => 2,
         }
     }
 
@@ -71,13 +53,6 @@ impl SkirmishFaction {
         }
     }
 
-    pub(crate) fn next(self) -> Self {
-        let index = Self::ALL
-            .iter()
-            .position(|faction| *faction == self)
-            .unwrap_or(0);
-        Self::ALL[(index + 1) % Self::ALL.len()]
-    }
 }
 
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
@@ -123,16 +98,6 @@ pub(crate) fn faction_def(faction: SkirmishFaction) -> Option<&'static registry:
     registry::faction(faction.registry_id())
 }
 
-pub(crate) fn slot_faction_from_option(
-    player_factions: Option<&PlayerFactions>,
-    team: Team,
-) -> SkirmishFaction {
-    player_factions.map_or_else(
-        || SkirmishFaction::from_team(team),
-        |factions| factions.slot_faction(team),
-    )
-}
-
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PlayerColorSlots(pub(crate) Vec<usize>);
 
@@ -147,12 +112,6 @@ impl PlayerColorSlots {
         team.economy_index()
             .and_then(|index| self.0.get(index).copied())
             .map(|slot| slot % PLAYER_COLOR_PALETTE.len())
-    }
-
-    pub(crate) fn color(&self, team: Team) -> Color {
-        self.slot(team)
-            .map(player_color)
-            .unwrap_or_else(|| Color::srgb(0.74, 0.77, 0.72))
     }
 
     pub(crate) fn color_rgb(&self, team: Team) -> [f32; 3] {
@@ -175,14 +134,6 @@ pub(crate) enum Team {
 }
 
 impl Team {
-    #[allow(dead_code)]
-    pub(crate) fn faction_id(self) -> &'static str {
-        match self {
-            Team::Player(_) => "player",
-            Team::Neutral => "neutral",
-        }
-    }
-
     pub(crate) fn index(self) -> usize {
         match self {
             Team::Player(index) => index,
@@ -204,9 +155,6 @@ impl Team {
         }
     }
 
-    pub(crate) fn from_playable_index(index: usize) -> Option<Self> {
-        Some(Team::Player(index))
-    }
 }
 
 pub(crate) fn player_teams(count: usize) -> impl Iterator<Item = Team> {
@@ -241,19 +189,12 @@ impl VisiblePlayer {
         }
     }
 
+    /// For the simulator and the capture tool.
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "no tools in a browser"))]
     pub(crate) fn all_players(team: Team) -> Self {
         Self {
             team,
             visibility: PlayerVisibilityMode::AllPlayers,
-            control: PlayerControlMode::Spectator,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn spectator_per_player(team: Team) -> Self {
-        Self {
-            team,
-            visibility: PlayerVisibilityMode::PerPlayer,
             control: PlayerControlMode::Spectator,
         }
     }
@@ -352,46 +293,6 @@ pub(crate) fn team_is_active(team: Team, active_teams: Option<&ActiveTeams>) -> 
         return false;
     };
     active_teams.map_or(true, |active| active.0.get(index).copied().unwrap_or(false))
-}
-
-pub(crate) fn active_match_perspectives(active_teams: &ActiveTeams) -> Vec<Team> {
-    player_teams(active_teams.0.len())
-        .filter(|team| team_is_active(*team, Some(active_teams)))
-        .collect()
-}
-
-pub(crate) fn spectator_perspective_switch_enabled(
-    visible_player: &VisiblePlayer,
-    active_teams: &ActiveTeams,
-) -> bool {
-    visible_player.is_spectator() && active_match_perspectives(active_teams).len() > 1
-}
-
-pub(crate) fn cycle_spectator_visible_player(
-    visible_player: &mut VisiblePlayer,
-    active_teams: &ActiveTeams,
-    direction: i32,
-) -> bool {
-    if !spectator_perspective_switch_enabled(visible_player, active_teams) {
-        return false;
-    }
-    let perspectives = active_match_perspectives(active_teams);
-    let len = perspectives.len();
-    let next_index = match perspectives
-        .iter()
-        .position(|team| *team == visible_player.team)
-    {
-        Some(index) if direction < 0 => (index + len - 1) % len,
-        Some(index) => (index + 1) % len,
-        None if direction < 0 => len - 1,
-        None => 0,
-    };
-    let next_team = perspectives[next_index];
-    if next_team == visible_player.team {
-        return false;
-    }
-    visible_player.team = next_team;
-    true
 }
 
 pub(crate) fn visible_player_team(visible_player: Option<&VisiblePlayer>) -> Team {

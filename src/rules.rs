@@ -140,13 +140,19 @@ impl Default for MatchState {
 #[derive(Resource)]
 pub(crate) struct MatchFlow {
     pub(crate) active: bool,
-    /// The curtain is down: not everything can be drawn yet.
+    /// Not everything can be drawn yet.
     pub(crate) is_covered: bool,
+    /// Other players of an online match cannot see the battlefield yet.
+    pub(crate) is_waiting: bool,
 }
 
 impl MatchFlow {
     pub(crate) fn is_active(&self) -> bool {
-        self.active && !self.is_covered
+        self.active && !self.is_behind_curtain()
+    }
+
+    pub(crate) fn is_behind_curtain(&self) -> bool {
+        self.is_covered || self.is_waiting
     }
 }
 
@@ -155,6 +161,7 @@ impl Default for MatchFlow {
         Self {
             active: true,
             is_covered: false,
+            is_waiting: false,
         }
     }
 }
@@ -212,7 +219,6 @@ pub(crate) fn update_match_clock(mut match_state: ResMut<MatchState>, time: Res<
 pub(crate) fn evaluate_match_end(
     mut match_state: ResMut<MatchState>,
     mut match_flow: ResMut<MatchFlow>,
-    mut audio_feedback: ResMut<AudioFeedback>,
     relations: Res<TeamRelations>,
     session: Option<Res<OnlineSession>>,
     visible_player: Option<Res<VisiblePlayer>>,
@@ -287,17 +293,11 @@ pub(crate) fn evaluate_match_end(
             }
         }
     };
-    let (voice, reason) = match phase {
-        MatchPhase::HumanVictory => (Some(UnitVoiceEvent::Victory), victory_reason(mission)),
-        MatchPhase::HumanDefeat => (
-            Some(UnitVoiceEvent::Defeat),
-            t("你的基地已被摧毁", "Your base has been destroyed"),
-        ),
-        _ => (None, t("战斗结束", "The battle is over")),
+    let reason = match phase {
+        MatchPhase::HumanVictory => victory_reason(mission),
+        MatchPhase::HumanDefeat => t("你的基地已被摧毁", "Your base has been destroyed"),
+        _ => t("战斗结束", "The battle is over"),
     };
-    if let Some(voice) = voice {
-        record_voice_audio_feedback(&mut audio_feedback, voice);
-    }
     finalize_match(&mut match_state, &mut match_flow, phase, reason);
 }
 

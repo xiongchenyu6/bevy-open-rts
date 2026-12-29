@@ -96,7 +96,7 @@ fn dress(biome: Biome) -> Dress {
         Biome::Desert => Dress {
             trees: &["acacia_a", "acacia_b", "acacia_a", "acacia_b", "dead_c"],
             under: &["shrub_b", "shrub_dry", "grass_dry"],
-            open: &["grass_dry", "grass_dry", "grass_dry", "shrub_dry"],
+            open: &["shrub_dry", "shrub_dry", "shrub_b"],
             shore: Some("reed"),
             density: 0.10,
         },
@@ -117,7 +117,7 @@ fn dress(biome: Biome) -> Dress {
         Biome::Ash => Dress {
             trees: &["dead_a", "dead_b", "dead_c"],
             under: &["shrub_dry", "dead_c"],
-            open: &["grass_dry"],
+            open: &["shrub_dry"],
             shore: None,
             density: 0.012,
         },
@@ -229,7 +229,7 @@ fn arrange(field: &TerrainField) -> Vec<Item> {
     // Rock walls dress every steep step, close enough to each other to hide the slope.
     let mut walls: Vec<Vec3> = Vec::new();
     visit(0.6, 31, &mut |p, own| {
-        if kind_at(p) != Ground::Cliff && !(-1.0..2.4).contains(&spec.outside(p)) {
+        if kind_at(p) != Ground::Cliff && !(-1.0..3.8).contains(&spec.outside(p)) {
             return;
         }
         let Some(step) = Step::at(spec, p) else {
@@ -254,8 +254,10 @@ fn arrange(field: &TerrainField) -> Vec<Item> {
                     (at, wanted * part)
                 });
             let Some((at, width)) = fitting.into_iter().find(|(at, width)| {
-                let reach = [-1.2, -0.6, 0.0, 0.6, 1.2].map(|along| vec2(along, WALL_REACH_M));
-                reach.iter().chain([&Vec2::ZERO]).all(|part| {
+                let front = (-4..=4).flat_map(|i| {
+                    [0.0, 0.6, 0.85, 1.0].map(|out| vec2(i as f32 * 0.3, WALL_REACH_M * out))
+                });
+                front.into_iter().all(|part| {
                     let part = Quat::from_rotation_y(turn) * Vec3::new(part.x, 0.0, part.y);
                     !field.ground_at(*at + part * *width).is_passable()
                 })
@@ -588,6 +590,7 @@ mod tests {
                         "reed",
                         "fern",
                         "shrub_dry",
+                        "shrub_b",
                     ]
                     .contains(&name),
                 };
@@ -639,7 +642,7 @@ mod tests {
                 .filter(|item| matches!(item.what, What::Boulder(_)))
                 .map(|item| (item.at.xz(), item.scale.x))
                 .collect::<Vec<_>>();
-            let (width, depth) = field.cells();
+            let (width, depth) = (field.width, field.depth);
             for i in 0..width * depth {
                 let (x, z) = (i % width, i / width);
                 if field.ground(x, z) != Ground::Rock {

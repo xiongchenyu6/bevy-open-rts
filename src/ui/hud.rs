@@ -130,13 +130,11 @@ impl Measures {
         }
     }
 
-    /// Width of the command card with its frame.
-    fn card_width(&self) -> f32 {
-        self.columns as f32 * (self.cell + 4.0) + 12.0
-    }
-
-    fn card_height(&self) -> f32 {
-        (card::PLACES / self.columns) as f32 * (self.cell + 4.0) + 12.0
+    /// The full command card with its frame.
+    #[cfg(test)]
+    fn card(&self) -> Vec2 {
+        let rows = card::PLACES / self.columns;
+        UVec2::new(self.columns as u32, rows as u32).as_vec2() * (self.cell + 4.0) + 12.0
     }
 }
 
@@ -184,13 +182,14 @@ fn raise_hud(
             .with_children(|top| {
                 top.spawn((Region::Stores, Node::default(), CoversBattlefield));
             });
-            let aside = if screen.is_phone {
-                size.map + size.edge * 2.0 + 8.0
+            // On a phone the stores reach over the map, so this begins below them.
+            let (aside, above) = if screen.is_phone {
+                (size.map + size.edge * 2.0 + 8.0, 36.0)
             } else {
-                size.edge
+                (size.edge, size.edge)
             };
             let left = Node {
-                top: edge,
+                top: px(above),
                 left: px(aside),
                 max_width: px(if screen.is_phone { 190 } else { 290 }),
                 ..column(5.0)
@@ -300,6 +299,7 @@ impl Plugin for HudPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::math::vec2;
 
     /// Nothing may lie over the middle of the screen, where the battle is.
     #[test]
@@ -312,19 +312,20 @@ mod tests {
         ] {
             let (screen, _) = Screen::of(window.into(), 1.0);
             let size = Measures::of(&screen);
-            let card = size.card_width() * (size.card_height() + size.small + 6.0);
+            let card = size.card() + vec2(0.0, size.small + 6.0);
             let map = size.map * size.map;
             let chosen = if screen.is_phone {
                 270.0 * 78.0
             } else {
                 430.0 * 104.0
             };
-            let covered = (card + map + chosen + 340.0 * 34.0) / (screen.size.x * screen.size.y);
+            let covered = card.element_product() + map + chosen + 340.0 * 34.0;
+            let covered = covered / screen.size.element_product();
             assert!(
                 covered < 0.36,
                 "{window:?}: {covered:.2} of the screen is covered"
             );
-            assert!(size.card_height() + size.small + 6.0 + size.edge < screen.size.y - 40.0);
+            assert!(card.y + size.edge < screen.size.y - 40.0);
         }
     }
 }

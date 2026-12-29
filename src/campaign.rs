@@ -339,7 +339,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
     },
     MissionDef {
         id: "thunder_decapitation",
-        name: ("雷霆斩首", "Thunder Decapitation"),
+        name: ("雷霆斩首", "Thunderbolt"),
         briefing: (
             "补给线被切断。以现有储备直取敌方指挥中心，后勤纵队正在赶来。",
             "Your supply line is cut. Take their command center with what you have. A supply \
@@ -446,6 +446,7 @@ pub(crate) fn run_mission_triggers(
     mut next_id: ResMut<NextSpawnId>,
     mut economies: ResMut<Economies>,
     mut battle_log: ResMut<BattleLog>,
+    mut cues: MessageWriter<Cue>,
 ) {
     let Some(mission) = active.def() else {
         return;
@@ -457,7 +458,10 @@ pub(crate) fn run_mission_triggers(
         }
         *fired = true;
         match trigger.action {
-            MissionAction::Say((zh, en)) => battle_log.say(Tone::Plain, t(zh, en), None),
+            MissionAction::Say((zh, en)) => {
+                battle_log.say(Tone::Plain, t(zh, en), None);
+                cues.write(Cue::Sound(Sound::Message));
+            }
             MissionAction::Group {
                 team,
                 units,
@@ -486,9 +490,11 @@ pub(crate) fn run_mission_triggers(
                 if team == visible_player.team {
                     let text = t("增援抵达", "Reinforcements have arrived");
                     battle_log.say(Tone::Good, text, Some(place));
+                    cues.write(Cue::Sound(Sound::Ready));
                 } else {
                     let text = t("敌军来袭", "An enemy wave is coming");
                     battle_log.say(Tone::Alarm, text, Some(place));
+                    cues.write(Cue::Sound(Sound::Alert));
                 }
             }
             MissionAction::Supplies(ore, crystal) => {
@@ -496,6 +502,7 @@ pub(crate) fn run_mission_triggers(
                 economy.ore += ore;
                 economy.crystal += crystal;
                 battle_log.say(Tone::Good, t("补给送达", "Supplies delivered"), None);
+                cues.write(Cue::Sound(Sound::Crate));
             }
         }
     }
@@ -506,10 +513,8 @@ pub(crate) fn check_mission_victory(
     active: Res<ActiveMission>,
     mut match_state: ResMut<MatchState>,
     mut match_flow: ResMut<MatchFlow>,
-    mut audio_feedback: ResMut<AudioFeedback>,
 ) {
     if match_state.is_running() && mission_survive_remaining(&active, &match_state) == Some(0.0) {
-        record_voice_audio_feedback(&mut audio_feedback, UnitVoiceEvent::Victory);
         finalize_match(
             &mut match_state,
             &mut match_flow,

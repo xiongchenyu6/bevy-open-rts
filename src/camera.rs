@@ -17,13 +17,11 @@ pub(crate) const CAMERA_MAX_DISTANCE: f32 = 48.0;
 pub(crate) const CAMERA_DEFAULT_TILT: f32 = 0.60;
 pub(crate) const CAMERA_TILT_MIN: f32 = 0.35;
 pub(crate) const CAMERA_TILT_MAX: f32 = 0.85;
-pub(crate) const CAMERA_TILT_STEP: f32 = 0.05;
 
 /// Metres per second at the default distance.
 pub(crate) const CAMERA_DEFAULT_PAN_SPEED: f32 = 28.0;
 pub(crate) const CAMERA_PAN_SPEED_MIN: f32 = 12.0;
 pub(crate) const CAMERA_PAN_SPEED_MAX: f32 = 60.0;
-pub(crate) const CAMERA_PAN_SPEED_STEP: f32 = 4.0;
 
 /// The view centre stays this far inside the map.
 const CAMERA_BOUNDS_MARGIN: f32 = 6.0;
@@ -99,6 +97,11 @@ impl RtsCamera {
     pub(crate) fn jump_to(&mut self, view: CameraView) {
         self.goal = view;
         self.jump = true;
+    }
+
+    /// What it shows in this frame.
+    pub(crate) fn view(&self) -> CameraView {
+        self.shown
     }
 
     pub(crate) fn look_at(&mut self, focus: Vec3, bounds: MapBounds) {

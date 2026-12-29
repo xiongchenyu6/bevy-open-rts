@@ -144,19 +144,6 @@ pub(crate) type AnyOrder = (
     PatrolOrder,
 );
 
-pub(crate) type ActiveUnitOrderFilter = Or<(
-    With<MoveOrder>,
-    With<FollowOrder>,
-    With<AttackOrder>,
-    With<CaptureOrder>,
-    With<GarrisonOrder>,
-    With<HarvestOrder>,
-    With<RepairOrder>,
-    With<ConstructOrder>,
-    With<AttackMoveOrder>,
-    With<PatrolOrder>,
-)>;
-
 pub(crate) type IdleUnitOrderFilter = (
     Without<MoveOrder>,
     Without<FollowOrder>,

@@ -251,7 +251,12 @@ impl Search {
             ..row(gap)
         };
         side.spawn(keys).with_children(|keys| {
-            let key = |keys: &mut ChildSpawnerCommands, act: MenuAct, text: &str, width: f32| {
+            let key = |keys: &mut ChildSpawnerCommands, act: MenuAct, sign: Option<char>| {
+                let width = if sign.is_some() {
+                    wide
+                } else {
+                    wide * 2.0 + gap
+                };
                 let node = Node {
                     width: px(width),
                     height: px(tall),
@@ -260,14 +265,19 @@ impl Search {
                     ..default()
                 };
                 let key = (node, Plate::new(PlateKind::Button), Control::new(act));
-                keys.spawn(key).with_children(|key| {
-                    key.spawn(words(text, Letters::Strong(tall * 0.54), ink::TEXT));
+                keys.spawn(key).with_children(|key| match sign {
+                    Some(sign) => {
+                        key.spawn(words(sign, Letters::Strong(tall * 0.54), ink::TEXT));
+                    }
+                    None => {
+                        key.spawn(glyph_of(Glyph::Back, tall * 0.56, ink::TEXT));
+                    }
                 });
             };
             for sign in CODE_SIGNS.chars() {
-                key(keys, MenuAct::Code(sign), &sign.to_string(), wide);
+                key(keys, MenuAct::Code(sign), Some(sign));
             }
-            key(keys, MenuAct::Uncode, "←", wide * 2.0 + gap);
+            key(keys, MenuAct::Uncode, None);
         });
         side.spawn(Node {
             flex_grow: 1.0,

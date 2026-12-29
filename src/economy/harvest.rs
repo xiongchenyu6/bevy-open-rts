@@ -195,6 +195,7 @@ pub(crate) fn update_harvest_orders(
     >,
     mut nodes: Query<(Entity, &Transform, &Footprint, &mut ResourceNode)>,
     dropoffs: Query<DropoffItem<'_>>,
+    mut news: MessageWriter<News>,
 ) {
     let mut crowd = std::collections::HashMap::<Entity, u32>::new();
     for (.., order, _) in &workers {
@@ -263,6 +264,11 @@ pub(crate) fn update_harvest_orders(
             if cargo.has_any() {
                 order.state = HarvestState::MovingToDropoff;
             } else {
+                news.write(News::at(
+                    *team,
+                    Happening::NothingToMine,
+                    transform.translation,
+                ));
                 commands
                     .entity(entity)
                     .try_remove::<(HarvestOrder, MoveOrder)>();

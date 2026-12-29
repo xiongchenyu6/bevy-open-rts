@@ -19,6 +19,8 @@ pub(super) enum Talk {
     LobbyCommand(LobbyCommand),
     Lobby(Lobby),
     Start(OnlineMatch),
+    /// A guest sees the battlefield.
+    Loaded,
     PlayerCommand {
         number: u64,
         command: PlayerCommand<StableId>,
@@ -210,6 +212,7 @@ fn hear_guest(
         (Talk::PlayerCommand { number, command }, Some(player)) if is_running => {
             inbox.accept(player, number, command);
         }
+        (Talk::Loaded, Some(player)) if is_running => lifecycle.note_loaded(player),
         (Talk::MayWeGoBack, Some(_)) if is_running => lifecycle.guest_wants_back = true,
         _ => {}
     }

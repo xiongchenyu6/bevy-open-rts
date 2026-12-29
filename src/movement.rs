@@ -6,8 +6,6 @@
 
 use std::collections::HashMap;
 
-use bevy::math::vec2;
-
 use crate::*;
 
 /// Height of aircraft above the highest ground near them.
@@ -414,10 +412,11 @@ fn keep_ends_clear(grid: &NavGrid, body: &mut Body, dt: f32) {
         return;
     }
     let radius = body.footprint.half_width();
+    let pace = ENDS_PUSH_MPS + body.motion.velocity.length();
     for end in body.ends() {
         let lacking = radius * WALL_SHARE - grid.room_at(end);
         if lacking > 0.0 {
-            let push = grid.away_from_walls(end) * lacking.min(ENDS_PUSH_MPS * dt);
+            let push = grid.away_from_walls(end) * lacking.min(pace * dt);
             body.at = step_beside_walls(grid, body.at, push, radius);
         }
     }

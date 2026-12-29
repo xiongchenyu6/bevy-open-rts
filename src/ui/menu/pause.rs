@@ -111,7 +111,7 @@ fn draw_menu(page: &mut ChildSpawnerCommands, paper: &Paper, is_online: bool, ha
     let width = if paper.is_phone { 214.0 } else { 330.0 };
     let pad = if paper.is_phone { 16.0 } else { 32.0 };
     let node = Node {
-        width: px(width * columns + paper.gap * (columns - 1.0) + pad),
+        width: px(width * columns + paper.gap * (columns - 1.0) + pad + 1.0),
         ..default()
     };
     let title = if is_online {

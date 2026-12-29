@@ -8,7 +8,9 @@ use registry::{Armour, EntityDef, MoveDomain, WeaponKind};
 
 use crate::*;
 
+mod soldiers;
 mod wrecks;
+use soldiers::*;
 pub(crate) use wrecks::Wreck;
 use wrecks::*;
 
@@ -53,6 +55,24 @@ enum Gait {
     Stands,
 }
 
+/// What a worker does at a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Work {
+    Digs,
+    Builds,
+    Repairs,
+}
+
+/// What happened to a figure in this frame, for those who listen.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Moment {
+    /// It has put down a foot.
+    pub(crate) stepped: bool,
+    /// Its gate begins to open or has closed.
+    pub(crate) gate_moved: bool,
+    pub(crate) unloaded: bool,
+}
+
 /// The figure of a thing.
 #[derive(Component)]
 pub(crate) struct Actor {
@@ -75,6 +95,10 @@ pub(crate) struct Actor {
     is_seen: bool,
     /// It works at the moment.
     is_busy: bool,
+    work: Option<Work>,
+    moment: Moment,
+    /// Share of its hold that is full.
+    load: f32,
     /// Seconds for which its thing has been gone.
     missing: f32,
 }
@@ -95,6 +119,14 @@ impl Actor {
 
     pub(crate) fn is_busy(&self) -> bool {
         self.is_busy
+    }
+
+    pub(crate) fn work(&self) -> Option<Work> {
+        self.work
+    }
+
+    pub(crate) fn moment(&self) -> Moment {
+        self.moment
     }
 
     pub(crate) fn rolls(&self) -> bool {
@@ -178,33 +210,37 @@ fn cast_figures(
         } else {
             own * TAU
         };
-        let figure = commands
-            .spawn((
-                figure,
-                Actor {
-                    thing,
-                    def,
-                    faction,
-                    name: *name,
-                    gait,
-                    stride: 1.0,
-                    yaw,
-                    velocity: Vec2::ZERO,
-                    up: Vec3::Y,
-                    lean: Vec2::ZERO,
-                    swing: Vec2::ZERO,
-                    health: 1.0,
-                    is_seen: false,
-                    is_busy: false,
-                    missing: 0.0,
-                },
-                Transform::from_translation(transform.translation)
-                    .with_rotation(Quat::from_rotation_y(yaw)),
-                Visibility::Hidden,
-                MatchScopedEntity,
-            ))
-            .id();
-        cast.0.insert(*name, figure);
+        let mut spawned = commands.spawn((
+            figure,
+            Actor {
+                thing,
+                def,
+                faction,
+                name: *name,
+                gait,
+                stride: 1.0,
+                yaw,
+                velocity: Vec2::ZERO,
+                up: Vec3::Y,
+                lean: Vec2::ZERO,
+                swing: Vec2::ZERO,
+                health: 1.0,
+                is_seen: false,
+                is_busy: false,
+                work: None,
+                moment: Moment::default(),
+                load: 0.0,
+                missing: 0.0,
+            },
+            Transform::from_translation(transform.translation)
+                .with_rotation(Quat::from_rotation_y(yaw)),
+            Visibility::Hidden,
+            MatchScopedEntity,
+        ));
+        if gait == Gait::Walks {
+            spawned.insert(Soldier::new(own));
+        }
+        cast.0.insert(*name, spawned.id());
     }
 }
 
@@ -262,7 +298,13 @@ fn follow_things(
     places: Query<&Transform, With<StableId>>,
     leaving: Query<&Transform, (With<StableId>, With<LeavingGate>)>,
     mut actors: Query<
-        (&mut Actor, &mut Figure, &mut Transform, &mut Visibility),
+        (
+            &mut Actor,
+            &mut Figure,
+            &mut Transform,
+            &mut Visibility,
+            Option<&mut Soldier>,
+        ),
         Without<StableId>,
     >,
 ) {
@@ -271,7 +313,7 @@ fn follow_things(
         .iter()
         .map(|transform| transform.translation)
         .collect::<Vec<_>>();
-    for (mut actor, mut figure, mut transform, mut visibility) in &mut actors {
+    for (mut actor, mut figure, mut transform, mut visibility, soldier) in &mut actors {
         let actor = &mut *actor;
         let Ok(thing) = things.get(actor.thing) else {
             actor.missing += dt;
@@ -291,6 +333,7 @@ fn follow_things(
             deposit,
         ) = thing;
         actor.missing = 0.0;
+        actor.moment = Moment::default();
         let is_known = deposit.is_some() && back.fog.is_explored(place.translation, *back.bounds);
         let shown = if sight.visible || is_remembered || is_known {
             Visibility::Inherited
@@ -377,8 +420,16 @@ fn follow_things(
         let steer = (turning * def.radius * 1.3).atan2(speed.abs().max(0.6)) * speed.signum();
         pose.steer += (steer.clamp(-0.55, 0.55) - pose.steer) * share(9.0, dt);
         let steps = velocity.length() + turning.abs() * 0.25;
-        if steps > 0.05 {
+        if let Some(mut soldier) = soldier
+            && let Some(bones) = model.and_then(|model| model.bones.as_ref())
+        {
+            let aims = gun.is_some_and(|(aim, _)| aim.engaged);
+            actor.moment.stepped = soldier.follow(bones, pose, velocity.length(), aims, dt);
+        } else if steps > 0.05 {
+            let half_steps = (pose.gait * 2.0).floor();
             pose.gait += steps * dt / actor.stride.max(0.2);
+            let has_legs = model.is_some_and(|model| model.has(PartKind::Leg));
+            actor.moment.stepped = has_legs && (pose.gait * 2.0).floor() > half_steps;
         } else {
             // It comes to a stand with straight legs.
             let rest = (pose.gait * 2.0 - 0.5).round() * 0.5 + 0.25;
@@ -393,7 +444,9 @@ fn follow_things(
             }
             let target = attack.and_then(|attack| places.get(attack.target).ok());
             let raised = match target {
-                Some(target) if aim.engaged => elevation(weapon, place, target),
+                Some(target) if aim.engaged => {
+                    elevation(weapon, place, target) - model.map_or(0.0, Model::tilt)
+                }
                 _ => 0.0,
             };
             pose.gun += (raised - pose.gun) * share(7.0, dt);
@@ -409,9 +462,16 @@ fn follow_things(
             || (def.power_delta < 0 && back.economies.get(*team).low_power())
             || site.is_some();
         let digs = harvest.is_some_and(|order| order.state == HarvestState::Collecting);
+        actor.work = match (constructs, repairs) {
+            _ if is_dark => None,
+            _ if digs => Some(Work::Digs),
+            (true, _) if !moves => Some(Work::Builds),
+            (_, true) if !moves => Some(Work::Repairs),
+            _ => None,
+        };
         let is_busy = match gun {
             _ if is_dark => false,
-            _ if is_worker_def(def) => digs || ((constructs || repairs) && !moves),
+            _ if is_worker_def(def) => actor.work.is_some(),
             Some((aim, weapon)) if weapon.kind == WeaponKind::Drill => aim.engaged,
             _ => true,
         };
@@ -431,7 +491,14 @@ fn follow_things(
             }
             None => 0.0,
         };
+        let was_open = pose.open > 0.1;
         pose.open += (is_open - pose.open) * share(4.5, dt);
+        if cargo.is_some() {
+            actor.moment.unloaded = actor.load > 0.2 && is_open == 0.0;
+            actor.load = is_open;
+        } else {
+            actor.moment.gate_moved = was_open != (pose.open > 0.1);
+        }
 
         // The body.
         let ground = actor.settle(&back.field, place.translation, def.radius, dt);
@@ -586,6 +653,7 @@ impl Plugin for ArmyPlugin {
                     wreck_figures,
                     dismiss_figures,
                     age_wrecks,
+                    fall_down,
                     disprove_rumours,
                 )
                     .chain()

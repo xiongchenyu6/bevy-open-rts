@@ -145,7 +145,8 @@ impl Table {
         if paper.is_phone {
             return;
         }
-        let small = ((plan - 3.0 * 6.0) / 4.0).min(52.0);
+        // One pixel less than there is: a row that fits exactly wraps on scaled screens.
+        let small = ((plan - 3.0 * 6.0 - 1.0) / 4.0).min(52.0);
         side.spawn(Node {
             flex_wrap: FlexWrap::Wrap,
             row_gap: px(6),

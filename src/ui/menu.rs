@@ -17,6 +17,7 @@ pub(crate) use options::Setting;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum MenuAct {
     Go(AppScreen),
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "one closes the page"))]
     Quit,
     /// What the browser keeps for playing without a connection.
     #[cfg(target_arch = "wasm32")]
@@ -533,6 +534,20 @@ fn step_back(
     }
 }
 
+/// Pages are heard to open and to close.
+fn sound_pages(
+    screen: Res<State<AppScreen>>,
+    match_menu: Res<MatchMenuState>,
+    mut was_open: Local<bool>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let is_page = has_page(*screen.get()) && *screen.get() != AppScreen::MainMenu;
+    let is_open = is_page || match_menu.visible;
+    if std::mem::replace(&mut *was_open, is_open) != is_open {
+        cues.write(Cue::Sound(if is_open { Sound::Open } else { Sound::Close }));
+    }
+}
+
 /// The pages of a new battle are closed, and the title knows whether there is a saved one.
 fn begin_anew(mut memory: ResMut<MenuMemory>) {
     memory.shows_options = false;
@@ -567,6 +582,7 @@ impl Plugin for MenuPlugin {
                         ),
                         (pause::show, results::show).run_if(in_state(AppScreen::InMatch)),
                         move_backdrop,
+                        sound_pages,
                     )
                         .chain()
                         .after(SimulationPhase::PostCombat),

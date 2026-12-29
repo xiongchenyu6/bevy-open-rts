@@ -1,75 +1,49 @@
-# Generated Art Assets
+# Pictures, models and sounds
+
+Everything here is either made by the scripts in `tools/`, or comes from sources that anybody may use. The scripts need
+Blender 5.2 and Python with numpy, Pillow and OpenCV; each says at its head how it is called.
+
+## Units, buildings and things (`assets/units/*.model`)
+
+| | |
+| --- | --- |
+| `al_*`, `de_*`, `ch_*`, `ne_*` | modelled by code: `alliance.py`, `demon.py`, `chaos.py`, `neutral.py`, on the modelling kit `kit.py`, which also paints the surfaces. No outside material |
+| the seven soldiers `*_rifle`, `*_rocket`, `de_flame` | `soldiers.py`. Bodies: pictures by FLUX.2 klein 4B (Apache-2.0) from the prompts in `tools/art/soldier_bodies.txt`, turned into models by TRELLIS.2 (MIT). Weapons: `weapons.py`. Movements: animation library of [Mesh2Motion](https://github.com/scottpetrovic/mesh2motion-app) (its material is CC0) |
+
+```sh
+blender -b -P tools/art/build.py -- <built> al_tank de_hq …      # model, paint, surface, mask
+python tools/art/pack.py <built> assets/units                    # all of them -> .model
+```
+
+`tools/art/view.py` shows a built model as the game's camera sees it. `tools/art/motion.py` moves its parts by the same
+rules as `assets/shaders/figure.wgsl`.
 
 ## Battlefields (`assets/terrain/`)
 
-- `{desert,highland,snow,ash}/{0..4}_{colour,relief}.jpg`: five layers of ground per biome, made by
-  `tools/art/ground_textures.py` from CC0 material of [Poly Haven](https://polyhaven.com): gravelly_sand,
-  dry_ground_rocks, grass_path_3, rocky_trail, cliff_side (desert); leafy_grass, rocky_terrain_02, dirt,
-  aerial_rocks_01, rock_face_03 (highland); snow_02, snow_03, rocks_ground_04, rocks_ground_05, rock_08 (snow);
-  burned_ground_01, coast_sand_05, rock_ground_02, gray_rocks, dark_rock (ash).
-- `rocks.glb`: ten boulders, reduced and baked by `tools/art/rocks.py` from CC0 scans of Poly Haven:
-  namaqualand_boulder_02 to 06, boulder_01, rock_07, rock_09, rock_moss_set_01.
-- `flora.glb`, `flora.png`: trees, shrubs and grass, drawn and modelled by `tools/art/flora.py`; no outside material.
+All outside material is CC0 from [Poly Haven](https://polyhaven.com).
 
-## Current battlefield material
+| | |
+| --- | --- |
+| `{desert,highland,snow,ash}/{0..4}_{colour,relief}.jpg` | five layers of ground for each land, by `ground_textures.py` from gravelly_sand, dry_ground_rocks, grass_path_3, rocky_trail, cliff_side; leafy_grass, rocky_terrain_02, dirt, aerial_rocks_01, rock_face_03; snow_field_aerial, snow_03, rocks_ground_04, rocks_ground_05, rock_08; burned_ground_01, coast_sand_05, rock_ground_02, gray_rocks, dark_rock |
+| `rocks.glb` | ten boulders, by `rocks.py` from namaqualand_boulder_02 to 06, boulder_01, rock_07, rock_09, rock_moss_set_01 |
+| `cliffs.glb` | eight pieces of rock wall, by `cliffs.py` from namaqualand_cliff_01, namaqualand_cliff_02, rock_face_01, rock_face_02 |
+| `flora.glb`, `flora.png` | trees, shrubs and grass, drawn and modelled by `flora.py`. No outside material |
 
-- `assets/textures/armor-matte-original-v2.png`: 1254 × 1254 PNG, generated
-  and smoothed with the built-in imagegen tool. Prompts and source/output hashes
-  are recorded in `art/armor-surface/candidates-v2/provenance.json`.
-- Used on imported armor and procedural vehicle Paint materials. The runtime
-  file matches the active asset ledger and verified SDK305 package.
-- A bounded headquarters/Worker/Barracks sample passed; broader vehicle,
-  faction/weather coverage and commercial-rights review remain open. See
-  `docs/ASSET_PROVENANCE.md` for current scope and historical render evidence.
+## Effects (`assets/effects/films.jpg`)
 
-## Authored audio lineage pass
+Blasts, thrown dirt, flames and smoke, simulated with Blender's gas solver (`fire.py`) and put on one sheet
+(`fire_sheet.py`). No outside material.
 
-- Reproduced `sfx/error.wav`, `explosion_small.wav`, `structure_lost.wav`,
-  `support_power_fire.wav`, `weapon_hit.wav` and `music/rts_battle_loop.ogg`
-  directly from oscillator/noise recipes using `scripts/reproduce_authored_audio.py`.
-- FFmpeg 9.0.1, fixed seed 20261008; three independent runs match both file bytes
-  and decoded PCM. All retain their original duration and mono 44.1 kHz format.
-- Music retains its 24-second synthesis and level, with a 4 ms endpoint taper
-  and compensated limiter delay for the loop seam. No imported samples or voices.
-- Tool, script and final-output hashes are in `docs/asset-source-hashes.json`.
-  All six pass the actual Bevy asset loader/decoder; native match startup passed.
-  Human listening on release hardware remains unverified.
+## Interface
 
-## Campaign illustration candidate (2026-10-09)
+| | |
+| --- | --- |
+| `ui/glyphs.png` | all signs, drawn by `glyphs.py` |
+| `ui/cursors.png` | the pointers, drawn by `cursors.py` |
+| `web/icons/*.png` | the icon of the game, the tank of the Alliance, by `icons.py` |
+| `ui/cameos.jpg` | portraits of all units and buildings, rendered from the game's own models by `cameos.py`; `montage` puts them on the sheet in the order of `cameos.txt` |
+| `ui/title.jpg` | the picture behind the menus, by `title.py`: the game's own models, ground and fire under a photographed sky, belfast_sunset_puresky of Poly Haven (CC0) |
+| `campaign/mission_*.jpg` | the battlefields of the missions, taken with `shot look` in the game itself |
+| `fonts/BarlowCondensed-*.ttf` | [Barlow](https://github.com/jpt/barlow) by Jeremy Tribby, SIL Open Font License 1.1 |
+| `fonts/wqy-microhei-ui.ttf` | the Chinese signs that the game uses, cut out of WenQuanYi Micro Hei (Apache-2.0 or GPL-3 with font exception) by `scripts/subset_font.sh`; see `fonts/WQY-LICENSE-PROVENANCE.md` |
 
-`art/campaign/candidates/mission01-canyon-v2.png` is an original built-in
-imagegen candidate: gray/olive industrial outpost, utility robots and tracked
-vehicles defending an ochre canyon. It was visually inspected for clear
-silhouettes, no baked text/UI and a quiet lower briefing band. The1672×941
-RGB8 output is copied unchanged; prompt/tool/time/hash details are in the
-sibling provenance JSON. It is not referenced by the game or shipped assets,
-and it is an illustration rather than a gameplay screenshot. Existing mission
-art remains unchanged until a coherent set and actual UI presentation pass.
-
-`art/campaign/candidates/mission02-crossfire-v2.png` adds an original1672×941
-built-in imagegen illustration of two canyon crossfire positions and an enemy
-command center. The lower band is quiet; robot/tank silhouettes and faction
-colors were inspected. Fictional geometric banners require consistency review
-before integration. Full prompt, tool limitations and SHA256 are in its sibling
-provenance JSON. It remains outside shipped assets, without changing legacy art.
-
-The original candidate set now covers all six missions. Missions3–6 depict
-Ring Valley mining/siege, highland defense/airlift, four-corner pressure and
-the final supply-starved assault. Each image was individually generated and
-visually inspected; unchanged PNGs and complete per-image prompts/hashes are
-under `art/campaign/candidates/`. Current game assets remain unchanged; actual
-briefing integration and presentation verification are still required.
-
-## Original campaign art integration (2026-10-10)
-
-All six campaign entries now reference `campaign/mission_01-v2.jpg` through
-`mission_06-v2.jpg`. These are JPEG encodings of the inspected original PNGs;
-mission2 uses the banner-freev3 source. FFmpeg9.0.1 scalar/single-thread commands
-and input/output hashes are in `art/campaign/runtime-derivatives-20261010.json`.
-The six runtime files total3.28MB, decode successfully and resolve from every
-campaign entry. Source PNGs remain unchanged. Mission5 native briefing was inspected at1280×720 in
-`screenshots/steam-quality/current-campaign-twin-early-cover-2/00_briefing.png`: art
-loads, title/copy are readable and no clipping appears. Remaining mission images,
-smaller layouts and browser presentation still require verification. The source tree and independently verified UI08 Linux package contain only the
-six current `-v2.jpg` illustrations. Legacy JPEGs have been removed; historical
-source hashes remain in the provenance ledger.

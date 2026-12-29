@@ -107,7 +107,12 @@ impl WeaponKind {
 
     /// Whether a shot is bound to its target. Others hit the place they were aimed at.
     pub fn follows(self) -> bool {
-        !matches!(self, Self::Mortar | Self::Bomb)
+        !self.is_lobbed()
+    }
+
+    /// What is thrown high or dropped passes over cliffs and boulders.
+    pub fn is_lobbed(self) -> bool {
+        matches!(self, Self::Mortar | Self::Bomb)
     }
 
     /// Targets closer than this cannot be hit.

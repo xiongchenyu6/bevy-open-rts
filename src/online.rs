@@ -36,12 +36,24 @@ use rooms::Inbox;
 use talk::Talk;
 
 pub(crate) use lifecycle::OnlineLifecycle;
-pub(crate) use lobby::{Lobby, LobbyCommand, Occupant, Seat};
+pub(crate) use lobby::{Lobby, LobbyCommand, Occupant};
 
 /// Players with different numbers cannot meet.
 const ONLINE_PROTOCOL: u16 = 6;
 const DEFAULT_SERVICE_URL: &str = "https://open-bevy-signaling.xiongchenyu6.workers.dev";
 const LONGEST_STATUS_BYTES: usize = 180;
+
+/// Where rooms are listed: the address that this run names, or the build, or the public service.
+fn service_url() -> String {
+    #[cfg(target_arch = "wasm32")]
+    let named = crate::web_delivery::local_service();
+    #[cfg(not(target_arch = "wasm32"))]
+    let named = std::env::var("OPEN_BEVY_SIGNALING_URL").ok();
+    named
+        .or_else(|| option_env!("OPEN_BEVY_SIGNALING_URL").map(str::to_string))
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| DEFAULT_SERVICE_URL.to_string())
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum OnlinePhase {
@@ -81,10 +93,7 @@ impl Default for OnlineSession {
         Self {
             phase: OnlinePhase::Home,
             is_host: false,
-            service_url: option_env!("OPEN_BEVY_SIGNALING_URL")
-                .filter(|url| !url.is_empty())
-                .unwrap_or(DEFAULT_SERVICE_URL)
-                .to_string(),
+            service_url: service_url(),
             player_name: t("指挥官", "Commander").to_string(),
             status: String::new(),
             rooms: Vec::new(),
@@ -169,6 +178,7 @@ pub(crate) fn add_online_scene(app: &mut App) -> &mut App {
                 talk::poll_transport,
                 recovery::recover_transport,
                 lifecycle::process_lifecycle,
+                lifecycle::wait_for_each_other.run_if(in_state(AppScreen::InMatch)),
                 world::show_frame,
             )
                 .chain()
@@ -205,12 +215,15 @@ fn reset_for_match(
     mut outbox: ResMut<orders::CommandOutbox>,
     mut inbox: ResMut<orders::CommandInbox>,
     mut lifecycle: ResMut<OnlineLifecycle>,
+    mut flow: ResMut<MatchFlow>,
+    session: Res<OnlineSession>,
 ) {
     *replica = default();
     *broadcast = default();
     *outbox = default();
     *inbox = default();
-    *lifecycle = default();
+    *lifecycle = OnlineLifecycle::of_match(session.lobby.as_ref());
+    flow.is_waiting = false;
 }
 
 /// Whether the match is played out on this machine.

@@ -50,6 +50,10 @@ const GAP: f32 = 8.0;
 #[derive(Component)]
 struct Tooltip;
 
+/// A panel whose buttons are explained outside of it, so that a tip never covers their neighbours.
+#[derive(Component)]
+pub(crate) struct TipsOutside;
+
 fn hang_up_tooltip(mut commands: Commands) {
     commands.spawn((
         Name::new("Tooltip"),
@@ -69,6 +73,8 @@ fn explain(
     input: Res<PointerInput>,
     screen: Res<Screen>,
     controls: Query<(&Control, &ComputedNode, &UiGlobalTransform)>,
+    parents: Query<&ChildOf>,
+    panels: Query<(&ComputedNode, &UiGlobalTransform), With<TipsOutside>>,
     mut tooltips: Query<
         (
             Entity,
@@ -85,30 +91,26 @@ fn explain(
     };
     let asked = hand
         .question(input.is_finger)
-        .and_then(|entity| controls.get(entity).ok());
-    let Some((hint, body, place)) =
-        asked.and_then(|(control, body, place)| Some((control.hint.as_ref()?, body, place)))
-    else {
+        .and_then(|entity| Some((entity, controls.get(entity).ok()?)));
+    let Some((control, hint, body, place)) = asked.and_then(|(entity, (control, body, place))| {
+        Some((entity, control.hint.as_ref()?, body, place))
+    }) else {
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
     let is_measured = shown.is_some_and(|shown| shown.0 == *hint) && own.size.y > 0.0;
     redraw(&mut commands, entity, shown, hint.clone(), write_hint);
 
-    // Above or below the control, inside the screen.
     let scale = body.inverse_scale_factor;
-    let half = body.size * 0.5 * scale;
-    let middle = place.translation * scale;
-    let size = own.size * scale;
-    let above = middle.y - half.y - GAP - size.y;
-    let top = if above >= GAP {
-        above
-    } else {
-        middle.y + half.y + GAP
+    let frame = |body: &ComputedNode, place: &UiGlobalTransform| {
+        Rect::from_center_size(place.translation * scale, body.size * scale)
     };
-    let left = (middle.x - size.x * 0.5).clamp(GAP, (screen.size.x - size.x - GAP).max(GAP));
-    let top = top.clamp(GAP, (screen.size.y - size.y - GAP).max(GAP));
-    let (left, top) = (Val::Px(left.round()), Val::Px(top.round()));
+    let panel = parents
+        .iter_ancestors(control)
+        .find_map(|parent| panels.get(parent).ok())
+        .map(|(body, place)| frame(body, place));
+    let corner = place_of_tip(own.size * scale, frame(body, place), panel, screen.size);
+    let (left, top) = (Val::Px(corner.x), Val::Px(corner.y));
     if node.left != left || node.top != top {
         (node.left, node.top) = (left, top);
     }
@@ -117,6 +119,23 @@ fn explain(
     } else {
         Visibility::Hidden
     });
+}
+
+/// The upper left corner of a tip: above its control and the panel around it, or else below the
+/// control, or beside the panel.
+fn place_of_tip(size: Vec2, control: Rect, panel: Option<Rect>, screen: Vec2) -> Vec2 {
+    let around = panel.unwrap_or(control);
+    let above = around.min.y - GAP - size.y;
+    let middle = control.center() - size * 0.5;
+    let corner = if above >= GAP {
+        Vec2::new(middle.x, above)
+    } else if panel.is_some() {
+        Vec2::new(around.min.x - GAP - size.x, middle.y)
+    } else {
+        Vec2::new(middle.x, control.max.y + GAP)
+    };
+    let last = (screen - size - GAP).max(Vec2::splat(GAP));
+    corner.clamp(Vec2::splat(GAP), last).round()
 }
 
 fn write_hint(parent: &mut ChildSpawnerCommands, hint: &Hint) {
@@ -188,5 +207,38 @@ impl Plugin for TooltipPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, hang_up_tooltip)
             .add_systems(PostUpdate, explain.before(bevy::ui::UiSystems::Prepare));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tip_covers_neither_its_control_nor_the_panel_around_it() {
+        let tip = Vec2::new(236.0, 90.0);
+        let button = |x: f32, y: f32| Rect::new(x, y, x + 60.0, y + 60.0);
+        for (screen, panel, control) in [
+            // The command card on the desktop and on a phone, and a button at the top.
+            (
+                Vec2::new(1920.0, 1080.0),
+                Some(Rect::new(1540.0, 800.0, 1910.0, 1070.0)),
+                button(1550.0, 1000.0),
+            ),
+            (
+                Vec2::new(844.0, 390.0),
+                Some(Rect::new(640.0, 60.0, 836.0, 384.0)),
+                button(700.0, 320.0),
+            ),
+            (Vec2::new(844.0, 390.0), None, button(760.0, 6.0)),
+        ] {
+            let corner = place_of_tip(tip, control, panel, screen);
+            let tip = Rect::from_corners(corner, corner + tip);
+            assert!(
+                tip.intersect(panel.unwrap_or(control)).is_empty(),
+                "{tip:?}"
+            );
+            assert!(tip.min.min_element() >= 0.0 && tip.max.cmple(screen).all());
+        }
     }
 }

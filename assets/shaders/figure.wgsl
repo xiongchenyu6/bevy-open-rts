@@ -18,13 +18,12 @@ struct Part {
     axis: vec3<f32>,
     parent: i32,
     value: f32,
-    upper: f32,         // 1 for the turret and what it carries
 }
 
 struct Figure {
     team: vec4<f32>,    // colour of the owner; light on the outline
     aim: vec4<f32>,     // turret, gun, recoil, seconds of work
-    drive: vec4<f32>,   // way of the left side, of the right side, steering, walking cycles
+    drive: vec4<f32>,   // way of the left side, of the right side, steering, walking cycles; for soldiers the rows of two pictures and the share of the second
     state: vec4<f32>,   // open, damage, flash of a hit, built
     fate: vec4<f32>,    // burnt (1 hot, 2 cold), charge, own number, plan (1 allowed, 2 not allowed)
     shape: vec4<f32>,   // height, style of construction, pieces (1 only the turret, 2 without it), how far it has fallen to pieces
@@ -33,7 +32,7 @@ struct Figure {
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var paint_map: texture_2d<f32>;    // paint, team colour
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var paint_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var surface_map: texture_2d<f32>;  // roughness, metal, shade, glow
-@group(#{MATERIAL_BIND_GROUP}) @binding(3) var<storage, read> parts: array<Part>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var<storage, read> rules: array<vec4<f32>>;  // three rows for each part, or bones
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var<storage, read> figures: array<Figure>;
 
 const TAU: f32 = 6.2831853;
@@ -43,7 +42,7 @@ struct Vertex {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
-    @location(3) part: vec4<u32>,   // part; 1 belt, 2 mirrored half, 4 outer edge of the belt; way along the belt in mm
+    @location(3) part: vec4<u32>,   // part; 1 belt, 2 mirrored half, 4 outer edge of the belt, 8 soldier; way along the belt in mm
 }
 
 struct Seen {
@@ -71,6 +70,43 @@ fn turned(v: vec3<f32>, axis: vec3<f32>, angle: f32) -> vec3<f32> {
     return v * c + cross(axis, v) * s + axis * dot(axis, v) * (1.0 - c);
 }
 
+fn part_at(index: i32) -> Part {
+    let a = rules[index * 3];
+    let b = rules[index * 3 + 1];
+    return Part(a.xyz, u32(a.w), b.xyz, i32(b.w), rules[index * 3 + 2].x);
+}
+
+fn turned_by(v: vec3<f32>, q: vec4<f32>) -> vec3<f32> {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+// Soldiers: every corner hangs on two bones. The first row holds the waist, about which the bones from its fourth number on are
+// lifted with the weapon; then come turn and shift of each bone. The same rules as `Bones::place` in src/bones.rs.
+fn boned(position: vec3<f32>, normal: vec3<f32>, bones: u32, share: f32, figure: Figure) -> Posed {
+    var out = Posed(vec3(0.0), vec3(0.0));
+    let waist = rules[0];
+    let kick = figure.aim.z;
+    for (var i = 0u; i < 2u; i++) {
+        let bone = (bones >> (8u * i)) & 255u;
+        let weight = select(1.0 - share, share, i == 0u);
+        let first = u32(figure.drive.x) + bone * 2u;
+        let second = u32(figure.drive.y) + bone * 2u;
+        let a = rules[first];
+        let b = rules[second];
+        let turn = normalize(mix(a, select(-b, b, dot(a, b) >= 0.0), figure.drive.z));
+        var p = turned_by(position, turn) + mix(rules[first + 1u].xyz, rules[second + 1u].xyz, figure.drive.z);
+        var n = turned_by(normal, turn);
+        if f32(bone) >= waist.w {
+            let lift = figure.aim.y + kick * 0.09;
+            p = turned(p - waist.xyz, vec3(1.0, 0.0, 0.0), lift) + waist.xyz + vec3(0.0, 0.0, kick * 0.03);
+            n = turned(n, vec3(1.0, 0.0, 0.0), lift);
+        }
+        out.position += p * weight;
+        out.normal += n * weight;
+    }
+    return out;
+}
+
 // The same rules as `Part::motion` in src/model.rs and `own` in tools/art/motion.py.
 fn pose_of(position: vec3<f32>, normal: vec3<f32>, first: u32, mirrored: bool, figure: Figure) -> Posed {
     var p = position;
@@ -78,7 +114,7 @@ fn pose_of(position: vec3<f32>, normal: vec3<f32>, first: u32, mirrored: bool, f
     var next = i32(first);
     let work = figure.aim.w;
     for (var depth = 0; depth < 6 && next >= 0; depth++) {
-        let part = parts[next];
+        let part = part_at(next);
         next = part.parent;
         if part.kind == 0u { continue; }
         let side = select(1.0, -1.0, mirrored && abs(part.pivot.x) > 1e-4);
@@ -156,7 +192,13 @@ fn vertex(v: Vertex) -> Seen {
     let figure = figures[slot];
     let first = v.part.x;
     let mirrored = (v.part.y & 2u) != 0u;
-    var posed = pose_of(v.position, v.normal, first, mirrored, figure);
+    let is_soldier = (v.part.y & 8u) != 0u;
+    var posed: Posed;
+    if is_soldier {
+        posed = boned(v.position, v.normal, first, f32(v.part.z) / 65535.0, figure);
+    } else {
+        posed = pose_of(v.position, v.normal, first, mirrored, figure);
+    }
     if figure.shape.w > 0.0 {
         posed = crumbled(posed, figure.shape.w, figure.fate.z);
     }
@@ -165,16 +207,19 @@ fn vertex(v: Vertex) -> Seen {
     // Only what is built throws a shadow.
     posed.position.y = min(posed.position.y, front_height(figure));
 #endif
-    let upper = parts[first].upper;
     let pieces = figure.shape.z;
-    if (pieces == 1.0 && upper == 0.0) || (pieces == 2.0 && upper == 1.0) {
-        posed.position = vec3(0.0);
+    if pieces > 0.0 {
+        // 1 on the turret and what it carries.
+        let upper = rules[first * 3u + 2u].y;
+        if (pieces == 1.0) != (upper == 1.0) {
+            posed.position = vec3(0.0);
+        }
     }
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(posed.position, 1.0));
     out.position = position_world_to_clip(out.world_position.xyz);
     out.world_normal = mesh_functions::mesh_normal_local_to_world(posed.normal, v.instance_index);
     out.uv = v.uv;
-    out.rest = vec3(v.position.x, posed.position.y, v.position.z);
+    out.rest = select(vec3(v.position.x, posed.position.y, v.position.z), v.position, is_soldier);
     let way = select(figure.drive.y, figure.drive.x, posed.position.x < 0.0);
     out.belt = vec3(f32(v.part.z) * 0.001 - way, f32((v.part.y >> 2u) & 1u), f32(v.part.y & 1u));
     out.slot = slot;

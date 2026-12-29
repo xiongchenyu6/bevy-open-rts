@@ -22,6 +22,8 @@ const LEASH_M: f32 = 8.0;
 const RIM_SHARE: f32 = 0.35;
 /// Height of the middle of a body above the ground, where shots go.
 pub(crate) const BODY_HEIGHT_M: f32 = 0.5;
+/// Height of guns above the ground.
+const MUZZLE_M: f32 = 1.2;
 
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct Health {
@@ -260,45 +262,126 @@ impl TargetSnapshot {
     fn gap_from(&self, position: Vec3) -> f32 {
         self.body.gap(position).max(0.0)
     }
+
+    fn middle(&self) -> Vec3 {
+        middle_of(self.body.at, self.armour == Armour::Structure)
+    }
+
+    fn is_in_air(&self) -> bool {
+        self.domain == MovementDomain::Air
+    }
 }
 
-/// The best thing to shoot at within `sight`: what the weapon hurts most, what can shoot back,
-/// what is close. Things in reach come first.
-pub(crate) fn pick_target(
-    team: Team,
-    position: Vec3,
-    weapon: &Weapon,
-    sight: f32,
-    targets: &[TargetSnapshot],
-    relations: &TeamRelations,
-) -> Option<TargetSnapshot> {
-    let mut best: Option<(f32, TargetSnapshot)> = None;
-    for target in targets {
-        if !relations.are_enemies(team, target.team) || !weapon.can_attack(target.domain) {
-            continue;
-        }
-        let gap = target.gap_from(position);
-        if gap > sight {
-            continue;
-        }
-        let role = match (target.is_armed, target.armour) {
-            (true, _) => 1.0,
-            (false, Armour::Structure) => 0.3,
-            (false, _) => 0.55,
-        };
-        let reach = if weapon.reaches(gap) { 2.0 } else { 1.0 };
-        let worth = weapon.kind.against(target.armour) * role * reach / (5.0 + gap);
-        if best.is_none_or(|(most, _)| worth > most) {
-            best = Some((worth, *target));
+/// Somebody with a weapon.
+#[derive(Clone, Copy)]
+pub(crate) struct Gunner<'a> {
+    pub(crate) team: Team,
+    pub(crate) at: Vec3,
+    pub(crate) weapon: &'a Weapon,
+    pub(crate) is_in_air: bool,
+}
+
+impl Gunner<'_> {
+    /// Whether a shot gets to a point: cliffs and boulders stop what flies straight.
+    fn has_line_to(&self, point: Vec3, is_in_air: bool, field: &TerrainField) -> bool {
+        self.is_in_air
+            || is_in_air
+            || self.weapon.kind.is_lobbed()
+            || field.is_clear(self.at + Vec3::Y * MUZZLE_M, point)
+    }
+}
+
+/// What there is to shoot at, and what stands in the way.
+#[derive(SystemParam)]
+pub(crate) struct Lookout<'w, 's> {
+    relations: Res<'w, TeamRelations>,
+    field: Res<'w, TerrainField>,
+    bodies: Query<'w, 's, TargetItem<'static>>,
+    eyes: Query<'w, 's, EyeItem<'static>>,
+}
+
+impl Lookout<'_, '_> {
+    pub(crate) fn look(&self) -> Targets<'_> {
+        Targets {
+            relations: &self.relations,
+            field: &self.field,
+            bodies: self
+                .bodies
+                .iter()
+                .filter_map(TargetSnapshot::take)
+                .collect(),
+            eyes: self.eyes.iter().map(Eye::of).collect(),
         }
     }
-    best.map(|(_, target)| target)
+}
+
+/// All targets as they were at the start of the frame.
+pub(crate) struct Targets<'a> {
+    relations: &'a TeamRelations,
+    field: &'a TerrainField,
+    bodies: Vec<TargetSnapshot>,
+    eyes: Vec<Eye>,
+}
+
+impl Targets<'_> {
+    fn get(&self, entity: Entity) -> Option<TargetSnapshot> {
+        let mut bodies = self.bodies.iter();
+        bodies.find(|target| target.entity == entity).copied()
+    }
+
+    fn can_hit(&self, gunner: &Gunner, target: &TargetSnapshot) -> bool {
+        gunner.weapon.reaches(target.gap_from(gunner.at))
+            && gunner.has_line_to(target.middle(), target.is_in_air(), self.field)
+    }
+
+    /// Whether a gunner knows of a target without being told. Howitzers fire over cliffs at what
+    /// others see.
+    fn is_noticed(&self, gunner: &Gunner, target: &TargetSnapshot) -> bool {
+        if gunner.weapon.kind == WeaponKind::Mortar {
+            self.eyes.iter().any(|eye| {
+                self.relations.are_allied(gunner.team, eye.team)
+                    && eye.sees(target.middle(), target.is_in_air(), self.field)
+            })
+        } else {
+            gunner.has_line_to(target.middle(), target.is_in_air(), self.field)
+        }
+    }
+
+    /// The best thing to shoot at within `sight`: what the weapon hurts most, what can shoot back,
+    /// what is close. Things in reach come first.
+    pub(crate) fn pick(&self, gunner: &Gunner, sight: f32) -> Option<TargetSnapshot> {
+        let weapon = gunner.weapon;
+        let mut best: Option<(f32, TargetSnapshot)> = None;
+        for target in &self.bodies {
+            if !self.relations.are_enemies(gunner.team, target.team)
+                || !weapon.can_attack(target.domain)
+            {
+                continue;
+            }
+            let gap = target.gap_from(gunner.at);
+            if gap > sight {
+                continue;
+            }
+            let role = match (target.is_armed, target.armour) {
+                (true, _) => 1.0,
+                (false, Armour::Structure) => 0.3,
+                (false, _) => 0.55,
+            };
+            let reach = if weapon.reaches(gap) { 2.0 } else { 1.0 };
+            let worth = weapon.kind.against(target.armour) * role * reach / (5.0 + gap);
+            if best.is_none_or(|(most, _)| worth > most) && self.is_noticed(gunner, target) {
+                best = Some((worth, *target));
+            }
+        }
+        best.map(|(_, target)| target)
+    }
 }
 
 /// Sends units after what they attack, and back when a target they picked leads them away.
 pub(crate) fn chase_attack_targets(
     mut commands: Commands,
     relations: Res<TeamRelations>,
+    field: Res<TerrainField>,
     attackers: Query<(
         Entity,
         &Transform,
@@ -312,7 +395,14 @@ pub(crate) fn chase_attack_targets(
         Has<AttackMoveOrder>,
         Has<PatrolOrder>,
     )>,
-    targets: Query<(&Transform, &Team, &Footprint, &MovementDomain, &Health)>,
+    targets: Query<(
+        &Transform,
+        &Team,
+        &Footprint,
+        &MovementDomain,
+        &Health,
+        Has<Structure>,
+    )>,
 ) {
     for (entity, transform, team, unit, weapon, sight, attack, order, hold, on_march, on_patrol) in
         &attackers
@@ -321,12 +411,12 @@ pub(crate) fn chase_attack_targets(
         let target = targets
             .get(attack.target)
             .ok()
-            .filter(|(_, other, _, domain, health)| {
+            .filter(|(_, other, _, domain, health, _)| {
                 health.current > 0.0
                     && relations.are_enemies(*team, **other)
                     && weapon.can_attack(**domain)
             });
-        let Some((target, _, body, ..)) = target else {
+        let Some((target, _, body, domain, _, is_building)) = target else {
             unit_commands.try_remove::<(AttackOrder, MoveOrder)>();
             if let Some(post) = attack.post
                 && !on_march
@@ -338,9 +428,17 @@ pub(crate) fn chase_attack_targets(
             continue;
         };
         let gap = body.plot(target).gap(transform.translation);
+        let gunner = Gunner {
+            team: *team,
+            at: transform.translation,
+            weapon,
+            is_in_air: is_aircraft(Some(unit)),
+        };
+        let point = middle_of(target.translation, is_building);
+        let has_line = gunner.has_line_to(point, *domain == MovementDomain::Air, &field);
         let stays = unit.speed <= 0.0 || hold.is_some_and(|hold| hold.enabled);
         if stays {
-            if !weapon.reaches(gap) {
+            if !weapon.reaches(gap) || !has_line {
                 unit_commands.try_remove::<(AttackOrder, MoveOrder)>();
             }
             continue;
@@ -356,10 +454,12 @@ pub(crate) fn chase_attack_targets(
                 continue;
             }
         }
-        // It walks until it is well in reach, and starts again only when the target leaves.
+        // It walks until it is well in reach, and starts again only when the target leaves. Behind
+        // a cliff it goes on until nothing is in the way.
         let enough = weapon.range * if order.is_some() { 0.88 } else { 1.0 };
-        if gap > enough {
-            let chase = MoveOrder::near(body.plot(target), weapon.range * 0.85);
+        if gap > enough || !has_line {
+            let near = if has_line { weapon.range * 0.85 } else { 0.5 };
+            let chase = MoveOrder::near(body.plot(target), near);
             if order.is_none_or(|order| !order.covers(&chase, 0.4)) {
                 unit_commands.try_insert(chase);
             }
@@ -374,11 +474,10 @@ pub(crate) fn fight(
     mut commands: Commands,
     time: Res<Time>,
     economies: Res<Economies>,
-    relations: Res<TeamRelations>,
     player_factions: Res<PlayerFactions>,
+    lookout: Lookout,
     mut shots: ResMut<Shots>,
     mut fired: MessageWriter<Fired>,
-    targets: Query<TargetItem<'_>>,
     mut shooters: Query<
         (
             (Entity, &StableId),
@@ -401,10 +500,7 @@ pub(crate) fn fight(
     >,
 ) {
     let dt = time.delta_secs();
-    let targets = targets
-        .iter()
-        .filter_map(TargetSnapshot::take)
-        .collect::<Vec<_>>();
+    let targets = lookout.look();
     // Everybody looks around twice a second, not all in the same frame.
     let beat = (time.elapsed_secs() * 2.0) as u32;
     let last_beat = ((time.elapsed_secs() - dt) * 2.0) as u32;
@@ -437,9 +533,9 @@ pub(crate) fn fight(
         weapon.gap_left -= dt;
         let here = transform.translation;
         let is_mobile = unit.is_some_and(|unit| unit.speed > 0.0);
-        let is_air = unit.is_some() && here.y > 0.0 && is_aircraft(unit);
+        let is_in_air = is_aircraft(unit);
         let moving = order.is_some() && is_mobile;
-        let shoots_moving = is_air || (aim.turret && weapon.kind.dead_zone() == 0.0);
+        let shoots_moving = is_in_air || (aim.turret && weapon.kind.dead_zone() == 0.0);
         let damage = garrison.map_or(weapon.damage, |garrison| {
             garrison.count as f32 * garrison.damage_per_unit
         });
@@ -449,13 +545,15 @@ pub(crate) fn fight(
             continue;
         }
 
-        let find = |sight: f32| pick_target(*team, here, &weapon, sight, &targets, &relations);
-        let chosen = attack.as_ref().and_then(|attack| {
-            targets
-                .iter()
-                .find(|target| target.entity == attack.target)
-                .copied()
-        });
+        let gunner = Gunner {
+            team: *team,
+            at: here,
+            weapon: &weapon,
+            is_in_air,
+        };
+        let chosen = attack
+            .as_ref()
+            .and_then(|attack| targets.get(attack.target));
         let looks_around = beat.wrapping_add(entity.index_u32()) % 2 == 0 && beat != last_beat;
         let holds = hold.is_some_and(|hold| hold.enabled) || !is_mobile;
         let sight = if holds || moving {
@@ -466,7 +564,7 @@ pub(crate) fn fight(
         let target = match (chosen, &mut attack) {
             (Some(target), Some(attack)) if attack.post.is_some() => {
                 // It may change its own mind for something better.
-                if looks_around && let Some(better) = find(sight) {
+                if looks_around && let Some(better) = targets.pick(&gunner, sight) {
                     attack.target = better.entity;
                     Some(better)
                 } else {
@@ -475,14 +573,15 @@ pub(crate) fn fight(
             }
             (Some(target), _) => {
                 // On the way to its target it shoots at what is in reach.
-                if weapon.reaches(target.gap_from(here)) {
+                if targets.can_hit(&gunner, &target) {
                     Some(target)
                 } else {
-                    find(weapon.range)
+                    targets.pick(&gunner, weapon.range)
                 }
             }
-            (None, _) => find(sight),
+            (None, _) => targets.pick(&gunner, sight),
         };
+        let in_reach = target.is_some_and(|target| targets.can_hit(&gunner, &target));
         let Some(target) = target else {
             weapon.salvo_left = 0;
             face(&mut commands, entity, &aim, is_mobile, None);
@@ -498,7 +597,6 @@ pub(crate) fn fight(
         let line = (target.body.at - here).xz();
         let gap = target.gap_from(here);
         let towards = line.normalize_or(aim.direction);
-        let in_reach = weapon.reaches(gap);
         aim.engaged = in_reach;
         if aim.turret {
             if in_reach || gap < weapon.range * 1.3 {
@@ -711,9 +809,11 @@ impl Victims<'_, '_> {
             });
         }
         if !was_hit_before {
-            let attack = Happening::UnderAttack {
-                building: structure.is_some(),
-            };
+            let attack = Happening::UnderAttack(match unit {
+                _ if structure.is_some() => Attacked::Base,
+                Some(unit) if is_worker(unit) => Attacked::Worker,
+                _ => Attacked::Unit,
+            });
             self.news
                 .write(News::at(*team, attack, transform.translation));
         }

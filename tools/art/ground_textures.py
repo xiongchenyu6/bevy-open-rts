@@ -14,7 +14,7 @@ BIOMES = {
                ('rocky_trail', '#9a7152', .8, 1.05), ('cliff_side', '#92694c', .92, 1.05)],
     'highland': [('leafy_grass', '#535f34', .9, .95), ('rocky_terrain_02', '#56623a', .8, 1.0), ('dirt', '#74604a', .8, 1.05),
                  ('aerial_rocks_01', '#77725f', .75, 1.0), ('rock_face_03', '#7f7768', .8, 1.05)],
-    'snow': [('snow_02', '#c9d3de', .85, .7, 3, 6), ('snow_03', '#b3b9c0', .8, .75), ('rocks_ground_04', '#7f7f80', .8, 1.0),
+    'snow': [('snow_field_aerial', '#c9d3de', .85, .9), ('snow_03', '#b3b9c0', .8, .75), ('rocks_ground_04', '#7f7f80', .8, 1.0),
              ('rocks_ground_05', '#85888f', .8, 1.0), ('rock_08', '#6b717c', .85, 1.1)],
     'ash': [('burned_ground_01', '#474240', .85, .6, 14, 12), ('coast_sand_05', '#38363a', .8, 1.0), ('rock_ground_02', '#66605a', .8, 1.0),
             ('gray_rocks', '#4b484a', .8, 1.0), ('dark_rock', '#37343a', .8, 1.1)],

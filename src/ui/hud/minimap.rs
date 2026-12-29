@@ -3,7 +3,7 @@
 
 use std::f32::consts::TAU;
 
-use bevy::math::{ivec2, uvec2, vec2, vec4};
+use bevy::math::{uvec2, vec2, vec4};
 
 use super::*;
 

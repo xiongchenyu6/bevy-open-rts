@@ -151,13 +151,6 @@ impl AiDifficultySettings {
             self.players[index] = difficulty;
         }
     }
-
-    pub(crate) fn default_ai_difficulty(&self, player_team: Team) -> AiDifficulty {
-        active_ai_teams(Some(player_team), None)
-            .next()
-            .map(|team| self.difficulty(team))
-            .unwrap_or(AiDifficulty::Normal)
-    }
 }
 
 pub(crate) fn skirmish_ai_difficulties_from_controllers(

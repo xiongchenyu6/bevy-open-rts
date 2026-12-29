@@ -22,7 +22,6 @@ pub(super) struct OwnUnit {
     pub(super) def: &'static registry::EntityDef,
     pub(super) unit: Unit,
     pub(super) transform: Transform,
-    pub(super) health: f32,
     pub(super) task: Task,
     pub(super) is_loaded: bool,
 }
@@ -123,7 +122,7 @@ type BodyItem<'a> = (
     &'a Team,
     &'a Transform,
     &'a Health,
-    &'a VisionRadius,
+    (&'a VisionRadius, Option<&'a MovementDomain>),
     Option<&'a Unit>,
     Option<&'a Structure>,
     Option<&'a UnderConstruction>,
@@ -153,6 +152,7 @@ pub(crate) struct Senses<'w, 's> {
     difficulties: Res<'w, AiDifficultySettings>,
     factions: Res<'w, PlayerFactions>,
     pub(super) bounds: Res<'w, MapBounds>,
+    field: Res<'w, TerrainField>,
     pub(super) grid: Res<'w, NavGrid>,
     pub(super) relations: Res<'w, TeamRelations>,
     pub(super) economies: Res<'w, Economies>,
@@ -181,14 +181,31 @@ impl Senses<'_, '_> {
         let mut units = Vec::new();
         let mut buildings = Vec::new();
         let mut eyes = Vec::new();
-        for (entity, owner, transform, health, sight, unit, structure, site, repair, beds, cargo) in
-            &self.bodies
+        for (
+            entity,
+            owner,
+            transform,
+            health,
+            (sight, domain),
+            unit,
+            structure,
+            site,
+            repair,
+            beds,
+            cargo,
+        ) in &self.bodies
         {
             if health.current <= 0.0 {
                 continue;
             }
             if self.relations.are_allied(team, *owner) {
-                eyes.push((transform.translation, sight.0));
+                eyes.push(Eye::of((
+                    owner,
+                    transform,
+                    sight,
+                    domain,
+                    structure.is_some(),
+                )));
             }
             let id = unit
                 .map(|unit| unit.id)
@@ -202,7 +219,6 @@ impl Senses<'_, '_> {
                     def,
                     unit: *unit,
                     transform: *transform,
-                    health: health.ratio(),
                     task: self.task_of(entity),
                     is_loaded: cargo.is_some_and(|cargo| cargo.has_any()),
                 });
@@ -218,9 +234,13 @@ impl Senses<'_, '_> {
                 });
             }
         }
-        let sees = |place: Vec3| {
+        let looks_at = |point: Vec3, is_in_air: bool| {
             eyes.iter()
-                .any(|(eye, reach)| xz_distance(*eye, place) <= *reach)
+                .any(|eye| eye.sees(point, is_in_air, &self.field))
+        };
+        let sees = |sighting: &Sighting| {
+            let point = middle_of(sighting.place, sighting.is_building);
+            looks_at(point, sighting.def.domain == registry::MoveDomain::Air)
         };
 
         let mut seen = Vec::new();
@@ -243,12 +263,12 @@ impl Senses<'_, '_> {
             };
             if *owner == Team::Neutral {
                 neutral.push(sighting);
-            } else if self.relations.are_enemies(team, *owner) && sees(sighting.place) {
+            } else if self.relations.are_enemies(team, *owner) && sees(&sighting) {
                 seen.push(sighting);
             }
         }
         mind.known.retain(|entity, sighting| {
-            !sees(sighting.place) || seen.iter().any(|other| other.entity == *entity)
+            !sees(sighting) || seen.iter().any(|other| other.entity == *entity)
         });
         for sighting in seen.iter().filter(|sighting| sighting.is_building) {
             mind.known.insert(sighting.entity, *sighting);
@@ -302,7 +322,7 @@ impl Senses<'_, '_> {
                 .crates
                 .iter()
                 .map(|transform| transform.translation)
-                .filter(|place| sees(*place))
+                .filter(|place| looks_at(middle_of(*place, false), false))
                 .collect(),
             enemy_starts,
         }

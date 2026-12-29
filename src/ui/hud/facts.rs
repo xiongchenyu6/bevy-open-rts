@@ -221,6 +221,7 @@ pub(super) struct Controls {
     is_paused: bool,
     speed: MatchSpeedPreset,
     idle_workers: usize,
+    has_workers: bool,
     has_army: bool,
     /// The clock belongs to everybody in an online match.
     is_online: bool,
@@ -236,12 +237,13 @@ pub(super) fn show_buttons(
     pause: Res<TacticalPause>,
     online: Res<OnlineSession>,
     idle: Query<(&Team, &Unit), IdleUnitOrderFilter>,
-    fighters: Query<(&Team, &Unit), With<Weapon>>,
+    units: Query<(&Team, &Unit, Has<Weapon>)>,
     regions: Query<RegionItem<Controls>>,
 ) {
     let Some((place, _, shown)) = regions.iter().find(|item| *item.1 == Region::Buttons) else {
         return;
     };
+    let own = || units.iter().filter(|(team, ..)| **team == visible.team);
     let controls = Controls {
         is_paused: pause.0,
         speed: speed.preset,
@@ -249,16 +251,19 @@ pub(super) fn show_buttons(
             .iter()
             .filter(|(team, unit)| **team == visible.team && can_unit_collect_resources(unit))
             .count(),
-        has_army: fighters.iter().any(|(team, _)| *team == visible.team),
+        has_workers: own().any(|(_, unit, _)| can_unit_collect_resources(unit)),
+        has_army: own().any(|(.., is_armed)| is_armed),
         is_online: online.phase == OnlinePhase::InMatch,
         size: if screen.is_phone { 40.0 } else { 36.0 },
     };
     redraw(&mut commands, place, shown, controls, |parent, controls| {
-        if controls.idle_workers > 0 {
-            let hint = Hint::new(t("空闲工程车", "Idle worker")).key("F1");
+        if controls.has_workers {
+            let hint = Hint::new(t("选择工程车", "Select a worker"))
+                .key("F1")
+                .text(t("空闲的优先。", "Those without work come first."));
             let mut cell = Cell::new(HudAct::IdleWorker, Face::Sign(Glyph::IdleWorker), hint);
             cell.count = controls.idle_workers;
-            cell.is_lit = true;
+            cell.is_lit = controls.idle_workers > 0;
             cell.draw(parent, controls.size, None);
         }
         if controls.has_army {

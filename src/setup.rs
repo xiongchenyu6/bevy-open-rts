@@ -131,36 +131,6 @@ impl MatchSetupSettings {
                 .all(|row| row.len() <= count)
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_map(mut self, map_id: &'static str) -> Self {
-        self.map_id = map_id;
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_starting_resources(mut self, starting_resources: StartingResources) -> Self {
-        self.starting_resources = starting_resources;
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_visible_player(mut self, visible_player: VisiblePlayer) -> Self {
-        self.visible_player = visible_player;
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_ai_difficulties(mut self, ai_difficulties: AiDifficultySettings) -> Self {
-        self.ai_difficulties = ai_difficulties;
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_startup_loadout(mut self, startup_loadout: StartupLoadoutMode) -> Self {
-        self.startup_loadout = startup_loadout;
-        self
-    }
-
     pub(crate) fn team_active(&self, team: Team) -> bool {
         team.economy_index()
             .and_then(|index| self.active_teams.get(index).copied())
@@ -190,10 +160,6 @@ pub(crate) enum SkirmishPlayerController {
 impl SkirmishPlayerController {
     pub(crate) fn is_active(self) -> bool {
         self != Self::None
-    }
-
-    pub(crate) fn is_human(self) -> bool {
-        self == Self::Human
     }
 
     pub(crate) fn ai_difficulty(self) -> Option<AiDifficulty> {
@@ -233,10 +199,10 @@ pub(crate) fn skirmish_team_relations_from_team_ids(
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum VictoryCondition {
-    /// godot default: a team stays alive while any command center OR worker lives.
+    /// A side lives as long as it has a command center or a worker, who could build one.
     #[default]
     Annihilation,
-    /// Headquarters mode: lose every command center and you are out.
+    /// Whoever has no command center any more is out.
     Headquarters,
 }
 
@@ -443,5 +409,4 @@ pub(crate) fn begin_match_from_setup(
     commands.insert_resource(CameraBookmarks::default());
     commands.insert_resource(MatchMenuState::default());
     commands.insert_resource(BattleLog::default());
-    commands.insert_resource(AudioFeedback::default());
 }

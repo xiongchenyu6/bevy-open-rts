@@ -138,23 +138,34 @@ impl Title {
 }
 
 /// Everything in the game that others have made, with its licence.
-const CREDITS: [(&str, &str); 6] = [
-    ("Engine", "Bevy and the Rust community (MIT / Apache 2.0)"),
-    ("Online play", "Matchbox (MIT / Apache 2.0)"),
-    (
-        "Movement of the soldiers",
-        "Mesh2Motion animation library (CC0)",
-    ),
-    ("Ground materials", "ambientCG and Poly Haven (CC0)"),
-    (
-        "Letters",
-        "Barlow by The Barlow Project Authors (SIL OFL), WenQuanYi Micro Hei (Apache 2.0)",
-    ),
-    (
-        "Everything else",
-        "Made for this game: rules, maps, models, effects, interface and sound",
-    ),
-];
+fn credits() -> [(&'static str, &'static str); 6] {
+    [
+        (
+            t("引擎", "Engine"),
+            "Bevy and the Rust community (MIT / Apache 2.0)",
+        ),
+        (t("联机", "Online play"), "Matchbox (MIT / Apache 2.0)"),
+        (
+            t("士兵动作", "Movement of the soldiers"),
+            "Mesh2Motion (CC0)",
+        ),
+        (
+            t("地面与天空", "Ground and sky"),
+            "Poly Haven (CC0)",
+        ),
+        (
+            t("字体", "Letters"),
+            "Barlow, The Barlow Project Authors (SIL OFL) · WenQuanYi Micro Hei (Apache 2.0)",
+        ),
+        (
+            t("其余一切", "Everything else"),
+            t(
+                "专为本游戏制作:规则、地图、模型、特效与界面",
+                "Made for this game: rules, maps, models, effects and interface",
+            ),
+        ),
+    ]
+}
 
 pub(super) fn show_credits(
     mut commands: Commands,
@@ -185,7 +196,7 @@ pub(super) fn show_credits(
                         ..default()
                     };
                     section(page, paper, "", node, |section| {
-                        for (what, who) in CREDITS {
+                        for (what, who) in credits() {
                             section.spawn(column(1.0)).with_children(|entry| {
                                 entry.spawn(words(what, Letters::Strong(paper.text), ink::GOLD));
                                 entry.spawn(words(who, Letters::Plain(paper.text), ink::TEXT));

@@ -121,6 +121,13 @@ impl Lobby {
             .position(|seat| seat.occupant.player() == Some(player))
     }
 
+    /// The people who have come to the host's room.
+    pub(super) fn guests(&self) -> impl Iterator<Item = u64> {
+        (self.seats.iter())
+            .filter_map(|seat| seat.occupant.player())
+            .filter(|player| *player != HOST_PLAYER)
+    }
+
     pub(crate) fn humans(&self) -> usize {
         self.seats
             .iter()

@@ -8,9 +8,18 @@ const GRAVITY: f32 = 11.0;
 /// Seconds until the remains sink, and how long that takes.
 const HULL_SECONDS: f32 = 13.0;
 const RUIN_SECONDS: f32 = 26.0;
+const BODY_SECONDS: f32 = 8.0;
 const SINKING_SECONDS: f32 = 2.6;
 /// A building comes down in this time.
 const COLLAPSE_SECONDS: f32 = 1.3;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Remains {
+    Hull,
+    Ruin,
+    /// A soldier.
+    Body,
+}
 
 #[derive(Component)]
 pub(crate) struct Wreck {
@@ -20,7 +29,7 @@ pub(crate) struct Wreck {
     /// Radius of a disc of about its size.
     pub(crate) size: f32,
     pub(crate) height: f32,
-    is_building: bool,
+    remains: Remains,
     flight: Option<Flight>,
 }
 
@@ -31,7 +40,10 @@ impl Wreck {
 
     /// How much it still burns, 1 at the beginning.
     pub(crate) fn heat(&self) -> f32 {
-        1.0 - self.age / (self.lasts * 0.7)
+        match self.remains {
+            Remains::Body => 0.0,
+            _ => 1.0 - self.age / (self.lasts * 0.7),
+        }
     }
 }
 
@@ -55,13 +67,19 @@ pub(super) fn wreck_figures(
     mut bursts: MessageWriter<Burst>,
     mut cast: ResMut<Cast>,
     models: Res<Assets<Model>>,
-    mut actors: Query<(&Actor, &mut Figure, &Transform, &InheritedVisibility)>,
+    mut actors: Query<(
+        &Actor,
+        &mut Figure,
+        &Transform,
+        &InheritedVisibility,
+        Option<&mut Soldier>,
+    )>,
 ) {
     for fallen in fell.read() {
         let Some(entity) = cast.0.remove(&fallen.thing) else {
             continue;
         };
-        let Ok((actor, mut figure, transform, is_shown)) = actors.get_mut(entity) else {
+        let Ok((actor, mut figure, transform, is_shown, soldier)) = actors.get_mut(entity) else {
             continue;
         };
         if !is_shown.get() {
@@ -78,7 +96,7 @@ pub(super) fn wreck_figures(
         let model = models.get(&figure.model);
         let height = model.map_or(1.0, |model| model.height);
         let has_turret = model.is_some_and(|model| model.has(PartKind::Turret));
-        figure.burnt = 1.0;
+        figure.burnt = if soldier.is_some() { 0.0 } else { 1.0 };
         figure.flash = 0.5;
         figure.outline = 0.0;
         figure.charge = 0.0;
@@ -96,13 +114,20 @@ pub(super) fn wreck_figures(
             lasts: HULL_SECONDS + own(2) * 3.0,
             size: fallen.size,
             height,
-            is_building: false,
+            remains: Remains::Hull,
             flight: None,
         };
         match actor.gait {
             Gait::Walks => {
-                commands.entity(entity).try_despawn();
-                continue;
+                let bones = model.and_then(|model| model.bones.as_ref());
+                let (Some(mut soldier), Some(bones)) = (soldier, bones) else {
+                    commands.entity(entity).try_despawn();
+                    continue;
+                };
+                let falls = [Stance::FallTurning, Stance::FallBackwards, Stance::Collapse];
+                soldier.take(falls[(own(8) * 2.999) as usize], bones);
+                wreck.remains = Remains::Body;
+                wreck.lasts = BODY_SECONDS + own(2) * 3.0;
             }
             Gait::Rolls => {
                 bursts.write(burst(BurstKind::Hull));
@@ -141,7 +166,7 @@ pub(super) fn wreck_figures(
             }
             Gait::Stands => {
                 bursts.write(burst(BurstKind::Building));
-                wreck.is_building = true;
+                wreck.remains = Remains::Ruin;
                 wreck.lasts = RUIN_SECONDS;
             }
         }
@@ -165,8 +190,10 @@ pub(super) fn age_wrecks(
     for (entity, mut wreck, mut figure, mut transform) in &mut wrecks {
         wreck.age += dt;
         figure.flash *= (-9.0 * dt).exp();
-        figure.burnt = 1.0 + (wreck.age / (wreck.lasts * 0.7)).min(1.0);
-        if wreck.is_building {
+        if wreck.remains != Remains::Body {
+            figure.burnt = 1.0 + (wreck.age / (wreck.lasts * 0.7)).min(1.0);
+        }
+        if wreck.remains == Remains::Ruin {
             let t = (wreck.age / COLLAPSE_SECONDS).min(1.0);
             figure.crumble = t * t;
         }
@@ -201,7 +228,7 @@ pub(super) fn age_wrecks(
             }
             continue;
         }
-        let is_run_over = !wreck.is_building
+        let is_run_over = wreck.remains != Remains::Ruin
             && wreck.age < wreck.lasts
             && drivers.iter().any(|(place, body, domain)| {
                 *domain == MovementDomain::Terrain
@@ -212,10 +239,9 @@ pub(super) fn age_wrecks(
         }
         let sinking = (wreck.age - wreck.lasts) / SINKING_SECONDS;
         if sinking > 0.0 {
-            let depth = if wreck.is_building {
-                0.5
-            } else {
-                wreck.height + 0.2
+            let depth = match wreck.remains {
+                Remains::Hull => wreck.height + 0.2,
+                Remains::Ruin | Remains::Body => 0.5,
             };
             transform.translation.y -= depth * dt / SINKING_SECONDS;
         }

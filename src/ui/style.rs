@@ -57,10 +57,15 @@ struct Fonts {
     wide: Handle<Font>,
 }
 
-type LettersItem<'a> = (Ref<'a, Letters>, &'a mut TextFont);
+type LettersItem<'a> = (Ref<'a, Letters>, &'a Text, &'a mut TextFont);
+
+/// Chinese signs, which the narrow faces do not have.
+fn is_wide_sign(sign: char) -> bool {
+    ('\u{2e80}'..='\u{ffef}').contains(&sign)
+}
 
 fn set_letters(fonts: Res<Fonts>, screen: Res<Screen>, mut texts: Query<LettersItem>) {
-    for (letters, mut font) in &mut texts {
+    for (letters, text, mut font) in &mut texts {
         if !letters.is_changed() && !screen.is_changed() {
             continue;
         }
@@ -68,7 +73,7 @@ fn set_letters(fonts: Res<Fonts>, screen: Res<Screen>, mut texts: Query<LettersI
             Letters::Title(size) | Letters::Strong(size) => (&fonts.strong, size),
             Letters::Plain(size) => (&fonts.plain, size),
         };
-        let is_wide = screen.language == Language::Zh;
+        let is_wide = screen.language == Language::Zh || text.contains(is_wide_sign);
         let face = if is_wide { &fonts.wide } else { face };
         font.font = face.clone().into();
         font.font_size = FontSize::Px(if is_wide { size * 0.86 } else { size });

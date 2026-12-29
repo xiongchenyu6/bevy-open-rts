@@ -52,14 +52,18 @@ def backdrop(below, above):
     return shrink.inputs[1]
 
 
-def shoot(folder, name, out):
-    team, below, above, rim = LOOKS[name[:2]]
+def shoot(folder, name, path, is_house=False, look=None, side=SIZE * FINE, fill=0.90):
+    team, below, above, rim = look or LOOKS[name[:2]]
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    is_house = name in HOUSES
+    is_soldier = "rest" in np.load(f"{folder}/{name}.npz")
     body, place = figure(folder, name, team, dict(gait=0.25, turret=-18, open=0.0, work=0.4))
-    tilt = math.radians(33 if is_house else 29)
+    tilt = math.radians(33 if is_house else 16 if is_soldier else 29)
     body.rotation_euler.z = math.radians(208 if is_house else 216)
+    if is_soldier:
+        # From the belt upwards; launchers lie on the right shoulder and must not hide the head.
+        body.rotation_euler.z = math.radians(138 if name.endswith("_rocket") else 216)
+        place = place[place[:, 2] > 0.56 * place[:, 2].max()]
     bpy.context.view_layer.update()
     points = np.array(body.matrix_world.to_3x3()) @ place.T
     reach = float(np.linalg.norm(points[:2], axis=0).max())
@@ -84,7 +88,7 @@ def shoot(folder, name, out):
     right, up = np.array((1, 0, 0)), np.array((0, math.sin(tilt), math.cos(tilt)))
     back = np.array(look)
     middle = points.mean(axis=1)
-    view = 18 / 70 * 0.90
+    view = 18 / 70 * fill
     far = reach * 6
     for _ in range(12):
         depth = far - (points.T - middle) @ back
@@ -95,13 +99,13 @@ def shoot(folder, name, out):
     eye.location = Vector(middle + back * far)
 
     render = scene.render
-    render.resolution_x = render.resolution_y = SIZE * FINE
+    render.resolution_x = render.resolution_y = side
     render.engine = "CYCLES"
     scene.cycles.device, scene.cycles.samples, scene.cycles.use_denoising = "CPU", 24, True
     scene.view_settings.view_transform = "AgX"
     scene.view_settings.look = "AgX - Medium High Contrast"
     scene.view_settings.exposure = 0.35
-    render.filepath = f"{out}/{name}.png"
+    render.filepath = path
     bpy.ops.render.render(write_still=True)
 
 
@@ -111,17 +115,22 @@ def names(repo):
     return sorted({model for _, model in rows} | set(EXTRA)), rows
 
 
-folder, repo, out = sys.argv[sys.argv.index("--") + 1:][:3]
-only = sys.argv[sys.argv.index("--") + 4:]
-order, rows = names(repo)
-buildings = re.findall(r'building\(\s*"(\w+)"', (Path(repo) / "src/registry.rs").read_text())
-HOUSES = {model for thing, model in rows if thing in buildings}
-os.makedirs(out, exist_ok=True)
-Path(out, "cameos.txt").write_text("\n".join(order) + "\n")
-for name in order:
-    if only and name not in only:
-        continue
-    if not os.path.exists(f"{folder}/{name}.npz"):
-        print("no model yet:", name)
-        continue
-    shoot(folder, name, out)
+def main():
+    folder, repo, out = sys.argv[sys.argv.index("--") + 1:][:3]
+    only = sys.argv[sys.argv.index("--") + 4:]
+    order, rows = names(repo)
+    buildings = re.findall(r'building\(\s*"(\w+)"', (Path(repo) / "src/registry.rs").read_text())
+    houses = {model for thing, model in rows if thing in buildings}
+    os.makedirs(out, exist_ok=True)
+    Path(out, "cameos.txt").write_text("\n".join(order) + "\n")
+    for name in order:
+        if only and name not in only:
+            continue
+        if not os.path.exists(f"{folder}/{name}.npz"):
+            print("no model yet:", name)
+            continue
+        shoot(folder, name, f"{out}/{name}.png", name in houses)
+
+
+if __name__ == "__main__":
+    main()

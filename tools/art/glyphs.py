@@ -161,12 +161,6 @@ def damage(p):
     p.area(star(50, 50, 17, 8, 6), 0)
 
 
-def armour(p):
-    p.area(SHIELD)
-    p.area(moved(SHIELD, 0.72, 14, 13), 0)
-    p.area(moved(SHIELD, 0.50, 25, 24))
-
-
 def reach(p):
     p.ring(50, 50, 31, 9)
     for x, y in ((0, -1), (0, 1), (-1, 0), (1, 0)):
@@ -185,11 +179,6 @@ def health(p):
 
 
 # Orders.
-
-def move(p):
-    p.line([(8, 50), (60, 50)], 18, round_ends=False)
-    p.head(96, 50, 0, 46)
-
 
 def attack_move(p):
     p.ring(66, 34, 23, 8)
@@ -223,12 +212,6 @@ def patrol(p):
     p.head(3, 69, 180, 34)
 
 
-def follow(p):
-    p.disc(80, 50, 16)
-    p.line([(4, 50), (22, 50)], 13, round_ends=False)
-    p.head(58, 50, 0, 32)
-
-
 def scatter(p):
     p.disc(50, 50, 9)
     for angle in (45, 135, 225, 315):
@@ -259,11 +242,6 @@ def rally(p):
     flag(p)
 
 
-def rally_attack(p):
-    flag(p)
-    p.area(star(51, 33, 17, 8, 6), 0)
-
-
 def build(p):
     p.area([(6, 94), (6, 48), (30, 32), (30, 48), (54, 32), (54, 48), (66, 48), (68, 6), (86, 6), (90, 48), (94, 48), (94, 94)])
     for x in (18, 42, 66):
@@ -276,18 +254,6 @@ def defences(p):
     p.line([(56, 42), (92, 14)], 12)
     p.line([(84, 8), (97, 22)], 8, round_ends=False)
     p.box(36, 76, 64, 82, 1, 0)
-
-
-def harvest(p):
-    p.line([(22, 92), (62, 40)], 12)
-    p.area([(18, 26), (44, 10), (72, 20), (92, 44), (94, 72), (78, 50), (58, 34), (38, 26)])
-
-
-def evacuate(p):
-    p.box(6, 6, 54, 94, 4)
-    p.box(16, 16, 54, 84, 2, 0)
-    p.line([(32, 50), (68, 50)], 14, round_ends=False)
-    p.head(98, 50, 0, 36)
 
 
 def cancel(p):
@@ -340,12 +306,6 @@ def select_army(p):
 def frame(p):
     corners(p, 10, 26)
     p.box(36, 36, 64, 64, 3)
-
-
-def group(p):
-    person(p, 24, 24, 0.5)
-    person(p, 0, 50, 0.5)
-    person(p, 50, 50, 0.5)
 
 
 # Powers.
@@ -595,12 +555,6 @@ def lock(p):
     p.box(12, 46, 88, 94, 6)
     p.disc(50, 65, 8, 0)
     p.box(46, 66, 54, 82, 2, 0)
-
-
-def copy(p):
-    p.frame(6, 6, 66, 70, 10)
-    p.box(28, 26, 98, 98, 4, 0)
-    p.box(34, 32, 94, 94, 4)
 
 
 def refresh(p):

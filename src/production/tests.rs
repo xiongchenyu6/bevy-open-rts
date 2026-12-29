@@ -1,3 +1,5 @@
+use bevy::ecs::system::RunSystemOnce;
+
 use super::*;
 use crate::SkirmishFaction::{Alliance, Demon};
 use crate::testing::*;
@@ -31,6 +33,21 @@ fn training_takes_as_long_as_the_price_list_says() {
         })
         .expect("a soldier");
     assert!((seconds - 5.0).abs() < 0.2, "took {seconds}");
+}
+
+#[test]
+fn computer_players_keep_the_way_to_the_ore_open() {
+    let mut battle = Battle::on_open_ground([Alliance, Demon]);
+    battle.building("CommandCenter", US, at(0.0, 0.0));
+    for z in [-3.0, 0.0, 3.0] {
+        battle.deposit(ResourceKind::Ore, at(9.5, z));
+    }
+    battle.run(FRAME);
+    let plant = registry::entity("PowerReactor").unwrap();
+    let find = move |sites: BuildingSites| sites.find(US, plant, at(6.0, 0.0), GATE_YAW);
+    let world = battle.app.world_mut();
+    let site = world.run_system_once(find).unwrap().expect("a site");
+    assert!(site.x < 0.0 || site.z.abs() > 4.0, "{site}");
 }
 
 #[test]

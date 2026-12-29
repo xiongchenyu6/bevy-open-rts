@@ -1,0 +1,170 @@
+// The real game in a real browser: how the tests start it, read its marks and press its controls.
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { captureVisibleFrame } from "./visible_frame.mjs";
+
+const gameUrl = process.env.OPEN_BEVY_GAME_URL ?? "http://127.0.0.1:8080/";
+const output = resolve(process.env.OPEN_BEVY_BROWSER_OUTPUT ?? "target/browser-tests");
+// Minutes pass before a battle is there where the processor does the drawing.
+export const patience = Number(process.env.OPEN_BEVY_PATIENCE_MS ?? 300_000);
+
+const drawing = process.env.OPEN_BEVY_SOFTWARE_WEBGPU === "1"
+  ? [
+      // With --use-angle=vulkan a machine without a graphics card loses the device and shows nothing.
+      "--use-angle=swiftshader",
+      "--use-vulkan=swiftshader",
+      "--enable-unsafe-swiftshader",
+      "--ozone-platform=x11",
+      "--disable-vulkan-surface",
+      "--disable-gpu-sandbox",
+    ]
+  : ["--use-angle=vulkan"];
+
+export const launchOptions = {
+  executablePath: [
+    process.env.CHROMIUM_EXECUTABLE_PATH,
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+  ].find((path) => path && existsSync(path)),
+  headless: process.env.OPEN_BEVY_HEADED !== "1",
+  args: [
+    "--enable-unsafe-webgpu",
+    "--ignore-gpu-blocklist",
+    "--enable-features=Vulkan,UseSkiaRenderer,WebGPU",
+    ...drawing,
+    // Two games run side by side, and neither is in the background.
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+  ],
+};
+
+// Where the controls are. `cargo run --bin shot` prints the place of everything that it presses.
+const SCREENS = {
+  desk: {
+    options: { viewport: { width: 1280, height: 720 } },
+    places: {},
+  },
+  phone: {
+    options: { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true },
+    places: {},
+  },
+};
+
+export const optionsOf = (kind) => SCREENS[kind].options;
+
+export class Game {
+  problems = [];
+
+  constructor(page, kind) {
+    this.page = page;
+    this.places = SCREENS[kind].places;
+    this.byTouch = Boolean(SCREENS[kind].options.hasTouch);
+    page.on("pageerror", (error) => this.problems.push(String(error)));
+    page.on("requestfailed", (request) => {
+      this.problems.push(`${request.url()}: ${request.failure()?.errorText}`);
+    });
+    page.on("console", (message) => {
+      if (message.type() === "error") this.problems.push(message.text());
+    });
+  }
+
+  // `service` is the place where rooms are listed, if it is not the public one.
+  static async open(context, kind, service) {
+    const game = new Game(context.pages()[0] ?? await context.newPage(), kind);
+    const url = new URL(gameUrl);
+    if (service) url.searchParams.set("service", service);
+    await game.page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    for (let attempt = 1; ; attempt += 1) {
+      await game.page.locator("#start").click();
+      const marks = await game.until((marks) =>
+        marks.appScreen === "MainMenu" || ["error", "unsupported"].includes(marks.phase));
+      if (marks.appScreen === "MainMenu") return game;
+      // Without a graphics card Chrome sometimes finds no adapter at the first question.
+      if (marks.phase === "error" || attempt === 3) throw new Error(`No start: ${marks.phase}`);
+    }
+  }
+
+  // What the game and the page say about themselves: `appScreen`, `match`, `room`, `phase` …
+  marks() {
+    return this.page.evaluate(() => ({
+      ...document.querySelector("#bevy-canvas").dataset,
+      ...document.querySelector("#loading").dataset,
+    }));
+  }
+
+  async until(isReached, milliseconds = patience) {
+    const end = Date.now() + milliseconds;
+    for (;;) {
+      const marks = await this.marks();
+      if (isReached(marks)) return marks;
+      if (Date.now() > end) throw new Error(`Stuck at ${JSON.stringify(marks)}: ${isReached}`);
+      await this.page.waitForTimeout(250);
+    }
+  }
+
+  async press(name) {
+    const [x, y] = this.places[name];
+    // The game has to see the finger or the button go down before it goes up again.
+    if (!this.byTouch) return this.page.mouse.click(x, y, { delay: 200 });
+    const session = await this.page.context().newCDPSession(this.page);
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await this.page.waitForTimeout(200);
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await session.detach();
+  }
+
+  // Presses a control until the game is where it leads.
+  async goes(name, isThere) {
+    const end = Date.now() + patience;
+    for (;;) {
+      await this.press(name);
+      try {
+        return await this.until(isThere, 8_000);
+      } catch (error) {
+        if (Date.now() > end) throw new Error(`"${name}" leads nowhere. ${error.message}`);
+      }
+    }
+  }
+
+  // Agrees to the download that the page asks for before the first battle.
+  async download() {
+    await this.page.locator("#downloads-confirm:enabled").click({ timeout: patience });
+    await this.page.locator("#downloads-dialog").waitFor({ state: "hidden", timeout: patience });
+  }
+
+  // Waits until the match has run for some seconds.
+  async plays(seconds) {
+    return this.until((marks) => {
+      const [phase, clock] = (marks.match ?? "").split(" ");
+      return marks.appScreen === "InMatch" && phase === "Running" && Number(clock) >= seconds;
+    });
+  }
+
+  // Pictures a second, as the browser asks for them.
+  speed(seconds = 5) {
+    return this.page.evaluate((seconds) => new Promise((resolve) => {
+      const begin = performance.now();
+      let count = 0;
+      const next = () => {
+        count += 1;
+        const passed = (performance.now() - begin) / 1000;
+        if (passed < seconds) requestAnimationFrame(next);
+        else resolve(Math.round(count / passed));
+      };
+      requestAnimationFrame(next);
+    }), seconds);
+  }
+
+  frame(name) {
+    mkdirSync(output, { recursive: true });
+    return captureVisibleFrame(this.page, `${output}/${name}.png`, patience);
+  }
+}
+
+export function report(name, result) {
+  mkdirSync(output, { recursive: true });
+  const text = JSON.stringify(result, null, 2);
+  writeFileSync(`${output}/${name}.json`, `${text}\n`);
+  console.log(text);
+}

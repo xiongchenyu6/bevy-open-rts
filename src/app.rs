@@ -100,7 +100,7 @@ pub(crate) fn log_plugin() -> bevy::log::LogPlugin {
     bevy::log::LogPlugin {
         filter: format!(
             "{},bevy_ecs::world::command_queue=error,icu_provider=error,icu_segmenter=error,\
-             parley=error",
+             parley=error,rodio=off",
             bevy::log::DEFAULT_FILTER
         ),
         ..default()
@@ -125,7 +125,7 @@ fn add_headless_plugins(app: &mut App) {
 pub(crate) fn add_presentation(app: &mut App) {
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(RenderErrorHandler(handle_render_error))
-        .add_plugins((ViewPlugin, ui::UiPlugin));
+        .add_plugins((ViewPlugin, SoundPlugin, ui::UiPlugin));
 }
 
 fn handle_render_error(
@@ -189,7 +189,7 @@ fn add_resources(app: &mut App) {
     // Its state.
     app.insert_resource(MatchFlow {
         active: false,
-        is_covered: false,
+        ..default()
     })
     .init_resource::<MatchState>()
     .init_resource::<NextSpawnId>()
@@ -221,7 +221,7 @@ fn add_resources(app: &mut App) {
         .init_resource::<MatchSpeed>()
         .init_resource::<TacticalPause>()
         .init_resource::<BattleLog>()
-        .init_resource::<AudioFeedback>()
+        .add_message::<Cue>()
         .init_resource::<PendingLoadedSave>()
         .init_resource::<ReplayTimeline>()
         .add_message::<SelectionRequest>()
@@ -347,8 +347,8 @@ fn add_phases(app: &mut App) {
                 .chain()
                 .run_if(match_in_progress),
             record_campaign_completion,
-            monitor_low_power_audio_feedback.run_if(match_in_progress),
-            tell_news,
+            watch_power.run_if(match_in_progress),
+            (tell_news, tell_defeats),
             age_battle_log,
             update_visibility,
             update_fog_of_war,

@@ -19,8 +19,16 @@ use js_sys::wasm_bindgen::{JsCast, JsValue};
 
 use crate::*;
 
-/// Folders that the menus need. `groupOf` in `web/sw.js` has the same list.
-const MENU_FOLDERS: [&str; 4] = ["fonts", "ui", "shaders", "campaign"];
+/// How the paths of files begin that the menus need. `web/sw.js` and `tools/generate_web_manifest.py`
+/// have the same list.
+const MENU_FILES: [&str; 6] = [
+    "fonts/",
+    "ui/",
+    "shaders/",
+    "campaign/",
+    "sfx/ui_",
+    "music/menu.",
+];
 
 /// Holds back the files of the battles until the page has them.
 #[derive(Default)]
@@ -59,7 +67,8 @@ struct GatedReader {
 
 impl GatedReader {
     async fn pass(&self, path: &Path) {
-        if !MENU_FOLDERS.iter().any(|folder| path.starts_with(folder)) {
+        let path = path.to_string_lossy();
+        if !MENU_FILES.iter().any(|start| path.starts_with(start)) {
             self.gate.wait().await;
         }
     }
@@ -171,12 +180,31 @@ fn mark_canvas(name: &str, value: &str) {
     }
 }
 
+/// `?service=` in the address of the page names another place where rooms are listed. It is for
+/// tests: only a port of this machine counts, so that no link leads players to a strange service.
+pub(crate) fn local_service() -> Option<String> {
+    let search = web_sys::window()?.location().search().ok()?;
+    let service = web_sys::UrlSearchParams::new_with_str(&search)
+        .ok()?
+        .get("service")?;
+    let port = service.strip_prefix("http://127.0.0.1:")?;
+    port.parse::<u16>().is_ok().then_some(service)
+}
+
 /// The page shows its own progress until the menu is there. Tests read these marks as well.
-fn tell_page(screen: Res<State<AppScreen>>, arrivals: Res<Arrivals>) {
+fn tell_page(
+    screen: Res<State<AppScreen>>,
+    arrivals: Res<Arrivals>,
+    battle: Res<MatchState>,
+    session: Res<OnlineSession>,
+) {
     let (done, total) = arrivals.count();
     mark_canvas("data-assets-done", &done.to_string());
     mark_canvas("data-assets-total", &total.to_string());
     mark_canvas("data-app-screen", &format!("{:?}", screen.get()));
+    let clock = battle.clock as u32;
+    mark_canvas("data-match", &format!("{:?} {clock}", battle.phase));
+    mark_canvas("data-room", session.room_code().unwrap_or_default());
     let is_ready = *screen.get() != AppScreen::AssetLoading;
     mark_canvas(
         "data-game-assets-ready",

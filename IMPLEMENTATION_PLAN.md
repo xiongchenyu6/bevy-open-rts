@@ -12,22 +12,22 @@ One rule for all stages: what is drawn is what the rules do. Every stage ends wi
 **Goal**: three factions with their own units and buildings, readable at playing zoom; moving parts, construction, damage and wreck states; short rosters with real differences.
 **Success Criteria**: no two factions share a model; every unit can be told apart in a grey silhouette sheet; 200 units on screen hold 60 frames per second on the test machine.
 **Tests**: every registry entry has a model, an icon, a price, a counter; part and muzzle data match the meshes.
-**Status**: In Progress (soldiers and the last Demon models are missing)
+**Status**: Complete but for the frame rate, which is still to be measured
 
 ## Stage 3: Combat and movement that read
 **Goal**: projectiles carry the damage, impacts, explosions, wrecks and scorch marks; bodies never overlap; groups keep formation.
 **Success Criteria**: damage lands with the picture; no two ground bodies overlap for longer than half a second; no unit enters a building or blocked ground in simulated matches.
 **Tests**: movement and combat invariants over whole headless matches; online snapshot tests.
-**Status**: In Progress (rules and effects are in; films of real battles still to be judged)
+**Status**: In Progress (cliffs stop shots and looks; films of real battles still to be judged)
 
 ## Stage 4: Interface and sound
 **Goal**: one style for battle, menus, briefing and results on desktop and phone; icons and tooltips; a full sound set and music.
 **Success Criteria**: the field is free, every control has a tooltip, every action has a sound and a visible answer.
 **Tests**: layout tests at 1920x1080, 1280x720 and 844x390; loudness report of all sounds.
-**Status**: In Progress (interface is in; sound is being made)
+**Status**: In Progress (interface is in; first complete set of sounds is in, being improved)
 
 ## Stage 5: Balance, review, second pass
 **Goal**: matches of 8 to 15 minutes, equal chances for the factions, a campaign that can be won; a review by a fresh critic and a full second pass.
 **Success Criteria**: faction win rates between 40 and 60 percent in the headless sweep; all critic findings fixed or named in the report.
 **Tests**: duel sweep, campaign play-through, web build.
-**Status**: Not Started
+**Status**: In Progress (web build and browser tests first, then duels)

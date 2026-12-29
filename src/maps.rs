@@ -114,11 +114,6 @@ pub(crate) fn map_local_to_world(map: &SkirmishMapDef, point: (f32, f32)) -> Vec
     Vec3::new(point.0 - map.size.0 * 0.5, 0.0, point.1 - map.size.1 * 0.5)
 }
 
-pub(crate) fn team_start_position(map: &SkirmishMapDef, team: Team) -> Vec3 {
-    let spawn_index = team.economy_index().unwrap_or(0);
-    team_start_position_for_spawn_slot(map, spawn_index)
-}
-
 pub(crate) fn team_start_position_for_spawn_slot(map: &SkirmishMapDef, spawn_index: usize) -> Vec3 {
     map.spawn_points
         .get(spawn_index)

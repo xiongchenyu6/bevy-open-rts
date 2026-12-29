@@ -64,6 +64,8 @@ the battlefield.
 5. What happened in a moment, shots, hits, explosions, news, is repeated in several frames with a number, so that a
    lost packet hides nothing and nothing is shown twice.
 
+The host's clock starts when every guest sees the battlefield, or after 30 seconds.
+
 Snapshots are packed with LZ4 when that makes them smaller. A packet may have 64 KiB, unpacked 4 MiB.
 
 Somebody whose connection breaks has 30 seconds to come back; the seat, the base and the army stay. After that the
@@ -72,7 +74,8 @@ the match all go back to the room and can start another one.
 
 ## Running it
 
-The game uses the address in `OPEN_BEVY_SIGNALING_URL` at build time, or the public one. Players can enter another one.
+The game uses the address in `OPEN_BEVY_SIGNALING_URL`, read when it starts and when it was built, or the public one.
+In a browser `?service=http://127.0.0.1:<port>` names a service on the same machine, for tests.
 A service of your own needs:
 
 - HTTPS in front of it, with limits per address;
@@ -82,7 +85,8 @@ A service of your own needs:
 
 ## Checking it
 
-`cargo test online` plays rooms, orders, lost connections and rematches between two apps in one process.
-`scripts/browser-smoke/multiplayer_smoke.mjs` opens the packed web build in two browsers, lets one open a room and the
+`cargo test online` checks what host and guests say to each other: seats, orders, snapshots, lost connections and the
+way back to the room.
+`scripts/browser-smoke/multiplayer.mjs` opens the packed web build in two browsers, lets one open a room and the
 other join, and starts a match through the real interface; with `OPEN_BEVY_FORCE_RELAY=1` both may only use the relay,
 and the script checks with the browser's statistics that they did. The workflow for the web build runs it.

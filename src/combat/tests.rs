@@ -155,6 +155,74 @@ fn a_rocket_follows_who_drives_away() {
     assert!(battle.health(scout) < 170.0);
 }
 
+/// A flat rock, about 4 m wide and 16 m long, in the middle of the open ground. Roads beside it
+/// keep its long sides from swinging out.
+fn raise_rock(battle: &mut Battle) {
+    let corners = [(-2.0, -8.0), (2.0, -8.0), (2.0, 8.0), (-2.0, 8.0)];
+    let road = |x: f32| path(0.9, &[(x, -9.0), (x, 9.0)]);
+    let field = TerrainField::new(Box::leak(Box::new(TerrainSpec {
+        half: Vec2::splat(48.0),
+        high: vec![(2, poly(&corners))],
+        rocks: vec![poly(&corners)],
+        roads: vec![road(-3.8), road(3.8)],
+        ..default()
+    })));
+    battle.app.insert_resource(field);
+    battle.run(FRAME);
+}
+
+#[test]
+fn nobody_shoots_through_a_cliff_but_goes_around_it() {
+    let mut battle = battle();
+    raise_rock(&mut battle);
+    let soldier = battle.unit("RocketInfantry", US, at(-4.8, 0.0));
+    let target = battle.unit("Tank", THEM, at(5.4, 0.0));
+    battle.app.world_mut().entity_mut(target).remove::<Weapon>();
+    let mut weapon = battle.app.world_mut().get_mut::<Weapon>(soldier).unwrap();
+    weapon.range = 12.0;
+    let full = battle.health(target);
+    battle.run(8.0);
+    assert_eq!(battle.health(target), full, "through the rock");
+    battle.order(soldier, UnitQueuedOrder::Attack(target));
+    battle
+        .until(20.0, |world| {
+            world.get::<Health>(target).unwrap().current < full
+        })
+        .expect("a hit from the other side");
+    let place = battle.place(soldier);
+    assert!(place.z.abs() > 6.0 || place.x > 0.0, "{place}");
+}
+
+#[test]
+fn howitzers_fire_over_a_cliff_at_what_somebody_else_sees() {
+    let mut battle = battle();
+    raise_rock(&mut battle);
+    watch(&mut battle);
+    battle.unit("SiegeArtilleryVehicle", US, at(-7.0, 0.0));
+    let target = battle.unit("Tank", THEM, at(5.4, 0.0));
+    battle.app.world_mut().entity_mut(target).remove::<Weapon>();
+    battle.run(8.0);
+    assert!(battle.resource::<Seen>().fired.is_empty(), "blindly");
+    let scout = battle.unit("ScoutRover", US, at(5.4, 9.0));
+    battle.app.world_mut().entity_mut(scout).remove::<Weapon>();
+    battle.run(8.0);
+    assert!(!battle.resource::<Seen>().fired.is_empty());
+}
+
+#[test]
+fn what_is_behind_a_cliff_is_not_seen() {
+    let mut battle = battle();
+    raise_rock(&mut battle);
+    let hidden = battle.unit("Worker", THEM, at(5.0, 0.0));
+    let is_seen = |battle: &Battle| battle.get::<VisibilityState>(hidden).unwrap().visible;
+    battle.unit("Worker", US, at(-4.8, 0.0));
+    battle.run(0.2);
+    assert!(!is_seen(&battle));
+    battle.unit("Helicopter", US, at(-6.0, 0.0));
+    battle.run(0.2);
+    assert!(is_seen(&battle), "from the air");
+}
+
 #[test]
 fn who_picks_a_fight_comes_back_to_the_post() {
     let mut battle = battle();
@@ -198,10 +266,7 @@ fn an_attack_is_reported_once_until_it_pauses() {
     battle.unit("LightRifleInfantry", THEM, at(0.0, 0.0));
     battle.building("Barracks", US, at(6.0, 0.0));
     battle.run(8.0);
-    assert_eq!(
-        battle.heard(US, Happening::UnderAttack { building: true }),
-        1
-    );
+    assert_eq!(battle.heard(US, Happening::UnderAttack(Attacked::Base)), 1);
 }
 
 #[test]

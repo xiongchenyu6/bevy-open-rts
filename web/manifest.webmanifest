@@ -2,14 +2,14 @@
   "id": "./",
   "name": "Bevy Open RTS",
   "short_name": "Open RTS",
-  "description": "A sci-fi real-time strategy game built with Bevy.",
+  "description": "Build a base, lead an army, take the field. Three armies, eight battlefields, a campaign and matches with friends.",
   "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "landscape",
-  "background_color": "#070d14",
-  "theme_color": "#070d14",
+  "background_color": "#05080b",
+  "theme_color": "#05080b",
   "icons": [
     {
       "src": "./icons/icon-192.png",

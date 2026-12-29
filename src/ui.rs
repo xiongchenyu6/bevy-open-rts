@@ -6,6 +6,7 @@
 use crate::*;
 
 mod controls;
+mod cursor;
 mod glyphs;
 mod hud;
 mod menu;
@@ -98,7 +99,7 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Screen>()
             .add_plugins((StylePlugin, ControlsPlugin, TooltipPlugin, PiecesPlugin))
-            .add_plugins((menu::MenuPlugin, hud::HudPlugin))
+            .add_plugins((menu::MenuPlugin, hud::HudPlugin, cursor::CursorPlugin))
             .add_systems(PreUpdate, fit_screen);
     }
 }

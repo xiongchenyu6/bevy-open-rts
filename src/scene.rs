@@ -77,7 +77,7 @@ pub(crate) fn look(biome: Biome) -> Look {
     match biome {
         Biome::Desert => Look {
             sun_direction: Vec3::new(0.62, -0.72, -0.34),
-            sun: (Vec3::new(1.0, 0.86, 0.66), 15_000.0),
+            sun: (Vec3::new(1.0, 0.86, 0.66), 13_800.0),
             sky: Vec3::new(900.0, 1150.0, 1650.0),
             bounce: Vec3::new(780.0, 520.0, 330.0),
             haze: Vec3::new(0.20, 0.12, 0.075),
@@ -87,7 +87,7 @@ pub(crate) fn look(biome: Biome) -> Look {
         },
         Biome::Highland => Look {
             sun_direction: Vec3::new(0.60, -0.74, -0.32),
-            sun: (Vec3::new(1.0, 0.92, 0.78), 14_000.0),
+            sun: (Vec3::new(1.0, 0.92, 0.78), 12_600.0),
             sky: Vec3::new(1000.0, 1300.0, 1750.0),
             bounce: Vec3::new(420.0, 460.0, 280.0),
             haze: Vec3::new(0.085, 0.115, 0.13),
@@ -97,7 +97,7 @@ pub(crate) fn look(biome: Biome) -> Look {
         },
         Biome::Snow => Look {
             sun_direction: Vec3::new(0.70, -0.60, -0.36),
-            sun: (Vec3::new(1.0, 0.88, 0.74), 9_000.0),
+            sun: (Vec3::new(1.0, 0.88, 0.74), 8_200.0),
             sky: Vec3::new(850.0, 1150.0, 1800.0),
             bounce: Vec3::new(650.0, 720.0, 850.0),
             haze: Vec3::new(0.20, 0.25, 0.33),

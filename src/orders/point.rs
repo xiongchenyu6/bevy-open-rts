@@ -316,7 +316,6 @@ pub(crate) fn issue_orders(
     mut mode: ResMut<CommandMode>,
     mut pointer: BattlePointer,
     mut told: MessageWriter<TeamCommand>,
-    mut audio_feedback: ResMut<AudioFeedback>,
     mut given: MessageWriter<OrderGiven>,
     targets: OrderTargets,
     units: Query<(Entity, &Transform, &Unit, &Team), (With<Selected>, Without<Structure>)>,
@@ -389,8 +388,6 @@ pub(crate) fn issue_orders(
     let ordered = !orders.is_empty();
     if ordered {
         tell(PlayerCommand::Orders { orders, queue });
-        let speaks = selected.iter().any(|(_, _, unit, _)| is_voice_unit(unit));
-        record_command_audio_feedback(&mut audio_feedback, speaks, None);
     }
 
     let target = thing.filter(|thing| targets.is_rally_target(team, *thing));

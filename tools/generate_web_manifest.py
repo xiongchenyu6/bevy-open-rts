@@ -6,13 +6,15 @@ import json
 from pathlib import Path
 
 TOKEN = '/* BUILD_MANIFEST */ null'
+# What the menus need; `src/web_delivery.rs` and `web/sw.js` have the same list.
+MENU_FILES = tuple('assets/' + start for start in ('fonts/', 'ui/', 'shaders/', 'campaign/', 'sfx/ui_', 'music/menu.'))
 EXCLUDED = {'sw.js', 'asset-manifest.json', 'build.json', 'release-index.json', '.nojekyll'}
 
 
 def resource_group(path: str):
     if path.startswith(('THIRD_PARTY_NOTICES/', 'assets/licenses/')) or path.endswith(('.md', '.txt', '.d.ts', '.br')):
         return 'optional'
-    if not path.startswith('assets/') or path.startswith(('assets/fonts/', 'assets/ui/', 'assets/shaders/', 'assets/campaign/')):
+    if not path.startswith('assets/') or path.startswith(MENU_FILES):
         return 'core'
     return 'combat'
 

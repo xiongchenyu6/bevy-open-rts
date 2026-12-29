@@ -11,7 +11,8 @@ use serde::Deserialize;
 
 use crate::*;
 
-/// Part, flags and way along the belt in millimetres.
+/// Part, flags and way along the belt in millimetres; on soldiers two bones, flags and the share
+/// of the first bone.
 pub(crate) const ATTRIBUTE_PART: MeshVertexAttribute =
     MeshVertexAttribute::new("Model_Part", 0x5254_5301, VertexFormat::Uint16x4);
 
@@ -77,7 +78,7 @@ pub(crate) enum MarkKind {
     Spark,
 }
 
-/// A named point of a model, in the frame of the part it belongs to.
+/// A named point of a model, in the frame of the part or bone it belongs to.
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Mark {
     pub(crate) kind: MarkKind,
@@ -92,6 +93,8 @@ pub(crate) struct Model {
     pub(crate) paint: Handle<Image>,
     pub(crate) surface: Handle<Image>,
     pub(crate) parts: Vec<Part>,
+    /// Soldiers have bones in place of parts.
+    pub(crate) bones: Option<Bones>,
     pub(crate) marks: Vec<Mark>,
     /// Largest distance of anything from the middle.
     pub(crate) radius: f32,
@@ -115,6 +118,8 @@ pub(crate) struct Pose {
     pub(crate) gait: f32,
     /// 0..1, doors and load.
     pub(crate) open: f32,
+    /// What the bones do.
+    pub(crate) bones: Between,
 }
 
 /// Whether a part is of this kind or is carried by one that is.
@@ -149,22 +154,42 @@ impl Model {
     /// Place and direction of a mark in the frame of the figure.
     pub(crate) fn place(&self, mark: &Mark, pose: &Pose) -> (Vec3, Dir3) {
         let (mut at, mut aim) = (mark.at, mark.aim);
-        let side = if mark.at.x < 0.0 { -1.0 } else { 1.0 };
-        let mut next = Some(mark.part);
+        if let Some(bones) = &self.bones {
+            let (turn, shift) = bones.place(mark.part, pose);
+            at = turn * at + shift;
+            aim = turn * aim;
+        }
+        let mut next = Some(mark.part).filter(|_| self.bones.is_none());
         while let Some(part) = next.map(|index| &self.parts[index]) {
-            let (turn, shift) = part.motion(side, pose);
-            at = turn * (at - part.pivot) + part.pivot + shift;
+            // A part beside the middle line has a second half on the other side.
+            let is_mirrored = part.pivot.x.abs() > 1e-4 && part.pivot.x * mark.at.x < 0.0;
+            let pivot = if is_mirrored {
+                part.pivot * Vec3::new(-1.0, 1.0, 1.0)
+            } else {
+                part.pivot
+            };
+            let (turn, shift) = part.motion(is_mirrored, pose);
+            at = turn * (at - pivot) + pivot + shift;
             aim = turn * aim;
             next = part.parent;
         }
         (at, Dir3::new(aim).unwrap_or(Dir3::NEG_Z))
     }
+
+    /// How far the guns point upwards before anybody lifts them.
+    pub(crate) fn tilt(&self) -> f32 {
+        let is_raised = |mark: &&Mark| {
+            self.bones.is_none() && is_carried_by(&self.parts, mark.part, PartKind::Gun)
+        };
+        let muzzle = self.marks(MarkKind::Muzzle).find(is_raised);
+        muzzle.map_or(0.0, |mark| mark.aim.normalize_or_zero().y.asin())
+    }
 }
 
 impl Part {
-    /// Turn and shift of the part in its own frame; `side` is -1 on the mirrored half.
+    /// Turn and shift of the part in its own frame.
     /// The same rules as `pose_of` in `figure.wgsl` and `own` in `tools/art/motion.py`.
-    fn motion(&self, side: f32, pose: &Pose) -> (Quat, Vec3) {
+    fn motion(&self, is_mirrored: bool, pose: &Pose) -> (Quat, Vec3) {
         use std::f32::consts::TAU;
         let about = |angle: f32| Quat::from_axis_angle(self.axis.normalize_or(Vec3::Y), angle);
         match self.kind {
@@ -174,11 +199,7 @@ impl Part {
                 (turn, turn * Vec3::Z * pose.recoil * self.value)
             }
             PartKind::Leg | PartKind::Shin | PartKind::Foot => {
-                let half = if side < 0.0 && self.pivot.x.abs() > 1e-4 {
-                    0.5
-                } else {
-                    0.0
-                };
+                let half = if is_mirrored { 0.5 } else { 0.0 };
                 let phase = (pose.gait + self.value + half) * TAU;
                 let swing = 22f32.to_radians() * phase.sin();
                 let bend = -38f32.to_radians() * phase.cos().max(0.0);
@@ -214,6 +235,7 @@ struct Head {
     wide: bool,
     pictures: [usize; 3],
     parts: Vec<FilePart>,
+    bones: Option<BonesHead>,
     marks: Vec<Mark>,
 }
 
@@ -240,6 +262,7 @@ impl AssetLoader for ModelLoader {
             paint: context.add_labeled_asset("paint", file.paint()?),
             surface: context.add_labeled_asset("surface", file.surface()?),
             parts: head.parts()?,
+            bones: head.bones.as_ref().map(|bones| bones.read(file.bones)),
             marks: head.marks.clone(),
             radius: head.radius,
             height: head.low.y + head.size.y,
@@ -256,6 +279,7 @@ struct ModelFile<'a> {
     head: Head,
     vertices: &'a [u8],
     indices: &'a [u8],
+    bones: &'a [u8],
     pictures: [&'a [u8]; 3],
 }
 
@@ -275,12 +299,14 @@ impl<'a> ModelFile<'a> {
         let head: Head = serde_json::from_slice(take(length)?)?;
         let vertices = take(head.vertices * VERTEX_BYTES)?;
         let indices = take(head.indices * if head.wide { 4 } else { 2 })?;
+        let bones = take(head.bones.as_ref().map_or(0, BonesHead::bytes))?;
         let [paint, surface, mask] = head.pictures;
         let pictures = [take(paint)?, take(surface)?, take(mask)?];
         Ok(Self {
             head,
             vertices,
             indices,
+            bones,
             pictures,
         })
     }
@@ -439,11 +465,17 @@ mod testing {
         /// The part of each corner.
         pub(super) part: Vec<usize>,
         pub(super) parts: Vec<Part>,
+        pub(super) bones: Option<Bones>,
+        pub(super) marks: Vec<Mark>,
+    }
+
+    pub(super) fn path_of(name: &str) -> String {
+        format!("{}/assets/units/{name}.model", env!("CARGO_MANIFEST_DIR"))
     }
 
     impl Shape {
         pub(super) fn load(name: &str) -> Self {
-            let path = format!("{}/assets/units/{name}.model", env!("CARGO_MANIFEST_DIR"));
+            let path = path_of(name);
             let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
             let file = ModelFile::read(&bytes).unwrap();
             let mesh = file.mesh().unwrap();
@@ -463,6 +495,8 @@ mod testing {
                     .collect(),
                 part: parts.iter().map(|part| part[0] as usize).collect(),
                 parts: file.head.parts().unwrap(),
+                bones: file.head.bones.as_ref().map(|head| head.read(file.bones)),
+                marks: file.head.marks.clone(),
             }
         }
 
@@ -541,5 +575,72 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn everything_has_a_model_and_no_model_is_left_over() {
+        let mut names = [None]
+            .into_iter()
+            .chain(SkirmishFaction::ALL.map(Some))
+            .flat_map(registry::models_of)
+            .map(str::to_string)
+            .chain((1..=3).flat_map(|i| [format!("ne_ore_{i}"), format!("ne_crystal_{i}")]))
+            .chain(["ne_crate".to_string()])
+            .collect::<Vec<_>>();
+        for map in SKIRMISH_MAPS.iter() {
+            let spec = TerrainField::new(map.terrain);
+            names.extend(
+                spec.spec()
+                    .relics
+                    .iter()
+                    .map(|relic| relic.model.to_string()),
+            );
+        }
+        names.sort();
+        names.dedup();
+        let folder = std::fs::read_dir(format!("{}/assets/units", env!("CARGO_MANIFEST_DIR")));
+        let mut files = folder
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter_map(|name| name.strip_suffix(".model").map(str::to_string))
+            .collect::<Vec<_>>();
+        files.sort();
+        assert_eq!(names, files);
+    }
+
+    #[test]
+    fn soldiers_can_do_everything_and_aim_straight_ahead() {
+        let soldiers = (registry::ENTITY_DEFS.iter())
+            .filter(|def| def.armour == registry::Armour::Infantry)
+            .flat_map(|def| SkirmishFaction::ALL.map(|faction| (def.id, faction)))
+            .filter_map(|(id, faction)| registry::appearance(id, Some(faction)));
+        for soldier in soldiers {
+            let shape = Shape::load(soldier.model);
+            let bones = shape.bones.expect("a soldier has bones");
+            for stance in [
+                Stance::Idle,
+                Stance::Run,
+                Stance::Aim,
+                Stance::FallTurning,
+                Stance::FallBackwards,
+                Stance::Collapse,
+            ] {
+                assert!(
+                    bones.clip(stance).is_some(),
+                    "{}: {stance:?}",
+                    soldier.model
+                );
+            }
+            let pose = Pose {
+                bones: bones.clip(Stance::Aim).unwrap().at(0.0),
+                ..default()
+            };
+            let muzzle = &shape.marks[0];
+            let (turn, shift) = bones.place(muzzle.part, &pose);
+            let (at, aim) = (turn * muzzle.at + shift, turn * muzzle.aim);
+            assert!(aim.dot(Vec3::NEG_Z) > 0.97, "{}: {aim}", soldier.model);
+            assert!((0.7..1.4).contains(&at.y), "{}: {at}", soldier.model);
+            assert!(at.z < -0.4, "{}: {at}", soldier.model);
+        }
     }
 }

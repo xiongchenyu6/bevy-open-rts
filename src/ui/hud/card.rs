@@ -424,31 +424,35 @@ pub(super) fn show(
         return;
     };
     let size = Measures::of(&screen);
+    // Places belong to keys. Where there are none, the buttons close up and leave more room.
+    let mut cells = card.cells.clone();
+    if screen.is_phone {
+        cells.retain(Option::is_some);
+    }
+    let model = (cells, size);
     redraw(
         &mut commands,
         place,
         shown,
-        (card.cells.clone(), size),
+        model,
         |parent, (cells, size)| {
             // Only as many rows as are needed.
             let Some(last) = cells.iter().rposition(Option::is_some) else {
                 return;
             };
+            let side = size.cell + 4.0;
             let grid = Node {
-                width: px(size.card_width()),
-                height: px((last / size.columns + 1) as f32 * (size.cell + 4.0) + 12.0),
+                display: Display::Grid,
+                grid_template_columns: RepeatedGridTrack::px(size.columns as u16, side),
+                grid_auto_rows: GridTrack::px(side),
                 padding: UiRect::all(px(6)),
-                flex_wrap: FlexWrap::Wrap,
-                align_content: AlignContent::FlexStart,
                 ..default()
             };
             parent
-                .spawn((grid, Plate::new(PlateKind::Panel)))
+                .spawn((grid, Plate::new(PlateKind::Panel), TipsOutside))
                 .with_children(|grid| {
                     for (cell, (_, key)) in cells.iter().zip(KEYS).take(last + 1) {
                         let room = Node {
-                            width: px(size.cell + 4.0),
-                            height: px(size.cell + 4.0),
                             padding: UiRect::all(px(2)),
                             ..default()
                         };

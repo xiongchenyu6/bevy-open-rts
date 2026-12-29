@@ -114,7 +114,7 @@ fn dust_of(biome: Biome) -> (Vec3, f32) {
     match biome {
         Biome::Desert => (Vec3::new(0.66, 0.46, 0.29), 1.0),
         Biome::Highland => (Vec3::new(0.34, 0.27, 0.18), 0.45),
-        Biome::Snow => (Vec3::new(0.86, 0.91, 1.0), 0.9),
+        Biome::Snow => (Vec3::new(0.60, 0.66, 0.77), 0.55),
         Biome::Ash => (Vec3::new(0.19, 0.16, 0.15), 0.9),
     }
 }
@@ -211,9 +211,9 @@ fn light_lamps(
             continue;
         };
         visibility.set_if_neq(Visibility::Inherited);
-        transform.translation = flash.at + Vec3::Y * 0.7;
+        transform.translation = flash.at + Vec3::Y * 1.1;
         lamp.color = LinearRgba::from_vec3(flash.colour).into();
-        lamp.intensity = 2_600_000.0 * strength;
+        lamp.intensity = 1_000_000.0 * strength;
         lamp.range = 5.0 + 4.0 * strength.sqrt();
     }
 }

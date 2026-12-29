@@ -10,7 +10,7 @@ struct Ground {
     rough: vec4<f32>,
     cliff: vec4<f32>,       // repeats per metre, roughness, slope (normal.y) where rock begins, where it is all rock
     wet: vec4<f32>,         // colour of the bed under water, height of the surface
-    glow: vec4<f32>,        // light of lava on the banks
+    glow: vec4<f32>,        // light of lava on the banks, how much the wind has shaped the ground
 }
 
 const OPEN: i32 = 0;
@@ -61,6 +61,19 @@ fn varied(index: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, choice: f32) 
     return out;
 }
 
+fn bell(x: f32) -> f32 {
+    return exp(-x * x);
+}
+
+// Metres to a line that winds over the land.
+fn trail(p: vec2<f32>, seed: f32) -> f32 {
+    const WIDE: f32 = 0.042;
+    let q = p * WIDE + seed;
+    let here = value_noise(q);
+    let slope = vec2(value_noise(q + vec2(0.05, 0.0)) - here, value_noise(q + vec2(0.0, 0.05)) - here) / 0.05;
+    return (here - 0.5) / (max(length(slope), 0.3) * WIDE);
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
     var pbr = pbr_input_from_vertex_output(in, is_front, false);
@@ -81,7 +94,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // The edges of tracks and patches fray.
     let fray = value_noise(p.xz * 1.9 + 3.0) * 0.6 + value_noise(p.xz * 5.3 + 21.0) * 0.4 - 0.5;
     weights.y = smoothstep(0.12, 0.88, weights.y + fray * 0.8 * smoothstep(0.0, 0.3, weights.y));
-    weights.z = smoothstep(0.16, 0.84, weights.z + fray * 1.1 * smoothstep(0.0, 0.25, weights.z));
+    weights.z = smoothstep(0.28, 0.72, weights.z + fray * 0.6 * smoothstep(0.0, 0.25, weights.z));
+#ifdef VERTEX_UVS_A
+    // Between the wheels the old ground comes through here and there.
+    let lane = in.uv.x + 0.35 * (value_noise(p.xz * 0.55) - 0.5);
+    let middle = smoothstep(0.96, 1.12, lane + fray * 0.25);
+    weights.z *= 1.0 - 0.85 * middle * smoothstep(0.34, 0.62, value_noise(p.xz * 0.21 + 50.0));
+#endif
 
     // from above
     var colour = vec3(0.0);
@@ -113,14 +132,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     colour /= total;
     tilt /= total;
     rough /= total;
-    colour *= 0.80 + 0.40 * broad;
+    // Pale and dark, warm and cool stretches of land.
+    let wide = smoothstep(0.15, 0.85, value_noise(p.xz * 0.021 + 71.0));
+    colour *= (0.70 + 0.52 * broad) * mix(vec3(0.89, 0.97, 1.08), vec3(1.11, 1.0, 0.89), wide);
+    // The wind has laid sand and snow into ripples, here and there.
+    let sheltered = smoothstep(0.46, 0.70, value_noise(p.xz * 0.062 + 91.0));
+    let rippled = ground.glow.w * sheltered * (1.0 - weights.y) * (1.0 - weights.z) * (1.0 - weights.w);
+    if rippled > 0.01 {
+        const WIND: vec2<f32> = vec2(0.83, 0.56);
+        let bend = value_noise(p.xz * 0.30 + 13.0) * 7.0 + value_noise(p.xz * 1.3 + 57.0) * 1.6;
+        let phase = dot(p.xz, WIND) * 9.5 + bend;
+        // The side away from the wind is steeper.
+        let wave = sin(phase + 0.45 * sin(phase));
+        tilt += vec2(-WIND.x, WIND.y) * cos(phase + 0.45 * sin(phase)) * 0.34 * rippled;
+        colour *= 1.0 + 0.08 * wave * rippled;
+    }
+    // Where others drove before, half blown away.
+    let kept = smoothstep(0.40, 0.72, value_noise(p.xz * 0.10 + 31.0)) * (1.0 - weights.z) * (1.0 - weights.w);
+    let old = max(bell((abs(trail(p.xz, 5.0)) - 0.40) / 0.12), bell((abs(trail(p.xz, 63.0)) - 0.40) / 0.12));
+    let tread = 0.75 + 0.25 * sin((p.x + p.z) * 24.0);
+    colour *= 1.0 - 0.30 * old * kept * tread;
 #ifdef VERTEX_UVS_A
     // wheel ruts on both sides of a track, with the earth they pushed up
-    let lane = in.uv.x + 0.5 * (value_noise(p.xz * 0.55) - 0.5);
-    let worn = weights.z * smoothstep(0.22, 0.55, value_noise(p.xz * 0.33 + 17.0));
-    let rut = exp(-pow((lane - 0.95) / 0.17, 2.0)) * worn;
-    let ridge = (exp(-pow((lane - 1.30) / 0.11, 2.0)) + exp(-pow((lane - 0.60) / 0.11, 2.0))) * worn;
-    colour *= 1.0 - 0.42 * rut + 0.16 * ridge;
+    let worn = weights.z * (0.45 + 0.55 * smoothstep(0.22, 0.55, value_noise(p.xz * 0.33 + 17.0)));
+    let rut = bell((lane - 0.62) / 0.18) * worn;
+    let ridge = (bell((lane - 0.98) / 0.11) + bell((lane - 0.28) / 0.11)) * worn;
+    colour *= 1.0 - 0.36 * rut + 0.18 * ridge;
 #endif
     var normal = normalize(n + vec3(tilt.x, 0.0, -tilt.y) * 0.9);
 

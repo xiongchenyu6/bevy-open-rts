@@ -26,8 +26,6 @@ pub(crate) enum Biome {
 #[derive(Clone, Debug)]
 pub(crate) enum Shape {
     Disc(Vec2, f32),
-    /// Centre, half size, direction of the first half size.
-    Slab(Vec2, Vec2, Vec2),
     /// A polyline with a half width.
     Path(Vec<Vec2>, f32),
     Poly(Vec<Vec2>),
@@ -35,10 +33,6 @@ pub(crate) enum Shape {
 
 pub(crate) fn disc(x: f32, y: f32, radius: f32) -> Shape {
     Shape::Disc(vec2(x, y), radius)
-}
-
-pub(crate) fn slab(x: f32, y: f32, half_x: f32, half_y: f32) -> Shape {
-    Shape::Slab(vec2(x, y), vec2(half_x, half_y), Vec2::X)
 }
 
 pub(crate) fn path(half_width: f32, points: &[(f32, f32)]) -> Shape {
@@ -60,11 +54,6 @@ impl Shape {
     pub(crate) fn distance(&self, p: Vec2) -> f32 {
         match self {
             Shape::Disc(centre, radius) => p.distance(*centre) - radius,
-            Shape::Slab(centre, half, axis) => {
-                let d = p - *centre;
-                let q = vec2(d.dot(*axis).abs(), d.dot(axis.perp()).abs()) - *half;
-                q.max(Vec2::ZERO).length() + q.max_element().min(0.0)
-            }
             Shape::Path(points, half_width) => {
                 points
                     .windows(2)
@@ -114,7 +103,6 @@ impl Shape {
         let all = |points: &[Vec2]| points.iter().map(|&p| m * p).collect();
         match self {
             Shape::Disc(centre, radius) => Shape::Disc(m * *centre, *radius),
-            Shape::Slab(centre, half, axis) => Shape::Slab(m * *centre, *half, m * *axis),
             Shape::Path(points, half_width) => Shape::Path(all(points), *half_width),
             Shape::Poly(points) => Shape::Poly(all(points)),
         }
@@ -310,11 +298,18 @@ impl TerrainSpec {
                 .fold(f32::INFINITY, f32::min)
                 + wander * amount
         };
+        let track = nearest(&self.roads, 0.9);
+        // Away from the ways up, cliffs also swing in wide bends.
+        let ways = (self.ramps.iter())
+            .map(|r| segment_distance(p, r.low, r.high) - r.half_width)
+            .fold(track, f32::min);
+        let bend = vec2(noise(p / 10.0, seed ^ 47), noise(p / 10.0, seed ^ 53));
+        let bent = p + bend * 2.6 * smoothstep(1.0, 6.0, ways);
 
         let mut height = 0.0f32;
         let cliff = 1.05 + 0.35 * noise(p / 4.0, seed ^ 3);
         for (level, shape) in &self.high {
-            let inside = smooth(0.5 - (shape.distance(p) + wander) / cliff);
+            let inside = smooth(0.5 - (shape.distance(bent) + wander) / cliff);
             height += (*level as f32 * LEVEL_HEIGHT - height) * inside;
         }
 
@@ -353,7 +348,8 @@ impl TerrainSpec {
             }
         }
 
-        let outside = self.outside(p);
+        // The hills around the map stand back here and there.
+        let outside = self.outside(p) - 0.7 - 0.9 * noise(p / 5.5, seed ^ 59);
         if outside > -1.0 {
             // Impassable hills frame the map; they stay low towards the camera.
             let near = smoothstep(self.half.y - 6.0, self.half.y + 1.0, p.y);
@@ -365,7 +361,6 @@ impl TerrainSpec {
             height += (hills.max(0.9) * (1.0 - 0.55 * near) - height).max(0.0) * rise;
         }
 
-        let track = nearest(&self.roads, 0.9);
         Sample {
             height,
             rock: nearest(&self.rocks, 1.0),

@@ -23,7 +23,7 @@ type Seen<'w, 's> = <ChosenItem<'static> as bevy::ecs::query::QueryData>::Item<'
 
 /// Several units of one kind.
 #[derive(Clone, Debug, PartialEq)]
-struct Kind {
+pub(super) struct Kind {
     id: registry::Id,
     model: &'static str,
     name: String,
@@ -34,7 +34,7 @@ struct Kind {
 
 /// One thing in detail.
 #[derive(Clone, Debug, PartialEq)]
-struct Portrait {
+pub(super) struct Portrait {
     model: &'static str,
     name: String,
     /// Whose it is, if it is not the player's.

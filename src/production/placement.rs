@@ -208,7 +208,31 @@ impl BuildingSites<'_, '_> {
         })
     }
 
-    /// The best free site around `wanted` for a computer player: with lanes to its neighbours.
+    /// Whether a building would stand where workers drive between resources and home.
+    fn is_in_the_way_of_workers(&self, team: Team, plan: &Plot) -> bool {
+        /// Longer ways lead to another field.
+        const WAY_M: f32 = 15.0;
+        const HALF_WIDTH_M: f32 = 1.8;
+        let is_home = |owner: &Team, structure: Option<&Structure>| {
+            *owner == team && structure.is_some_and(is_resource_dropoff_structure)
+        };
+        let homes = (self.bodies.iter()).filter(|(_, _, owner, kind, ..)| is_home(owner, *kind));
+        homes.into_iter().any(|(home, ..)| {
+            let home = home.translation;
+            let is_deposit =
+                |kind: Option<&Structure>, unit: Option<&Unit>| kind.is_none() && unit.is_none();
+            (self.bodies.iter())
+                .filter(|(_, _, _, kind, unit, ..)| is_deposit(*kind, *unit))
+                .map(|(deposit, ..)| deposit.translation)
+                .filter(|deposit| xz_distance(home, *deposit) < WAY_M)
+                .any(|deposit| {
+                    (0..=10).any(|i| plan.gap(home.lerp(deposit, i as f32 / 10.0)) < HALF_WIDTH_M)
+                })
+        })
+    }
+
+    /// The best free site around `wanted` for a computer player: with lanes to its neighbours, and
+    /// not between the resources and home.
     pub(crate) fn find(
         &self,
         team: Team,
@@ -232,6 +256,7 @@ impl BuildingSites<'_, '_> {
                 self.is_on_map(&plan, 1.0)
                     && self.is_near_base(team, &plan)
                     && self.check_ground(team, def, *place, yaw, LANE_M).is_ok()
+                    && (def.id == "Refinery" || !self.is_in_the_way_of_workers(team, &plan))
             })
     }
 }

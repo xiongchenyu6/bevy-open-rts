@@ -10,6 +10,10 @@ struct CurtainRoot;
 #[derive(Component)]
 struct Progress;
 
+/// The line below the bar.
+#[derive(Component)]
+struct Advice;
+
 /// Advice for the wait. A battle takes one after the other.
 fn advice(index: usize) -> &'static str {
     let all = [
@@ -34,8 +38,12 @@ fn advice(index: usize) -> &'static str {
             "A captured oil derrick pays you for the rest of the battle.",
         ),
         t(
-            "高地上的部队看得更远。悬崖无法通行。",
-            "Cliffs stop everybody but aircraft. Look for the ramps.",
+            "悬崖和巨石会挡住视线与直射火力。",
+            "Cliffs and boulders stop shots and hide what is behind them.",
+        ),
+        t(
+            "榴弹炮可以越过悬崖射击,只要有人看得见目标。",
+            "Howitzers fire over a cliff if somebody else sees the target.",
         ),
         t(
             "受损的车辆可以在维修台恢复。",
@@ -60,7 +68,7 @@ fn draw_curtain(
     let is_battle = *state.get() != AppScreen::AssetLoading;
     let is_closed = match state.get() {
         AppScreen::AssetLoading | AppScreen::RestartingMatch => true,
-        AppScreen::InMatch => flow.is_covered,
+        AppScreen::InMatch => flow.is_behind_curtain(),
         _ => false,
     };
     if !is_closed {
@@ -156,11 +164,8 @@ fn draw_curtain(
                 track.spawn((Progress, full, BackgroundColor(ink::GOLD)));
             });
             if is_battle {
-                page.spawn(words(
-                    advice(*battles),
-                    Letters::Plain(paper.text),
-                    ink::MUTED,
-                ));
+                let advice = words(advice(*battles), Letters::Plain(paper.text), ink::MUTED);
+                page.spawn((Advice, advice));
             }
         });
     });
@@ -172,13 +177,24 @@ fn fill_bar(arrivals: Res<Arrivals>, mut bars: Query<&mut Node, With<Progress>>)
     }
 }
 
+fn name_the_wait(flow: Res<MatchFlow>, mut lines: Query<&mut Text, With<Advice>>) {
+    if flow.is_waiting && !flow.is_covered {
+        for mut line in &mut lines {
+            line.set_if_neq(Text::new(t(
+                "等待其他玩家…",
+                "Waiting for the other players…",
+            )));
+        }
+    }
+}
+
 pub(super) struct CurtainPlugin;
 
 impl Plugin for CurtainPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (draw_curtain, fill_bar)
+            (draw_curtain, fill_bar, name_the_wait)
                 .chain()
                 .after(SimulationPhase::PostCombat),
         );

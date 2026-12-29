@@ -49,6 +49,7 @@ pub fn build_shot_app(width: u32, height: u32, frame: std::time::Duration) -> Ap
     let canvas = app.world_mut().resource_mut::<Assets<Image>>().add(canvas);
     app.insert_resource(ShotCanvas(canvas))
         .init_resource::<Hits>()
+        .init_resource::<sound::SoundBook>()
         .add_systems(Last, note_hits)
         .add_systems(
             PreUpdate,
@@ -86,6 +87,18 @@ fn look_at_canvas(
     }
 }
 
+/// Notes when a film begins, so that `tools/film_sound.py` can give it its sound.
+pub fn shot_note_film(app: &mut App, name: &str) {
+    let now = app.world().resource::<Time<Real>>().elapsed_secs();
+    let mut book = app.world_mut().resource_mut::<sound::SoundBook>();
+    book.0 += &format!("film {now:.4} {name}\n");
+}
+
+/// Everything that was heard so far.
+pub fn shot_sounds(app: &App) -> &str {
+    &app.world().resource::<sound::SoundBook>().0
+}
+
 /// Whether the game is through with loading and shows its main menu.
 pub fn shot_is_ready(app: &App) -> bool {
     *app.world().resource::<State<AppScreen>>().get() == AppScreen::MainMenu
@@ -113,6 +126,7 @@ pub fn shot_start_duel(
 ) -> Result<(), String> {
     let settings = crate::duel::duel_setup(map, sides, variation)?;
     app.insert_resource(settings);
+    app.world_mut().resource_mut::<Preferences>().first_steps = false;
     app.world_mut()
         .resource_mut::<NextState<AppScreen>>()
         .set(AppScreen::InMatch);

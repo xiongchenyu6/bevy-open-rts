@@ -87,6 +87,7 @@
       const text = copy[language];
       const failed = phase === 'error' || phase === 'unsupported';
       document.documentElement.lang = language;
+      loading.dataset.phase = phase;
       loading.classList.toggle('busy', start.disabled);
       loading.classList.toggle('failed', failed);
       $('subtitle').textContent = text.subtitle;

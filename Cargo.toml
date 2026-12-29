@@ -19,9 +19,6 @@ description = "A real-time strategy game for the desktop and the browser."
 default-run = "bevy-open-rts"
 
 [features]
-default = ["audio"]
-# wav for the short sounds, vorbis for music, voices and everything longer.
-audio = ["bevy/audio", "bevy/wav", "bevy/vorbis"]
 webgpu = ["bevy/web", "bevy/webgpu"]
 
 [dependencies]
@@ -41,6 +38,9 @@ bevy = { version = "0.19.1", default-features = false, features = [
   "touch",
   "png",
   "jpeg",
+  "audio",
+  "wav",
+  "vorbis",
 ] }
 open-bevy-net = { path = "crates/open-bevy-net" }
 open-bevy-protocol = { path = "crates/open-bevy-protocol" }

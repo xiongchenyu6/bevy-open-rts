@@ -96,16 +96,25 @@ impl Figure {
         }
     }
 
-    fn state(&self, height: f32) -> FigureState {
+    fn state(&self, model: &Model) -> FigureState {
         let pose = &self.pose;
+        let drive = match &model.bones {
+            Some(bones) => Vec4::new(
+                bones.row(pose.bones.first),
+                bones.row(pose.bones.second),
+                pose.bones.mix,
+                0.0,
+            ),
+            None => pose.way.extend(pose.steer).extend(pose.gait),
+        };
         FigureState {
             team: Vec4::new(self.team.red, self.team.green, self.team.blue, self.outline),
             aim: Vec4::new(pose.turret, pose.gun, pose.recoil, pose.work),
-            drive: pose.way.extend(pose.steer).extend(pose.gait),
+            drive,
             state: Vec4::new(pose.open, self.damage, self.flash, self.built),
             fate: Vec4::new(self.burnt, self.charge, self.seed, self.plan as u8 as f32),
             shape: Vec4::new(
-                height,
+                model.height,
                 self.craft as u8 as f32,
                 self.pieces as u8 as f32,
                 self.crumble,
@@ -125,15 +134,22 @@ struct FigureState {
     shape: Vec4,
 }
 
-/// `Part` in the shader.
-#[derive(Clone, Copy, Debug, Default, ShaderType)]
-struct PartRules {
-    pivot: Vec3,
-    kind: u32,
-    axis: Vec3,
-    parent: i32,
-    value: f32,
-    upper: f32,
+/// What moves the corners of a model, as rows of four numbers for the shader: three rows for each
+/// part, or the bones.
+fn rules_of(model: &Model) -> Vec<Vec4> {
+    if let Some(bones) = &model.bones {
+        return bones.rows();
+    }
+    let rows = |(i, part): (usize, &Part)| {
+        let upper = if model.is_upper(i) { 1.0 } else { 0.0 };
+        [
+            part.pivot.extend(part.kind as u8 as f32),
+            part.axis
+                .extend(part.parent.map_or(-1.0, |parent| parent as f32)),
+            Vec4::new(part.value, upper, 0.0, 0.0),
+        ]
+    };
+    model.parts.iter().enumerate().flat_map(rows).collect()
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -144,7 +160,7 @@ struct FigureMaterial {
     #[texture(2)]
     surface: Handle<Image>,
     #[storage(3, read_only)]
-    parts: Handle<ShaderBuffer>,
+    rules: Handle<ShaderBuffer>,
     #[storage(4, read_only)]
     figures: Handle<ShaderBuffer>,
     #[storage(20, read_only)]
@@ -244,20 +260,10 @@ fn dress_figures(
         };
         let plan = figure.plan != Plan::None;
         let material = made.0.entry((figure.model.id(), plan)).or_insert_with(|| {
-            let parts = (model.parts.iter().enumerate())
-                .map(|(i, part)| PartRules {
-                    pivot: part.pivot,
-                    kind: part.kind as u32,
-                    axis: part.axis,
-                    parent: part.parent.map_or(-1, |parent| parent as i32),
-                    value: part.value,
-                    upper: if model.is_upper(i) { 1.0 } else { 0.0 },
-                })
-                .collect::<Vec<_>>();
             materials.add(FigureMaterial {
                 paint: model.paint.clone(),
                 surface: model.surface.clone(),
-                parts: buffers.add(ShaderBuffer::from(parts)),
+                rules: buffers.add(ShaderBuffer::from(rules_of(model))),
                 figures: slots.buffer.clone(),
                 world: shared.world.clone(),
                 fog: shared.fog.clone(),
@@ -270,7 +276,7 @@ fn dress_figures(
         });
         // Guns and legs reach beyond the shape at rest.
         let reach = model.radius * 1.15 + 0.2;
-        slots.states[slot as usize] = figure.state(model.height);
+        slots.states[slot as usize] = figure.state(model);
         commands.entity(entity).insert((
             Mesh3d(model.mesh.clone()),
             MeshMaterial3d(material.clone()),
@@ -310,7 +316,7 @@ fn upload_figures(
         if visible.get()
             && let Some(model) = models.get(&figure.model)
         {
-            slots.states[slot.0 as usize] = figure.state(model.height);
+            slots.states[slot.0 as usize] = figure.state(model);
         }
     }
     if let Some(mut buffer) = buffers.get_mut(&slots.buffer) {

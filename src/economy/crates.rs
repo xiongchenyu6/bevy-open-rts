@@ -30,14 +30,6 @@ impl SupplyCrateEffect {
             Self::Veterancy => t("老兵补给", "Veterancy crate"),
         }
     }
-
-    pub(crate) fn color(self) -> Color {
-        match self {
-            Self::Resources => Color::srgb(0.24, 0.7, 1.0),
-            Self::Repair => Color::srgb(0.25, 0.95, 0.48),
-            Self::Veterancy => Color::srgb(1.0, 0.85, 0.22),
-        }
-    }
 }
 
 #[derive(Component, Clone, Copy)]

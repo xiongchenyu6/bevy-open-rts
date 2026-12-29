@@ -251,6 +251,7 @@ type MarcherItem<'a> = (
     Entity,
     &'a Transform,
     &'a Team,
+    &'a MovementDomain,
     Option<&'a Weapon>,
     &'a VisionRadius,
     Option<&'a AttackMoveOrder>,
@@ -261,7 +262,7 @@ type MarcherItem<'a> = (
 /// Units on a march or a patrol fight whom they meet and then go on.
 pub(crate) fn update_attack_move_and_patrol_orders(
     mut commands: Commands,
-    relations: Res<TeamRelations>,
+    lookout: Lookout,
     mut units: Query<
         MarcherItem<'_>,
         (
@@ -270,20 +271,21 @@ pub(crate) fn update_attack_move_and_patrol_orders(
             Without<EmpDisabled>,
         ),
     >,
-    targets: Query<TargetItem<'_>>,
 ) {
     if units.is_empty() {
         return;
     }
-    let targets = targets
-        .iter()
-        .filter_map(TargetSnapshot::take)
-        .collect::<Vec<_>>();
-    for (entity, transform, team, weapon, sight, march, patrol, walk) in &mut units {
+    let targets = lookout.look();
+    for (entity, transform, team, domain, weapon, sight, march, patrol, walk) in &mut units {
         let here = transform.translation;
         let enemy = weapon.and_then(|weapon| {
-            let sight = sight.0.max(weapon.range);
-            pick_target(*team, here, weapon, sight, &targets, &relations)
+            let gunner = Gunner {
+                team: *team,
+                at: here,
+                weapon,
+                is_in_air: *domain == MovementDomain::Air,
+            };
+            targets.pick(&gunner, sight.0.max(weapon.range))
         });
         if let Some(enemy) = enemy {
             commands

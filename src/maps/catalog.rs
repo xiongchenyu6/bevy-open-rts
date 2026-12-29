@@ -103,8 +103,8 @@ fn resource_arc(
     ore: usize,
     crystal: usize,
 ) -> Vec<(ResourceKind, Vec2)> {
-    const RADIUS: f32 = 8.8;
-    const SPACING: f32 = 2.7;
+    const RADIUS: f32 = 9.5;
+    const SPACING: f32 = 3.0;
     let count = ore + crystal;
     (0..count)
         .map(|i| {
@@ -137,14 +137,34 @@ pub(crate) static SKIRMISH_MAPS: LazyLock<Vec<SkirmishMapDef>> = LazyLock::new(|
     .into()
 });
 
-/// Open desert flats; low mesas between the bases, everything meets in the middle.
+/// Desert around four mesas; the lanes between them meet at the oil in the middle.
 fn dust_basin() -> Plan {
+    let mesa = || {
+        poly(&[
+            (-20.3, -15.5),
+            (-15.5, -12.4),
+            (-9.6, -12.8),
+            (-7.4, -17.0),
+            (-8.8, -22.2),
+            (-15.0, -23.0),
+            (-19.6, -21.2),
+        ])
+    };
+    let summit = || {
+        poly(&[
+            (-17.6, -16.6),
+            (-13.2, -14.9),
+            (-10.4, -17.6),
+            (-11.8, -20.6),
+            (-16.4, -20.4),
+        ])
+    };
     Plan {
         id: "dust_basin",
         name: "Dust Basin",
         symmetry: Symmetry::QuarterTurns,
         starts: &[(-28.0, -28.0)],
-        fields: &[((-28.0, -28.0), 225.0, 4, 2), ((-29.0, 2.0), 180.0, 3, 1)],
+        fields: &[((-28.0, -28.0), 225.0, 4, 2), ((-28.0, 0.4), 180.0, 3, 1)],
         tech: &[],
         centre_tech: &[("TechOilDerrick", (0.0, 0.0))],
         crates: &[(SupplyCrateEffect::Resources, (-14.0, -2.0))],
@@ -152,26 +172,18 @@ fn dust_basin() -> Plan {
             biome: Biome::Desert,
             seed: 11,
             half: vec2(42.0, 42.0),
-            high: vec![(
-                1,
-                poly(&[
-                    (-19.3, -14.9),
-                    (-14.0, -17.0),
-                    (-13.0, -24.0),
-                    (-19.0, -22.0),
-                ]),
-            )],
+            high: vec![(1, mesa()), (2, summit())],
             rocks: vec![
-                poly(&[
-                    (-19.3, -14.9),
-                    (-14.0, -17.0),
-                    (-13.0, -24.0),
-                    (-19.0, -22.0),
-                ]),
+                mesa(),
                 disc(-41.0, -13.0, 4.0),
                 disc(-12.0, -41.0, 4.5),
+                disc(-8.6, 2.9, 1.5),
             ],
-            woods: vec![disc(-38.0, -10.0, 3.0), disc(-22.5, -7.5, 1.9)],
+            woods: vec![
+                disc(-38.4, -11.0, 2.6),
+                disc(-22.5, -7.5, 1.9),
+                disc(-6.6, -31.8, 1.8),
+            ],
             roads: vec![
                 path(
                     1.3,
@@ -195,7 +207,7 @@ fn dust_basin() -> Plan {
                 relic("ne_ruin_1", -33.5, 10.5, -20.0),
                 relic("ne_ruin_2", -33.2, 15.2, 10.0),
                 relic("ne_truck", -30.4, 12.6, 120.0),
-                relic("ne_skeleton", -16.0, 10.0, 60.0),
+                relic("ne_skeleton", -19.5, 0.6, 60.0),
             ],
             ..Default::default()
         },
@@ -335,8 +347,8 @@ fn tech_divide() -> Plan {
                 disc(-12.0, 38.0, 3.0),
             ],
             woods: vec![
-                path(2.6, &[(-60.0, -17.0), (-45.0, -17.0), (-38.0, -16.0)]),
-                path(2.6, &[(-60.0, 17.0), (-45.0, 17.0), (-38.0, 16.0)]),
+                path(2.6, &[(-60.0, -17.0), (-45.0, -17.0), (-40.4, -16.4)]),
+                path(2.6, &[(-60.0, 17.0), (-45.0, 17.0), (-40.4, 16.4)]),
                 disc(-27.0, -47.0, 4.5),
                 disc(-27.0, 47.0, 4.5),
             ],
@@ -388,7 +400,7 @@ fn caldera() -> Plan {
         fields: &[
             ((-52.0, -20.0), 180.0, 4, 2),
             ((-20.0, -52.0), 270.0, 4, 2),
-            ((-32.0, -32.0), 225.0, 4, 2),
+            ((-31.0, -31.0), 225.0, 4, 1),
         ],
         tech: &[
             ("TechOilDerrick", (-19.0, -19.0)),
@@ -465,7 +477,7 @@ fn canyon_pass() -> Plan {
         tech: &[("TechOilDerrick", (-2.0, 9.5))],
         centre_tech: &[],
         crates: &[
-            (SupplyCrateEffect::Resources, (-27.0, -14.0)),
+            (SupplyCrateEffect::Resources, (-29.0, -13.5)),
             (SupplyCrateEffect::Veterancy, (-9.0, 27.0)),
         ],
         terrain: TerrainSpec {

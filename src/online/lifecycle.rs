@@ -4,6 +4,8 @@ use super::*;
 
 /// A player who is away longer than this is out of the match.
 const PATIENCE_SECONDS: f32 = 30.0;
+/// The host holds the clock until everybody sees the battlefield, but not longer than this.
+const LOADING_SECONDS: f32 = 30.0;
 
 #[derive(Resource, Default)]
 pub(crate) struct OnlineLifecycle {
@@ -18,9 +20,31 @@ pub(crate) struct OnlineLifecycle {
     /// Who is away and how long the others still wait.
     away: HashMap<u64, f32>,
     pub(super) gave_up: HashSet<u64>,
+    /// Guests who do not see the battlefield yet, and how long the host has waited for them.
+    loading: HashSet<u64>,
+    waited: f32,
+    /// This guest has told the host that it sees the battlefield.
+    has_told: bool,
 }
 
 impl OnlineLifecycle {
+    pub(super) fn of_match(lobby: Option<&Lobby>) -> Self {
+        Self {
+            loading: lobby.into_iter().flat_map(Lobby::guests).collect(),
+            ..default()
+        }
+    }
+
+    pub(super) fn note_loaded(&mut self, player: u64) {
+        self.loading.remove(&player);
+    }
+
+    /// Whether the host still waits for somebody who is loading.
+    fn waits(&mut self, seconds: f32) -> bool {
+        self.waited += seconds;
+        self.waited < LOADING_SECONDS && self.loading.iter().any(|p| !self.away.contains_key(p))
+    }
+
     pub(super) fn note_disconnect(&mut self, player: u64) {
         if !self.gave_up.contains(&player) {
             self.away.insert(player, PATIENCE_SECONDS);
@@ -120,6 +144,30 @@ pub(super) fn process_lifecycle(
     }
 }
 
+/// Nobody starts to dig before the others see the battlefield.
+pub(super) fn wait_for_each_other(
+    time: Res<Time<Real>>,
+    session: Res<OnlineSession>,
+    mut transport: ResMut<OnlineTransport>,
+    mut lifecycle: ResMut<OnlineLifecycle>,
+    mut flow: ResMut<MatchFlow>,
+) {
+    if session.phase != OnlinePhase::InMatch {
+        return;
+    }
+    let waits = session.is_host && lifecycle.waits(time.delta_secs());
+    if flow.is_waiting != waits {
+        flow.is_waiting = waits;
+    }
+    if !session.is_host
+        && !flow.is_covered
+        && !lifecycle.has_told
+        && let Some((socket, host)) = transport.socket.as_mut().zip(session.host_peer)
+    {
+        lifecycle.has_told = talk::send(socket, host, &Talk::Loaded).is_ok();
+    }
+}
+
 /// The host has lost its own connection, and with it all the guests.
 fn lose_everybody(
     session: &mut OnlineSession,
@@ -186,5 +234,28 @@ mod tests {
         assert_eq!(lifecycle.give_up_on(PATIENCE_SECONDS * 0.2), [2]);
         lifecycle.note_disconnect(2);
         assert!(lifecycle.give_up_on(PATIENCE_SECONDS * 2.0).is_empty());
+    }
+
+    #[test]
+    fn the_host_waits_for_guests_who_load_but_not_for_ever() {
+        let mut lobby = Lobby::new("Host".into());
+        for (seat, player) in [(1, 2), (2, 3)] {
+            lobby.seats[seat].occupant = Occupant::Human {
+                player,
+                name: "Guest".into(),
+                ready: true,
+                connected: true,
+            };
+        }
+        let mut lifecycle = OnlineLifecycle::of_match(Some(&lobby));
+        assert!(lifecycle.waits(1.0));
+        lifecycle.note_loaded(2);
+        assert!(lifecycle.waits(1.0), "player 3 is still loading");
+        lifecycle.note_disconnect(3);
+        assert!(!lifecycle.waits(1.0), "nobody is there who could load");
+        lifecycle.note_return(3);
+        assert!(lifecycle.waits(1.0));
+        assert!(!lifecycle.waits(LOADING_SECONDS));
+        assert!(!OnlineLifecycle::of_match(None).waits(0.0));
     }
 }

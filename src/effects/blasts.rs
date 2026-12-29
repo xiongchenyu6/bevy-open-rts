@@ -131,7 +131,7 @@ impl Effects {
     }
 
     /// Earth thrown up by something that hit the ground.
-    pub(super) fn dirt(&mut self, at: Vec3, ground: f32, size: f32, dust: Vec3) {
+    pub(super) fn dirt(&mut self, at: Vec3, ground: f32, size: f32, (dust, amount): (Vec3, f32)) {
         let turn = self.dice.within(-0.2, 0.2);
         self.add(
             Particle::new(
@@ -141,7 +141,7 @@ impl Effects {
             )
             .sized(size * 0.8, size)
             .turned(turn, 0.0)
-            .painted(dust, 1.0)
+            .painted(dust, 0.6 + 0.4 * amount)
             .fading(0.0, 0.5)
             .over(ground),
         );
@@ -159,7 +159,6 @@ impl Effects {
     /// Everything that a shell or rocket does where it goes off.
     pub(super) fn explosion(&mut self, field: &TerrainField, at: Vec3, size: f32, on_ground: bool) {
         let ground = field.height_at(at);
-        let (dust, _) = dust_of(field.spec().biome);
         self.fireball(at, ground, size, 0.0);
         self.sparks(
             at,
@@ -169,7 +168,7 @@ impl Effects {
             SPARK,
         );
         if on_ground {
-            self.dirt(at, ground, size * 0.8, dust);
+            self.dirt(at, ground, size * 0.8, dust_of(field.spec().biome));
             self.scorch(field, at, size * 0.8, 0.5);
         }
         for _ in 0..(1.0 + size) as usize {
