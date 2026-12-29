@@ -33,7 +33,7 @@ fn guard(app: &mut App, id: &'static str) -> Entity {
                 can_be_crushed: def.can_be_crushed,
             },
             Team::Player(0),
-            Transform::from_xyz(0.0, def.height, 0.0),
+            Transform::default(),
             Selectable { radius: def.radius },
             Health::new(def.health),
             MovementDomain::Terrain,
@@ -66,7 +66,7 @@ fn target(app: &mut App, air: bool, x: f32) -> Entity {
                 can_be_crushed: def.can_be_crushed,
             },
             Team::Player(1),
-            Transform::from_xyz(x, if air { 1.5 } else { def.height }, 0.0),
+            Transform::from_xyz(x, if air { 1.5 } else { 0.0 }, 0.0),
             Selectable { radius: def.radius },
             Health::new(def.health),
             if air {

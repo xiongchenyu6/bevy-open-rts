@@ -3,8 +3,6 @@
 //!
 //! Pure move out of lib.rs (module-split Stage 3); see IMPLEMENTATION_PLAN.md.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

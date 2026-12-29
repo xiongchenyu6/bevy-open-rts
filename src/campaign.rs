@@ -6,8 +6,6 @@
 //! existing annihilation/headquarters evaluation decides defeat, and a small
 //! checker grants SurviveFor victories. Tier-3 design: docs/TIER3_DESIGN.md.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,8 +90,8 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 action: MissionAction::SpawnWave {
                     team_index: 1,
                     units: &[("HeavyMachinegunTrooper", 3)],
-                    at: (46.0, 10.0),
-                    attack_to: Some((10.0, 28.0)),
+                    at: (12.0, -19.0),
+                    attack_to: Some((-39.0, 18.0)),
                 },
             },
             MissionTrigger {
@@ -101,8 +99,8 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 action: MissionAction::SpawnWave {
                     team_index: 1,
                     units: &[("HeavyMachinegunTrooper", 3), ("FlameAssaultBuggy", 2)],
-                    at: (46.0, 46.0),
-                    attack_to: Some((10.0, 28.0)),
+                    at: (30.0, 12.0),
+                    attack_to: Some((-39.0, 18.0)),
                 },
             },
             MissionTrigger {
@@ -118,8 +116,8 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 action: MissionAction::SpawnWave {
                     team_index: 1,
                     units: &[("Tank", 2), ("HeavyMachinegunTrooper", 4)],
-                    at: (46.0, 28.0),
-                    attack_to: Some((10.0, 28.0)),
+                    at: (38.0, 8.0),
+                    attack_to: Some((-39.0, 18.0)),
                 },
             },
         ],
@@ -151,7 +149,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 action: MissionAction::SpawnWave {
                     team_index: 0,
                     units: &[("Tank", 2)],
-                    at: (10.0, 10.0),
+                    at: (-27.0, -27.0),
                     attack_to: None,
                 },
             },
@@ -191,7 +189,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 action: MissionAction::SpawnWave {
                     team_index: 0,
                     units: &[("Tank", 3), ("HeavyMachinegunTrooper", 4)],
-                    at: (4.0, 30.0),
+                    at: (-42.0, -12.0),
                     attack_to: None,
                 },
             },
@@ -224,8 +222,8 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 action: MissionAction::SpawnWave {
                     team_index: 1,
                     units: &[("HeavyMachinegunTrooper", 4)],
-                    at: (36.0, 30.0),
-                    attack_to: Some((12.0, 30.0)),
+                    at: (10.0, 0.0),
+                    attack_to: Some((-34.0, 1.0)),
                 },
             },
             MissionTrigger {
@@ -233,8 +231,8 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 action: MissionAction::SpawnWave {
                     team_index: 1,
                     units: &[("GrenadierTrooper", 3), ("FlameAssaultBuggy", 2)],
-                    at: (37.0, 20.0),
-                    attack_to: Some((12.0, 30.0)),
+                    at: (11.5, -22.0),
+                    attack_to: Some((-34.0, 1.0)),
                 },
             },
             MissionTrigger {
@@ -257,8 +255,8 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 action: MissionAction::SpawnWave {
                     team_index: 1,
                     units: &[("Tank", 2), ("HeavyMachinegunTrooper", 4)],
-                    at: (37.0, 40.0),
-                    attack_to: Some((12.0, 30.0)),
+                    at: (15.0, 19.0),
+                    attack_to: Some((-34.0, 1.0)),
                 },
             },
         ],
@@ -290,8 +288,8 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 action: MissionAction::SpawnWave {
                     team_index: 1,
                     units: &[("HeavyMachinegunTrooper", 4)],
-                    at: (10.0, 62.0),
-                    attack_to: Some((10.0, 10.0)),
+                    at: (-37.0, 37.0),
+                    attack_to: Some((-37.0, -37.0)),
                 },
             },
             MissionTrigger {
@@ -306,8 +304,8 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 action: MissionAction::SpawnWave {
                     team_index: 1,
                     units: &[("Tank", 2), ("FlameAssaultBuggy", 2)],
-                    at: (62.0, 10.0),
-                    attack_to: Some((10.0, 10.0)),
+                    at: (37.0, -37.0),
+                    attack_to: Some((-37.0, -37.0)),
                 },
             },
             MissionTrigger {
@@ -322,7 +320,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 action: MissionAction::SpawnWave {
                     team_index: 0,
                     units: &[("Tank", 3), ("GrenadierTrooper", 4)],
-                    at: (24.0, 10.0),
+                    at: (-30.0, -27.0),
                     attack_to: None,
                 },
             },
@@ -377,7 +375,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 action: MissionAction::SpawnWave {
                     team_index: 0,
                     units: &[("Tank", 2), ("HeavyMachinegunTrooper", 3)],
-                    at: (10.0, 6.0),
+                    at: (-46.0, -43.0),
                     attack_to: None,
                 },
             },
@@ -401,6 +399,11 @@ pub(crate) fn reset_mission_triggers(mut state: ResMut<MissionTriggerState>) {
     *state = MissionTriggerState::default();
 }
 
+/// Mission positions are metres from the centre of the map (x east, y south).
+fn battlefield_point(point: (f32, f32)) -> Vec3 {
+    Vec3::new(point.0, 0.0, point.1)
+}
+
 pub(crate) fn mission_by_index(index: usize) -> Option<&'static MissionDef> {
     CAMPAIGN_MISSIONS.get(index)
 }
@@ -411,7 +414,7 @@ pub(crate) fn match_settings_for_mission(mission: &MissionDef) -> Option<MatchSe
     let team_ids = vec![0usize, 1usize];
     let active_teams = vec![true, true];
     Some(MatchSetupSettings {
-        map_path: map.godot_path,
+        map_id: map.id,
         starting_resources: mission.starting_resources,
         visible_player: VisiblePlayer::per_player(Team::Player(0)),
         ai_difficulties: AiDifficultySettings {
@@ -440,7 +443,6 @@ pub(crate) fn run_mission_triggers(
     asset_server: Res<AssetServer>,
     active: Res<ActiveMission>,
     match_state: Res<MatchState>,
-    selected_map: Res<SelectedSkirmishMap>,
     mut state: ResMut<MissionTriggerState>,
     mut next_id: ResMut<NextSpawnId>,
     mut economies: ResMut<Economies>,
@@ -454,7 +456,6 @@ pub(crate) fn run_mission_triggers(
         state.fired = vec![false; mission.triggers.len()];
     }
     let clock = match_state.start_time_sec;
-    let map = selected_map.definition();
     for (index, trigger) in mission.triggers.iter().enumerate() {
         if state.fired[index] || clock < trigger.at_sec {
             continue;
@@ -470,8 +471,8 @@ pub(crate) fn run_mission_triggers(
                 at,
                 attack_to,
             } => {
-                let origin = map_local_to_world(map, at);
-                let attack_target = attack_to.map(|point| map_local_to_world(map, point));
+                let origin = battlefield_point(at);
+                let attack_target = attack_to.map(battlefield_point);
                 let mut slot = 0usize;
                 for (unit_id, count) in units {
                     let Some(def) = registry::entity(unit_id) else {
@@ -673,7 +674,7 @@ mod tests {
                 mission.map_id
             );
             let settings = match_settings_for_mission(mission).expect("settings must build");
-            let map = skirmish_map_by_path(settings.map_path).unwrap();
+            let map = skirmish_map(settings.map_id).unwrap();
             for slot in &settings.player_spawn_slots {
                 assert!(
                     *slot < map.spawn_points.len(),
@@ -700,7 +701,7 @@ mod tests {
     fn twin_front_places_the_main_force_in_the_far_corner_and_waves_on_both_flanks() {
         let mission = &CAMPAIGN_MISSIONS[4];
         let settings = match_settings_for_mission(mission).unwrap();
-        let map = skirmish_map_by_path(settings.map_path).unwrap();
+        let map = skirmish_map(settings.map_id).unwrap();
         let player = map_local_to_world(map, map.spawn_points[settings.player_spawn_slots[0]]);
         let enemy = map_local_to_world(map, map.spawn_points[settings.player_spawn_slots[1]]);
         assert!(map.spawn_points.iter().all(|point| {
@@ -713,7 +714,7 @@ mod tests {
             .filter_map(|trigger| match trigger.action {
                 MissionAction::SpawnWave {
                     team_index: 1, at, ..
-                } => Some(map_local_to_world(map, at)),
+                } => Some(battlefield_point(at)),
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -820,5 +821,52 @@ mod tests {
             MatchPhase::HumanVictory,
             "surviving the timer wins the mission"
         );
+    }
+
+    #[test]
+    fn every_wave_arrives_on_open_ground_and_can_march_to_its_target() {
+        let mut wrong = Vec::new();
+        for mission in CAMPAIGN_MISSIONS {
+            let map = skirmish_map(mission.map_id).unwrap();
+            let field = TerrainField::of(map);
+            let mut grid = NavGrid::default();
+            grid.rebuild_with_terrain(MapBounds::from_map(map), &[], &field);
+            for trigger in mission.triggers {
+                let MissionAction::SpawnWave {
+                    units,
+                    at,
+                    attack_to,
+                    ..
+                } = trigger.action
+                else {
+                    continue;
+                };
+                let origin = battlefield_point(at);
+                let on_foot = (units.iter())
+                    .flat_map(|(id, count)| (0..*count).map(|_| *id))
+                    .enumerate()
+                    .filter(|(_, id)| {
+                        registry::entity(id).unwrap().domain == registry::MoveDomain::Terrain
+                    });
+                for (slot, id) in on_foot {
+                    let start = origin + formation_offset(slot, 12);
+                    let ground = field.ground_at(start);
+                    if !ground.is_passable() {
+                        wrong.push(format!("{}: {id} at {start:.1} on {ground:?}", mission.id));
+                        continue;
+                    }
+                    let Some(target) = attack_to.map(battlefield_point) else {
+                        continue;
+                    };
+                    let end = grid
+                        .find_path(start, target)
+                        .and_then(|p| p.last().copied());
+                    if !end.is_some_and(|end| xz_distance(end, target) < 2.0) {
+                        wrong.push(format!("{}: no way {start:.1} to {target:.1}", mission.id));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }

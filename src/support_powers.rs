@@ -1,8 +1,6 @@
 //! Support powers (F1–F9): kinds/cooldowns, activation + targeting, the HUD
 //! panel with its buttons/tooltips, and the AI's power usage.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 #[cfg(test)]

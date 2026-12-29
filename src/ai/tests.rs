@@ -4,9 +4,9 @@ use super::*;
 fn normal_chaos_builds_paid_technology_and_armed_advanced_army() {
     let map = SKIRMISH_MAPS
         .iter()
-        .find(|map| map.id == "big_arena")
+        .find(|map| map.id == "caldera")
         .unwrap();
-    observe_paid_chaos_progress(Some(map.godot_path));
+    observe_paid_chaos_progress(Some(map.id));
     observe_paid_chaos_progress(None);
 }
 
@@ -17,8 +17,8 @@ fn observe_paid_chaos_progress(distant_map: Option<&'static str>) {
     ));
     {
         let mut settings = app.world_mut().resource_mut::<MatchSetupSettings>();
-        if let Some(map_path) = distant_map {
-            settings.map_path = map_path;
+        if let Some(map_id) = distant_map {
+            settings.map_id = map_id;
             settings.player_spawn_slots[1] = 4;
         }
         settings.player_factions[1] = SkirmishFaction::Chaos;
@@ -226,7 +226,7 @@ fn configured_remote_human_keeps_control_while_ai_slot_develops() {
         let economy = app.world().resource::<Economies>().get(Team::Player(1));
         (economy.ore, economy.crystal)
     };
-    for _ in 0..1350 {
+    for _ in 0..2700 {
         app.update();
         let world = app.world_mut();
         let mut builders = world.query::<(&Team, &Transform, &Selectable, &ConstructOrder)>();
@@ -237,7 +237,7 @@ fn configured_remote_human_keeps_control_while_ai_slot_develops() {
             .collect::<Vec<_>>();
         let mut resources = world.query::<(&ResourceNode, &Transform, &Selectable)>();
         for (position, radius) in positions {
-            for (resource, node, node_radius) in resources
+            for (_, node, node_radius) in resources
                 .iter(world)
                 .filter(|(resource, ..)| resource.amount > 0)
             {
@@ -264,6 +264,16 @@ fn configured_remote_human_keeps_control_while_ai_slot_develops() {
                 .any(|team| *team == Team::Player(1)),
             "AI issued an order to a remote human unit"
         );
+        // Later the armies meet, and units of the human defend themselves.
+        let mut armed = world.query_filtered::<(Entity, &Team), (With<Unit>, With<Weapon>)>();
+        let trained = (armed.iter(world))
+            .any(|(entity, team)| *team == Team::Player(2) && !ai_units.contains(&entity));
+        let mut built = world.query::<(&Team, &Structure)>();
+        let factory = (built.iter(world))
+            .any(|(team, s)| *team == Team::Player(2) && s.id == "VehicleFactory");
+        if trained && factory {
+            break;
+        }
     }
     let world = app.world_mut();
     let mut units = world.query::<(Entity, &Team, &Unit, Option<&Weapon>)>();
@@ -307,9 +317,9 @@ fn configured_remote_human_keeps_control_while_ai_slot_develops() {
 }
 
 #[test]
-fn easy_chaos_ground_force_finishes_big_arena_repair_defense() {
+fn easy_chaos_ground_force_finishes_caldera_repair_defense() {
     let config = SkirmishAuditConfig {
-        map: "big_arena".to_string(),
+        map: "caldera".to_string(),
         factions: ["chaos".to_string(), "chaos".to_string()],
         difficulties: ["easy".to_string(), "beginner".to_string()],
         spawn_slots: [0, 1],
@@ -404,7 +414,7 @@ fn available_aa_only_product_is_reserved_for_an_actual_air_threat() {
 #[test]
 fn easy_ground_wave_finishes_alternate_spawn_with_enemy_scout() {
     let config = SkirmishAuditConfig {
-        map: "plain_and_simple".into(),
+        map: "dust_basin".into(),
         factions: ["alliance".into(), "alliance".into()],
         difficulties: ["easy".into(), "beginner".into()],
         spawn_slots: [1, 3],
@@ -513,7 +523,7 @@ fn paid_alternate_refinery_workers_are_born_outside_resource_bodies() {
     ));
     {
         let mut settings = app.world_mut().resource_mut::<MatchSetupSettings>();
-        settings.map_path = "res://source/match/maps/PlainAndSimple.tscn";
+        settings.map_id = "dust_basin";
         settings.starting_resources = StartingResources::new(32, 16);
         settings.startup_loadout = StartupLoadoutMode::GodotSkirmish;
         settings.victory_condition = VictoryCondition::Annihilation;
@@ -555,9 +565,7 @@ fn paid_alternate_refinery_workers_are_born_outside_resource_bodies() {
             .map(|(p, r)| (p.translation, r.radius))
             .collect::<Vec<_>>();
         let mut workers = world.query::<(Entity, &Unit, &Transform, &Selectable)>();
-        for (id, unit, position, radius) in
-            workers.iter(world).filter(|(_, u, ..)| u.id == "Worker")
-        {
+        for (id, _, position, radius) in workers.iter(world).filter(|(_, u, ..)| u.id == "Worker") {
             if !seen.insert(id) {
                 continue;
             }

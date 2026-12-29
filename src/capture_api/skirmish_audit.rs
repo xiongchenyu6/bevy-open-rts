@@ -24,7 +24,7 @@ impl SkirmishAuditConfig {
     > {
         let map = SKIRMISH_MAPS
             .iter()
-            .find(|map| map.id == self.map || map.godot_path == self.map)
+            .find(|map| map.id == self.map)
             .ok_or_else(|| format!("unknown shipped map '{}'", self.map))?;
         if self.max_seconds == 0 || self.max_seconds > 3600 {
             return Err("simulation limit must be 1..3600 seconds".into());
@@ -62,7 +62,7 @@ pub fn run_skirmish_audit(config: &SkirmishAuditConfig) -> Result<serde_json::Va
     ));
     {
         let mut settings = app.world_mut().resource_mut::<MatchSetupSettings>();
-        settings.map_path = map.godot_path;
+        settings.map_id = map.id;
         settings.starting_resources = StartingResources::new(32, 16);
         settings.startup_loadout = StartupLoadoutMode::GodotSkirmish;
         settings.victory_condition = VictoryCondition::Annihilation;
@@ -256,7 +256,7 @@ pub fn run_skirmish_audit(config: &SkirmishAuditConfig) -> Result<serde_json::Va
                 "total":site.map(|s|s.total)})).collect::<Vec<_>>())
     };
     Ok(serde_json::json!({
-        "schema":1, "config":config, "resolved_map_id":map.id, "resolved_map_path":map.godot_path,
+        "schema":1, "config":config, "resolved_map_id":map.id, "resolved_map_path":map.id,
         "active_player_slots":[0,1], "starting_resources":{"ore":32,"crystal":16},
         "startup_loadout":"GodotSkirmish", "victory_condition":"Annihilation",
         "timestep_seconds":1.0/30.0, "updates":updates, "clock_seconds":clock,

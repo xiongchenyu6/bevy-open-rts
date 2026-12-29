@@ -12,7 +12,7 @@ fn construction_test_app() -> App {
         half_depth: 40.0,
     });
     app.insert_resource(VisiblePlayer::per_player(Team::Player(0)));
-    app.init_resource::<TerrainHeightField>()
+    app.init_resource::<TerrainField>()
         .init_resource::<NavGrid>()
         .init_resource::<TeamRelations>()
         .init_resource::<KillCredits>()
@@ -167,7 +167,7 @@ fn contact_selection_rejects_occupied_endpoints_and_unreachable_ring_cells() {
             half_depth: 40.0,
         },
         &obstacles,
-        &TerrainHeightField::default(),
+        &TerrainField::default(),
     );
     assert!(
         reachable_unit_contact_approach(
@@ -266,7 +266,7 @@ fn construction_waits_for_a_real_route_without_moving_or_advancing_work() {
                 half_depth: 40.0,
             },
             &obstacles,
-            &TerrainHeightField::default(),
+            &TerrainField::default(),
         );
     for _ in 0..240 {
         app.update();
@@ -323,7 +323,7 @@ fn allied_army_does_not_permanently_cut_off_an_open_construction_contact() {
             half_depth: 30.0,
         },
         &obstacles,
-        &TerrainHeightField::default(),
+        &TerrainField::default(),
     );
     let source_cell = grid.cell_of(source);
     assert!(!grid.is_blocked(source_cell.0, source_cell.1));

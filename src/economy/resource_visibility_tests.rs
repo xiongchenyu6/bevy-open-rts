@@ -19,12 +19,7 @@ type ResourceQuery<'w, 's> = Query<
 
 fn scene() -> (World, Vec2) {
     let mut world = World::new();
-    let transform = Transform::from_xyz(
-        0.0,
-        CAMERA_RTS_HEIGHT_MAX,
-        CAMERA_RTS_HEIGHT_MAX * CAMERA_RTS_ANGLE.tan(),
-    )
-    .looking_at(Vec3::ZERO, Vec3::Y);
+    let transform = Transform::from_xyz(0.0, 9.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y);
     let global = GlobalTransform::from(transform);
     let camera = Camera {
         computed: ComputedCameraValues {

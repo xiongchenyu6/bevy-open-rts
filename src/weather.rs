@@ -1,11 +1,11 @@
-//! Weather: a deterministic ambient cycle (clear ↔ overcast / rain /
-//! sandstorm) that cross-fades sun intensity, ambient light and distance fog,
-//! draws slanted rain streaks in the camera's view, and blows sand puffs
-//! across the field during storms. Purely visual — no gameplay effect — and
-//! fully deterministic (hash-scheduled), so replays and captures agree.
+//! Weather: a deterministic cycle of clear spells with one event between them. What a storm brings
+//! depends on the land: sand, rain, snow or ash. It changes nothing but the picture; its clock is
+//! part of saves and replays, so both show the same sky.
 
-use bevy::pbr::{DistanceFog, FogFalloff};
-use bevy::prelude::*;
+use bevy::{
+    camera::visibility::NoFrustumCulling, light::NotShadowCaster,
+    render::render_resource::AsBindGroup, shader::ShaderRef,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::*;
@@ -14,78 +14,12 @@ use crate::*;
 pub(crate) enum WeatherKind {
     Clear,
     Overcast,
-    Rain,
-    Sandstorm,
+    Storm,
 }
 
-/// Environment parameters for one weather kind.
-#[derive(Clone, Copy)]
-pub(crate) struct WeatherParams {
-    pub(crate) sun_lux: f32,
-    pub(crate) ambient: f32,
-    pub(crate) fog_density: f32,
-    pub(crate) fog_color: Color,
-    pub(crate) rain: f32,
-    pub(crate) dust: f32,
-}
-
-impl WeatherKind {
-    pub(crate) fn params(self) -> WeatherParams {
-        match self {
-            Self::Clear => WeatherParams {
-                sun_lux: 13_500.0,
-                ambient: 620.0,
-                fog_density: 0.0,
-                fog_color: Color::srgb(0.8, 0.7, 0.6),
-                rain: 0.0,
-                dust: 0.0,
-            },
-            Self::Overcast => WeatherParams {
-                sun_lux: 7_200.0,
-                ambient: 850.0,
-                fog_density: 0.004,
-                fog_color: Color::srgb(0.66, 0.66, 0.68),
-                rain: 0.0,
-                dust: 0.0,
-            },
-            Self::Rain => WeatherParams {
-                sun_lux: 5_400.0,
-                ambient: 750.0,
-                fog_density: 0.010,
-                fog_color: Color::srgb(0.55, 0.6, 0.66),
-                rain: 1.0,
-                dust: 0.0,
-            },
-            Self::Sandstorm => WeatherParams {
-                sun_lux: 7_000.0,
-                ambient: 850.0,
-                fog_density: 0.022,
-                fog_color: Color::srgb(0.8, 0.64, 0.47),
-                rain: 0.0,
-                dust: 1.0,
-            },
-        }
-    }
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
-fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    let (a, b) = (a.to_linear(), b.to_linear());
-    Color::linear_rgb(
-        lerp(a.red, b.red, t),
-        lerp(a.green, b.green, t),
-        lerp(a.blue, b.blue, t),
-    )
-}
-
-/// How long each weather phase lasts before the next roll, and how long the
-/// cross-fade between phases takes.
-const WEATHER_PHASE_MIN_SECONDS: f32 = 100.0;
-const WEATHER_PHASE_VARIANCE_SECONDS: f32 = 70.0;
-const WEATHER_FADE_SECONDS: f32 = 9.0;
+const PHASE_MIN_SECONDS: f32 = 100.0;
+const PHASE_VARIANCE_SECONDS: f32 = 70.0;
+const FADE_SECONDS: f32 = 9.0;
 
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct WeatherState {
@@ -103,7 +37,7 @@ impl Default for WeatherState {
             previous: WeatherKind::Clear,
             current: WeatherKind::Clear,
             blend: 1.0,
-            phase_remaining: WEATHER_PHASE_MIN_SECONDS,
+            phase_remaining: PHASE_MIN_SECONDS,
             step: 0,
         }
     }
@@ -115,268 +49,169 @@ pub(crate) fn reset_weather(mut weather: ResMut<WeatherState>) {
 
 impl WeatherState {
     pub(crate) fn is_valid(&self) -> bool {
-        self.blend.is_finite()
-            && (0.0..=1.0).contains(&self.blend)
-            && self.phase_remaining.is_finite()
-            && (0.0..=WEATHER_PHASE_MIN_SECONDS + WEATHER_PHASE_VARIANCE_SECONDS)
-                .contains(&self.phase_remaining)
+        (0.0..=1.0).contains(&self.blend)
+            && (0.0..=PHASE_MIN_SECONDS + PHASE_VARIANCE_SECONDS).contains(&self.phase_remaining)
     }
-    /// The blended environment parameters for this frame.
-    pub(crate) fn blended(&self) -> WeatherParams {
-        let (a, b, t) = (
-            self.previous.params(),
-            self.current.params(),
-            self.blend.clamp(0.0, 1.0),
-        );
-        WeatherParams {
-            sun_lux: lerp(a.sun_lux, b.sun_lux, t),
-            ambient: lerp(a.ambient, b.ambient, t),
-            fog_density: lerp(a.fog_density, b.fog_density, t),
-            fog_color: lerp_color(a.fog_color, b.fog_color, t),
-            rain: lerp(a.rain, b.rain, t),
-            dust: lerp(a.dust, b.dust, t),
-        }
+
+    /// How much of `kind` is in the sky now, 0..1.
+    pub(crate) fn amount(&self, kind: WeatherKind) -> f32 {
+        let share = |of: WeatherKind, weight: f32| if of == kind { weight } else { 0.0 };
+        share(self.current, self.blend) + share(self.previous, 1.0 - self.blend)
     }
 }
 
-fn weather_hash01(step: u32, salt: u32) -> f32 {
-    let mut h = (step as u64)
-        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-        .wrapping_add(salt as u64)
-        .wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    h ^= h >> 31;
-    ((h & 0xffff) as f32) / 65_535.0
-}
-
-/// Advances the phase clock and rolls the next weather. The cycle alternates
-/// clear spells with one weather event (overcast / rain / sandstorm), so the
-/// battlefield never sits in permanent soup.
+/// Advances the clock and picks what comes next.
 pub(crate) fn tick_weather(time: Res<Time>, mut weather: ResMut<WeatherState>) {
     let dt = time.delta_secs();
-    if weather.blend < 1.0 {
-        weather.blend = (weather.blend + dt / WEATHER_FADE_SECONDS).min(1.0);
-    }
+    weather.blend = (weather.blend + dt / FADE_SECONDS).min(1.0);
     weather.phase_remaining -= dt;
     if weather.phase_remaining > 0.0 {
         return;
     }
     weather.step = weather.step.wrapping_add(1);
-    let step = weather.step;
+    let own = |salt: i32| hash01(weather.step as i32, salt, 0x3ea7);
+    let next = match weather.current {
+        WeatherKind::Clear if own(7) < 0.4 => WeatherKind::Overcast,
+        WeatherKind::Clear => WeatherKind::Storm,
+        _ => WeatherKind::Clear,
+    };
+    let lasts = PHASE_MIN_SECONDS + own(13) * PHASE_VARIANCE_SECONDS;
     weather.previous = weather.current;
-    weather.current = if weather.current != WeatherKind::Clear {
-        WeatherKind::Clear
-    } else {
-        match (weather_hash01(step, 7) * 3.0) as u32 {
-            0 => WeatherKind::Overcast,
-            1 => WeatherKind::Rain,
-            _ => WeatherKind::Sandstorm,
-        }
-    };
+    weather.current = next;
     weather.blend = 0.0;
-    weather.phase_remaining =
-        WEATHER_PHASE_MIN_SECONDS + weather_hash01(step, 13) * WEATHER_PHASE_VARIANCE_SECONDS;
+    weather.phase_remaining = lasts;
 }
 
-/// Pushes the blended weather into the sun, ambient light and camera fog.
-pub(crate) fn apply_weather_environment(
-    mut commands: Commands,
-    weather: Res<WeatherState>,
-    mut ambient: ResMut<GlobalAmbientLight>,
-    mut suns: Query<&mut DirectionalLight>,
-    mut cameras: Query<(Entity, Option<&mut DistanceFog>), With<MainCamera>>,
-) {
-    let params = weather.blended();
-    for mut sun in &mut suns {
-        sun.illuminance = params.sun_lux;
-    }
-    ambient.brightness = params.ambient;
-    for (camera, fog) in &mut cameras {
-        match fog {
-            Some(mut fog) => {
-                fog.color = params.fog_color;
-                fog.falloff = FogFalloff::Exponential {
-                    density: params.fog_density,
-                };
-            }
-            None => {
-                commands.entity(camera).try_insert(DistanceFog {
-                    color: params.fog_color,
-                    directional_light_color: Color::NONE,
-                    directional_light_exponent: 8.0,
-                    falloff: FogFalloff::Exponential {
-                        density: params.fog_density,
-                    },
-                    ..default()
-                });
-            }
-        }
-    }
+/// Everything that falls or blows during a storm: one mesh whose vertices are moved by the shader.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub(crate) struct SkyfallMaterial {
+    /// What falls (0 sand, 1 rain, 2 snow, 3 ash) and how much of it.
+    #[uniform(0)]
+    fall: Vec4,
 }
 
-/// Slanted rain streaks inside the camera's view, deterministic per index so
-/// the sheet of rain is stable frame-to-frame.
-pub(crate) fn draw_rain(
-    weather: Res<WeatherState>,
-    time: Res<Time>,
-    cameras: Query<&GlobalTransform, With<MainCamera>>,
-    mut gizmos: Gizmos,
-) {
-    let strength = weather.blended().rain;
-    if strength <= 0.01 {
-        return;
+impl Material for SkyfallMaterial {
+    fn vertex_shader() -> ShaderRef {
+        "shaders/skyfall.wgsl".into()
     }
-    let Ok(camera) = cameras.single() else {
-        return;
-    };
-    // Center the sheet on the ground point the camera looks at.
-    let forward = camera.forward();
-    let center =
-        camera.translation() + forward * (camera.translation().y / forward.y.abs().max(0.1));
-    let t = time.elapsed_secs();
-    let streaks = (220.0 * strength) as u32;
-    let slant = Vec3::new(0.16, -1.0, 0.1).normalize();
-    for index in 0..streaks {
-        let hx = weather_hash01(index, 101);
-        let hz = weather_hash01(index, 202);
-        let hp = weather_hash01(index, 303);
-        // Cover the whole visible ground: the isometric view shows more world
-        // toward the camera (+z of the look point), and tall streaks read
-        // up-screen, so bias the sheet down-screen and keep tops low.
-        let x = center.x + (hx - 0.5) * 34.0;
-        let z = center.z + (hz - 0.28) * 26.0;
-        // Each streak falls from ~6m and wraps around.
-        let fall = ((t * 8.0 + hp * 6.0) % 6.0) / 6.0;
-        let top = Vec3::new(x, 6.0 * (1.0 - fall), z);
-        gizmos.line(
-            top,
-            top + slant * 0.8,
-            Color::srgba(0.7, 0.78, 0.9, 0.30 * strength),
-        );
+
+    fn fragment_shader() -> ShaderRef {
+        "shaders/skyfall.wgsl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn specialize(
+        _: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        Ok(())
     }
 }
 
-/// A wind-blown sand puff during sandstorms.
 #[derive(Component)]
-pub(crate) struct DustPuff {
-    pub(crate) age: f32,
-    pub(crate) ttl: f32,
-    pub(crate) velocity: Vec3,
-    pub(crate) material: Handle<StandardMaterial>,
+struct Skyfall;
+
+const DROPS: usize = 2600;
+
+/// Quads with a random place in a unit box, three more random numbers, and their corners.
+fn drops() -> Mesh {
+    let mut places = Vec::with_capacity(DROPS * 4);
+    let mut numbers = Vec::with_capacity(DROPS * 4);
+    let mut corners = Vec::with_capacity(DROPS * 4);
+    let mut indices = Vec::with_capacity(DROPS * 6);
+    for i in 0..DROPS {
+        let own = |k: i32| hash01(i as i32, k, 0x71fa);
+        let first = places.len() as u32;
+        for corner in [[-1.0f32, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
+            places.push([own(1), own(2), own(3)]);
+            numbers.push([own(4), own(5), own(6)]);
+            corners.push(corner);
+        }
+        indices.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
+    }
+    Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, places)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, numbers)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, corners)
+    .with_inserted_indices(bevy::mesh::Indices::U32(indices))
 }
 
-pub(crate) fn emit_dust_puffs(
+fn prepare_skyfall(
     mut commands: Commands,
-    weather: Res<WeatherState>,
-    time: Res<Time>,
-    meshes: Option<ResMut<Assets<Mesh>>>,
-    materials: Option<ResMut<Assets<StandardMaterial>>>,
-    mut puff_mesh: Local<Option<Handle<Mesh>>>,
-    mut next_emit: Local<f32>,
-    mut emit_step: Local<u32>,
-    cameras: Query<&GlobalTransform, With<MainCamera>>,
+    field: Res<TerrainField>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<SkyfallMaterial>>,
 ) {
-    let dust = weather.blended().dust;
-    if dust <= 0.05 {
+    if field.is_empty() {
         return;
     }
-    let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
-        return;
+    let kind = match field.spec().biome {
+        Biome::Desert => 0.0,
+        Biome::Highland => 1.0,
+        Biome::Snow => 2.0,
+        Biome::Ash => 3.0,
     };
-    let Ok(camera) = cameras.single() else {
-        return;
-    };
-    *next_emit -= time.delta_secs();
-    if *next_emit > 0.0 {
-        return;
-    }
-    *next_emit = 0.10 / dust.max(0.1);
-    *emit_step = emit_step.wrapping_add(1);
-    let step = *emit_step;
-    let forward = camera.forward();
-    let center =
-        camera.translation() + forward * (camera.translation().y / forward.y.abs().max(0.1));
-    let spawn = center
-        + Vec3::new(
-            -20.0 + weather_hash01(step, 11) * 6.0,
-            0.4 + weather_hash01(step, 23) * 1.8,
-            (weather_hash01(step, 37) - 0.5) * 26.0,
-        );
-    let mesh = puff_mesh
-        .get_or_insert_with(|| meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap()))
-        .clone();
-    let material = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.8, 0.66, 0.48, 0.16 * dust),
-        alpha_mode: AlphaMode::Blend,
-        unlit: true,
-        ..default()
-    });
     commands.spawn((
-        Name::new("Dust puff"),
-        bevy::light::NotShadowCaster,
-        Mesh3d(mesh),
-        MeshMaterial3d(material.clone()),
-        Transform::from_translation(spawn).with_scale(Vec3::splat(0.5)),
-        DustPuff {
-            age: 0.0,
-            ttl: 2.4,
-            velocity: Vec3::new(9.0 + weather_hash01(step, 41) * 4.0, 0.1, 1.2),
-            material,
-        },
+        Name::new("Skyfall"),
+        Skyfall,
+        Mesh3d(meshes.add(drops())),
+        MeshMaterial3d(materials.add(SkyfallMaterial {
+            fall: Vec4::new(kind, 0.0, 0.0, 0.0),
+        })),
+        Visibility::Hidden,
+        NoFrustumCulling,
+        NotShadowCaster,
         MatchScopedEntity,
     ));
 }
 
-pub(crate) fn update_dust_puffs(
-    mut commands: Commands,
-    time: Res<Time>,
-    materials: Option<ResMut<Assets<StandardMaterial>>>,
-    mut puffs: Query<(Entity, &mut DustPuff, &mut Transform)>,
+fn drive_skyfall(
+    weather: Res<WeatherState>,
+    mut sheets: Query<(&MeshMaterial3d<SkyfallMaterial>, &mut Visibility), With<Skyfall>>,
+    mut materials: ResMut<Assets<SkyfallMaterial>>,
 ) {
-    let Some(mut materials) = materials else {
-        return;
-    };
-    let dt = time.delta_secs();
-    for (entity, mut puff, mut transform) in &mut puffs {
-        puff.age += dt;
-        let life = (puff.age / puff.ttl).clamp(0.0, 1.0);
-        if life >= 1.0 {
-            materials.remove(&puff.material);
-            commands.entity(entity).try_despawn();
-            continue;
-        }
-        let velocity = puff.velocity;
-        transform.translation += velocity * dt;
-        transform.scale = Vec3::splat(0.5 + life * 1.1);
-        if let Some(mut material) = materials.get_mut(&puff.material) {
-            let fade = if life < 0.2 {
-                life / 0.2
-            } else {
-                1.0 - (life - 0.2) / 0.8
-            };
-            material.base_color.set_alpha(0.16 * fade);
+    let storm = weather.amount(WeatherKind::Storm);
+    for (material, mut visibility) in &mut sheets {
+        let shown = if storm > 0.01 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        visibility.set_if_neq(shown);
+        if materials.get(material).is_some_and(|m| m.fall.y != storm)
+            && let Some(mut material) = materials.get_mut(material)
+        {
+            material.fall.y = storm;
         }
     }
 }
 
-/// The live terrain material, kept so rain can wet the ground.
-#[derive(Resource)]
-pub(crate) struct TerrainMaterialHandle(pub(crate) Handle<StandardMaterial>);
+pub(crate) struct WeatherPlugin;
 
-/// Rain slicks the ground: roughness drops (specular sheen) and the sand
-/// darkens while wet, easing back as the shower passes.
-pub(crate) fn wet_ground_with_rain(
-    weather: Res<WeatherState>,
-    terrain: Option<Res<TerrainMaterialHandle>>,
-    materials: Option<ResMut<Assets<StandardMaterial>>>,
-) {
-    let (Some(terrain), Some(mut materials)) = (terrain, materials) else {
-        return;
-    };
-    let Some(mut material) = materials.get_mut(&terrain.0) else {
-        return;
-    };
-    let wet = weather.blended().rain;
-    material.perceptual_roughness = 0.95 - wet * 0.55;
-    let darken = 1.0 - wet * 0.18;
-    material.base_color = Color::srgb(0.82 * darken, 0.6 * darken, 0.5 * darken);
+impl Plugin for WeatherPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(MaterialPlugin::<SkyfallMaterial>::default())
+            .add_systems(
+                PreUpdate,
+                prepare_skyfall.run_if(resource_changed::<TerrainField>),
+            )
+            .add_systems(Update, drive_skyfall);
+    }
 }

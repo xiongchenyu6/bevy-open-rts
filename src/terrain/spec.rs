@@ -1,0 +1,337 @@
+//! What a battlefield is made of. A map is authored as a few shapes (high ground, ramps, water,
+//! rocks, woods, roads) around its centre; [`TerrainSpec::sample`] turns them into height and
+//! surface at any point. The simulation grid, the ground mesh, the minimap and the props all call
+//! that one function.
+
+use bevy::math::{Mat2, Vec2, vec2};
+
+/// Height of one level of high ground, in metres.
+pub(crate) const LEVEL_HEIGHT: f32 = 2.4;
+/// The water surface lies a little below the plain.
+pub(crate) const WATER_LEVEL: f32 = -0.28;
+/// Beds lower than this are too deep to wade.
+pub(crate) const WADE_HEIGHT: f32 = -0.62;
+const BED_HEIGHT: f32 = -1.7;
+const FORD_HEIGHT: f32 = -0.42;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum Biome {
+    #[default]
+    Desert,
+    Highland,
+    Snow,
+    Ash,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Shape {
+    Disc(Vec2, f32),
+    /// Centre, half size, direction of the first half size.
+    Slab(Vec2, Vec2, Vec2),
+    /// A polyline with a half width.
+    Path(Vec<Vec2>, f32),
+    Poly(Vec<Vec2>),
+}
+
+pub(crate) fn disc(x: f32, y: f32, radius: f32) -> Shape {
+    Shape::Disc(vec2(x, y), radius)
+}
+
+pub(crate) fn slab(x: f32, y: f32, half_x: f32, half_y: f32) -> Shape {
+    Shape::Slab(vec2(x, y), vec2(half_x, half_y), Vec2::X)
+}
+
+pub(crate) fn path(half_width: f32, points: &[(f32, f32)]) -> Shape {
+    Shape::Path(points.iter().map(|&p| p.into()).collect(), half_width)
+}
+
+pub(crate) fn poly(points: &[(f32, f32)]) -> Shape {
+    Shape::Poly(points.iter().map(|&p| p.into()).collect())
+}
+
+fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
+impl Shape {
+    /// Signed distance to the outline, negative inside.
+    pub(crate) fn distance(&self, p: Vec2) -> f32 {
+        match self {
+            Shape::Disc(centre, radius) => p.distance(*centre) - radius,
+            Shape::Slab(centre, half, axis) => {
+                let d = p - *centre;
+                let q = vec2(d.dot(*axis).abs(), d.dot(axis.perp()).abs()) - *half;
+                q.max(Vec2::ZERO).length() + q.max_element().min(0.0)
+            }
+            Shape::Path(points, half_width) => {
+                points
+                    .windows(2)
+                    .map(|s| segment_distance(p, s[0], s[1]))
+                    .fold(f32::INFINITY, f32::min)
+                    - half_width
+            }
+            Shape::Poly(points) => {
+                let mut nearest = f32::INFINITY;
+                let mut inside = false;
+                for i in 0..points.len() {
+                    let (a, b) = (points[i], points[(i + 1) % points.len()]);
+                    nearest = nearest.min(segment_distance(p, a, b));
+                    if (a.y > p.y) != (b.y > p.y)
+                        && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x
+                    {
+                        inside = !inside;
+                    }
+                }
+                if inside { -nearest } else { nearest }
+            }
+        }
+    }
+
+    fn turned(&self, m: Mat2) -> Shape {
+        let all = |points: &[Vec2]| points.iter().map(|&p| m * p).collect();
+        match self {
+            Shape::Disc(centre, radius) => Shape::Disc(m * *centre, *radius),
+            Shape::Slab(centre, half, axis) => Shape::Slab(m * *centre, *half, m * *axis),
+            Shape::Path(points, half_width) => Shape::Path(all(points), *half_width),
+            Shape::Poly(points) => Shape::Poly(all(points)),
+        }
+    }
+}
+
+/// A slope from the lower ground at `low` up one level to `high`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ramp {
+    pub(crate) low: Vec2,
+    pub(crate) high: Vec2,
+    pub(crate) half_width: f32,
+    /// The level at the lower end.
+    pub(crate) from: u8,
+}
+
+pub(crate) fn ramp(low: (f32, f32), high: (f32, f32), half_width: f32, from: u8) -> Ramp {
+    Ramp {
+        low: low.into(),
+        high: high.into(),
+        half_width,
+        from,
+    }
+}
+
+/// How the authored part of a map repeats around the centre, so that all players get the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Symmetry {
+    HalfTurn,
+    QuarterTurns,
+    Mirrored,
+}
+
+impl Symmetry {
+    pub(crate) fn copies(self) -> Vec<Mat2> {
+        let mirror = Mat2::from_diagonal(vec2(-1.0, 1.0));
+        match self {
+            Symmetry::HalfTurn => vec![Mat2::IDENTITY, -Mat2::IDENTITY],
+            Symmetry::QuarterTurns => (0..4)
+                .map(|i| match i {
+                    0 => Mat2::IDENTITY,
+                    1 => Mat2::from_cols(Vec2::Y, -Vec2::X),
+                    2 => -Mat2::IDENTITY,
+                    _ => Mat2::from_cols(-Vec2::Y, Vec2::X),
+                })
+                .collect(),
+            Symmetry::Mirrored => vec![Mat2::IDENTITY, mirror],
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TerrainSpec {
+    pub(crate) biome: Biome,
+    pub(crate) seed: u32,
+    /// Half of the playable rectangle.
+    pub(crate) half: Vec2,
+    /// High ground with its level.
+    pub(crate) high: Vec<(u8, Shape)>,
+    pub(crate) ramps: Vec<Ramp>,
+    pub(crate) water: Vec<Shape>,
+    /// Lanes from bank to bank where the water can be waded through.
+    pub(crate) fords: Vec<Shape>,
+    pub(crate) rocks: Vec<Shape>,
+    pub(crate) woods: Vec<Shape>,
+    pub(crate) roads: Vec<Shape>,
+}
+
+/// The ground at one point.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Sample {
+    pub(crate) height: f32,
+    /// Distance into the rock field / wood, negative inside.
+    pub(crate) rock: f32,
+    pub(crate) wood: f32,
+    /// 0..1: worn track.
+    pub(crate) road: f32,
+    /// Metres from the edge of the track towards its middle.
+    pub(crate) lane: f32,
+    /// 0..1: on a ramp.
+    pub(crate) ramp: f32,
+}
+
+impl TerrainSpec {
+    /// Repeats the authored shapes by the symmetry of the map.
+    pub(crate) fn repeated(mut self, symmetry: Symmetry) -> Self {
+        let copies = symmetry.copies();
+        let all = |shapes: &[Shape]| -> Vec<Shape> {
+            copies
+                .iter()
+                .flat_map(|m| shapes.iter().map(|s| s.turned(*m)))
+                .collect()
+        };
+        self.water = all(&self.water);
+        self.fords = all(&self.fords);
+        self.rocks = all(&self.rocks);
+        self.woods = all(&self.woods);
+        self.roads = all(&self.roads);
+        self.high = copies
+            .iter()
+            .flat_map(|m| self.high.iter().map(|(level, s)| (*level, s.turned(*m))))
+            .collect();
+        self.high.sort_by_key(|(level, _)| *level);
+        self.ramps = copies
+            .iter()
+            .flat_map(|m| {
+                self.ramps.iter().map(|r| Ramp {
+                    low: *m * r.low,
+                    high: *m * r.high,
+                    ..*r
+                })
+            })
+            .collect();
+        self
+    }
+
+    /// Distance to the edge of the playable rectangle, positive outside.
+    pub(crate) fn outside(&self, p: Vec2) -> f32 {
+        let q = p.abs() - self.half;
+        q.max(Vec2::ZERO).length() + q.max_element().min(0.0)
+    }
+
+    pub(crate) fn sample(&self, p: Vec2) -> Sample {
+        let seed = self.seed;
+        // Outlines wander a little, so that drawn straight lines become natural edges.
+        let wander = noise(p / 6.5, seed) * 0.9 + noise(p / 2.3, seed ^ 7) * 0.4;
+        let nearest = |shapes: &[Shape], amount: f32| {
+            shapes
+                .iter()
+                .map(|s| s.distance(p))
+                .fold(f32::INFINITY, f32::min)
+                + wander * amount
+        };
+
+        let mut height = 0.0f32;
+        let cliff = 1.05 + 0.35 * noise(p / 4.0, seed ^ 3);
+        for (level, shape) in &self.high {
+            let inside = smooth(0.5 - (shape.distance(p) + wander) / cliff);
+            height += (*level as f32 * LEVEL_HEIGHT - height) * inside;
+        }
+
+        let mut on_ramp = 0.0f32;
+        for r in &self.ramps {
+            let axis = r.high - r.low;
+            let length = axis.length();
+            let axis = axis / length;
+            let d = p - r.low;
+            let (along, across) = (d.dot(axis), d.dot(axis.perp()).abs());
+            if across > r.half_width + 1.0 || along < -1.0 || along > length + 1.0 {
+                continue;
+            }
+            let ends = smooth(along + 1.0) * smooth(length + 1.0 - along);
+            let on = smooth((r.half_width - across) / 0.9 + 0.5) * ends;
+            let slope = (r.from as f32
+                + smoothstep(0.0, 1.0, along / length) * 0.35
+                + (along / length).clamp(0.0, 1.0) * 0.65)
+                * LEVEL_HEIGHT;
+            height += (slope - height) * on;
+            on_ramp = on_ramp.max(on);
+        }
+
+        // Gentle swell of open ground.
+        height += noise(p / 9.0, seed ^ 11) * 0.14 + noise(p / 3.4, seed ^ 13) * 0.05;
+
+        if !self.water.is_empty() {
+            let shore = nearest(&self.water, 0.8);
+            if shore < 1.5 {
+                let into = smooth((1.2 - shore) / 3.4);
+                height += (BED_HEIGHT - height) * into;
+                let ford = nearest(&self.fords, 0.4);
+                let on = smooth(0.5 - ford / 1.6);
+                height = height.max(FORD_HEIGHT * on + BED_HEIGHT * (1.0 - on));
+            }
+        }
+
+        let outside = self.outside(p);
+        if outside > -1.0 {
+            // Impassable hills frame the map; they stay low towards the camera.
+            let near = smoothstep(self.half.y - 6.0, self.half.y + 1.0, p.y);
+            let hills = 2.6
+                + noise(p / 7.0, seed ^ 17) * 1.5
+                + noise(p / 19.0, seed ^ 19) * 2.0
+                + outside.max(0.0) * 0.12;
+            let rise = smooth((outside - 0.1) / 1.6);
+            height += (hills.max(0.9) * (1.0 - 0.55 * near) - height).max(0.0) * rise;
+        }
+
+        let track = nearest(&self.roads, 0.9);
+        Sample {
+            height,
+            rock: nearest(&self.rocks, 1.0),
+            wood: nearest(&self.woods, 1.0),
+            road: smooth(0.5 - track / 1.8),
+            lane: -track,
+            ramp: on_ramp,
+        }
+    }
+}
+
+pub(crate) fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+pub(crate) fn smoothstep(from: f32, to: f32, value: f32) -> f32 {
+    smooth((value - from) / (to - from))
+}
+
+pub(crate) fn hash(x: i32, y: i32, seed: u32) -> u32 {
+    let mut h = (x as u32)
+        .wrapping_mul(0x9E37_79B1)
+        .wrapping_add((y as u32).wrapping_mul(0x85EB_CA77))
+        .wrapping_add(seed.wrapping_mul(0xC2B2_AE3D));
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+    h ^ (h >> 15)
+}
+
+/// A number in 0..1 that depends only on its arguments.
+pub(crate) fn hash01(x: i32, y: i32, seed: u32) -> f32 {
+    (hash(x, y, seed) >> 8) as f32 / 16_777_216.0
+}
+
+/// Gradient noise, about -1..1.
+pub(crate) fn noise(p: Vec2, seed: u32) -> f32 {
+    let cell = p.floor();
+    let f = p - cell;
+    let (x, y) = (cell.x as i32, cell.y as i32);
+    let corner = |dx: i32, dy: i32| {
+        let h = hash(x + dx, y + dy, seed);
+        let g = vec2(
+            (h & 0xffff) as f32 / 32_767.5 - 1.0,
+            (h >> 16) as f32 / 32_767.5 - 1.0,
+        );
+        g.dot(f - vec2(dx as f32, dy as f32))
+    };
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let top = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * u.x;
+    let bottom = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * u.x;
+    (top + (bottom - top) * u.y) * 1.25
+}

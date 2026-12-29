@@ -1,6 +1,5 @@
 //! Retain valid harvest approaches and reuse bounded contact routing when blocked.
 use crate::*;
-use bevy::prelude::*;
 
 pub(super) fn update_harvest_contact_route(
     commands: &mut Commands,

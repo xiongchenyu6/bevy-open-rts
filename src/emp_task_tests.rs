@@ -13,6 +13,7 @@ fn app() -> App {
     for _ in 0..8 {
         app.update();
     }
+    clear_open_ground(&mut app);
     app
 }
 

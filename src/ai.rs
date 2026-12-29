@@ -3,8 +3,6 @@
 //!
 //! Pure move out of lib.rs (module split); see IMPLEMENTATION_PLAN.md.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 pub(crate) const AI_SUPPLY_CRATE_COLLECTION_LIMIT: usize = 2;
@@ -353,7 +351,7 @@ impl Default for AiDifficultySettings {
 
 #[derive(SystemParam)]
 pub(crate) struct AiDirectorResources<'w> {
-    pub(crate) terrain: Res<'w, TerrainHeightField>,
+    pub(crate) terrain: Res<'w, TerrainField>,
     pub(crate) map_bounds: Res<'w, MapBounds>,
     pub(crate) economies: ResMut<'w, Economies>,
     pub(crate) next_id: ResMut<'w, NextSpawnId>,
@@ -1354,7 +1352,7 @@ pub(crate) fn ai_structure_build_position(
     seed: u32,
     targets: &Query<(Entity, &Team, &Transform), With<Health>>,
     bounds: MapBounds,
-    terrain: &TerrainHeightField,
+    terrain: &TerrainField,
     occupied: &[(Vec3, f32)],
 ) -> Option<Vec3> {
     // The same bounded picks must fit actual footprints as well as terrain.
@@ -1389,7 +1387,7 @@ pub(crate) fn ai_structure_build_position(
                 bounds,
             ),
         };
-        let terrain_clear = terrain_site_is_buildable(terrain, candidate, radius);
+        let terrain_clear = terrain.is_buildable(candidate, radius);
         let physical_clear =
             terrain_clear.then(|| is_spawn_position_free(candidate, radius, occupied, bounds));
         if physical_clear == Some(true) {

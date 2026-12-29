@@ -12,8 +12,6 @@
 //! shield ("裂隙护盾") that absorbs damage before health and refills a few
 //! seconds after last being hit. Replaces the old flat 10% damage reduction.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 pub(crate) const CHAOS_SHIELD_HEALTH_RATIO: f32 = 0.45;

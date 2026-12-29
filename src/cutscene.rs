@@ -3,8 +3,6 @@
 //! title, a typewriter briefing and a "click to continue" hint. The sim clock
 //! is held at zero while the panel is up and released on dismissal.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 /// Root of the live cutscene overlay.

@@ -13,11 +13,11 @@ fn full_schedule() -> App {
             .player_controllers
             .fill(SkirmishPlayerController::Human);
         setup.player_factions.fill(SkirmishFaction::Alliance);
-        setup.map_path = SKIRMISH_MAPS
+        setup.map_id = SKIRMISH_MAPS
             .iter()
             .find(|m| m.id == "crossfire")
             .unwrap()
-            .godot_path;
+            .id;
     }
     app.world_mut()
         .resource_mut::<NextState<AppScreen>>()
@@ -34,7 +34,7 @@ fn full_schedule() -> App {
     for e in own_units {
         app.world_mut().despawn(e);
     }
-    assert_eq!(app.world().resource::<MapBounds>().half_width, 32.0);
+    clear_open_ground(&mut app);
     assert_eq!(
         app.world().resource::<MatchState>().phase,
         MatchPhase::Running
@@ -331,7 +331,7 @@ fn held_clear_goal_aa_keeps_position_under_incoming_actual_move_in_full_schedule
     }
     assert!(
         !app.world()
-            .resource::<TerrainHeightField>()
+            .resource::<TerrainField>()
             .step_blocked(goal, goal)
     );
     // Real order application helper; no actor transform writes after fixture setup.

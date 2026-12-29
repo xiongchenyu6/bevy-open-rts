@@ -12,11 +12,11 @@ fn measured_app(endpoint: &str) -> (App, std::collections::BTreeMap<u64, Entity>
             .player_controllers
             .fill(SkirmishPlayerController::Human);
         setup.player_factions.fill(SkirmishFaction::Alliance);
-        setup.map_path = SKIRMISH_MAPS
+        setup.map_id = SKIRMISH_MAPS
             .iter()
-            .find(|map| map.id == "plain_and_simple")
+            .find(|map| map.id == "dust_basin")
             .unwrap()
-            .godot_path;
+            .id;
     }
     app.world_mut()
         .resource_mut::<NextState<AppScreen>>()
@@ -32,9 +32,12 @@ fn measured_app(endpoint: &str) -> (App, std::collections::BTreeMap<u64, Entity>
     for entity in entities {
         app.world_mut().despawn(entity);
     }
-    *app.world_mut().resource_mut::<TerrainHeightField>() = TerrainHeightField::default();
-    assert_eq!(app.world().resource::<MapBounds>().half_width, 25.0);
-    assert_eq!(app.world().resource::<MapBounds>().half_depth, 25.0);
+    // The recording brings its own obstacles; it was taken on flat ground of this size.
+    app.insert_resource(TerrainField::default());
+    app.insert_resource(MapBounds {
+        half_width: 25.0,
+        half_depth: 25.0,
+    });
     let rows: Vec<(
         u64,
         String,
@@ -124,7 +127,7 @@ fn measured_resource_pursuit_tank_progresses_without_entering_any_static_body() 
         );
         assert!(
             !app.world()
-                .resource::<TerrainHeightField>()
+                .resource::<TerrainField>()
                 .step_blocked(previous, p)
         );
         assert!(
@@ -162,7 +165,7 @@ fn physical_reroute_cannot_escape_an_existing_resource_body_overlap() {
             Vec3::X * 4.0,
             0.6,
             &obstacles,
-            &TerrainHeightField::default(),
+            &TerrainField::default(),
             MapBounds::from_size((10.0, 10.0))
         )
         .is_none()
@@ -184,7 +187,7 @@ fn physical_reroute_cannot_cross_a_solid_wall_or_leave_map_bounds() {
             Vec3::new(4.0, 0.0, 0.0),
             0.9,
             &obstacles,
-            &TerrainHeightField::default(),
+            &TerrainField::default(),
             MapBounds::from_size((10.0, 10.0))
         )
         .is_none()
@@ -193,19 +196,11 @@ fn physical_reroute_cannot_cross_a_solid_wall_or_leave_map_bounds() {
 
 #[test]
 fn physical_reroute_cannot_cross_a_real_cliff_without_a_ramp() {
-    const PLATEAUS: &[TerrainPlateauSpec] = &[TerrainPlateauSpec {
-        min: (10.0, 0.0),
-        max: (20.0, 20.0),
-        level: 1,
-    }];
-    let map = SkirmishMapDef {
-        size: (20.0, 20.0),
-        terrain_plateaus: PLATEAUS,
-        terrain_ramps: EMPTY_TERRAIN_RAMPS,
-        ..SKIRMISH_MAPS[0]
-    };
-    let mut terrain = TerrainHeightField::default();
-    terrain.rebuild(&map);
+    let terrain = TerrainField::new(Box::leak(Box::new(TerrainSpec {
+        half: Vec2::splat(10.0),
+        high: vec![(1, slab(5.0, 0.0, 5.0, 12.0))],
+        ..default()
+    })));
     assert!(
         physical_movement_path(
             Vec3::new(-4.0, 0.05, 0.0),
@@ -213,14 +208,14 @@ fn physical_reroute_cannot_cross_a_real_cliff_without_a_ramp() {
             0.9,
             &[],
             &terrain,
-            MapBounds::from_map(&map)
+            MapBounds::from_size((20.0, 20.0))
         )
         .is_none()
     );
 }
 
 #[test]
-fn measured_big_arena_scout_without_path_escapes_hq_and_reaches_attack_range() {
+fn measured_caldera_scout_without_path_escapes_hq_and_reaches_attack_range() {
     let endpoint = r#"[[6,"CommandCenter","Player(0)",[30,0,30],2,20,null],[1,"CommandCenter","Player(1)",[-15,0,-40],2,20,null],[2,"Refinery","Player(1)",[-10.520679473876953,0,-37.778358459472656],1.5,14,null],[3,"OrePurifier","Player(1)",[-13.264057159423828,0,-35.3110237121582],1.6,16,null],[4,"PowerReactor","Player(1)",[-15.878107070922852,0,-33.055294036865234],1.45,12,null],[5,"ScoutRover","Player(0)",[-13.157827377319336,0.05,-38.23689270019531],0.55,5,null]]"#;
     let (mut app, keys) = measured_app(endpoint);
     *app.world_mut().resource_mut::<MapBounds>() = MapBounds {
@@ -273,7 +268,7 @@ fn measured_big_arena_scout_without_path_escapes_hq_and_reaches_attack_range() {
         );
         assert!(
             !app.world()
-                .resource::<TerrainHeightField>()
+                .resource::<TerrainField>()
                 .step_blocked(previous, p)
         );
         assert!(

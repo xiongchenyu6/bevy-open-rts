@@ -3,8 +3,6 @@
 //!
 //! Pure move out of lib.rs (module-split Stage 4); see IMPLEMENTATION_PLAN.md.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 mod backdrop;
@@ -99,7 +97,7 @@ pub(crate) struct MenuOptionsState {
     pub(crate) voice_volume: f32,
     /// Camera tilt in radians (plugin convention: 0 = top-down, larger = oblique).
     pub(crate) camera_tilt: f32,
-    /// Keyboard/edge pan speed for `bevy_rts_camera`.
+    /// Metres per second at the default distance.
     pub(crate) camera_pan_speed: f32,
     /// Whether moving the cursor to the screen edge pans the camera.
     pub(crate) camera_edge_pan: bool,
@@ -125,8 +123,8 @@ impl Default for MenuOptionsState {
             music_volume: 1.0,
             sfx_volume: 1.0,
             voice_volume: 1.0,
-            camera_tilt: CAMERA_RTS_ANGLE,
-            camera_pan_speed: CAMERA_RTS_PAN_SPEED,
+            camera_tilt: CAMERA_DEFAULT_TILT,
+            camera_pan_speed: CAMERA_DEFAULT_PAN_SPEED,
             camera_edge_pan: true,
             damage_numbers: false,
             screen_shake: true,
@@ -577,7 +575,7 @@ pub(crate) fn front_menu_buttons(
             match button.action {
                 FrontMenuAction::Training => {
                     *settings = tutorial_match_settings();
-                    selected_map.godot_path = settings.map_path;
+                    selected_map.id = settings.map_id;
                     active_mission.0 = None;
                     *tutorial = TutorialState {
                         active: true,
@@ -2712,7 +2710,7 @@ pub(crate) fn campaign_menu_buttons(
                     if let Some(mission) = mission_by_index(*index)
                         && let Some(settings) = match_settings_for_mission(mission)
                     {
-                        selected_map.godot_path = settings.map_path;
+                        selected_map.id = settings.map_id;
                         *setup_settings = settings;
                         active_mission.0 = Some(*index);
                         *trigger_state = MissionTriggerState::default();

@@ -140,11 +140,7 @@ mod endpoint_resolution_tests {
         let mut app = App::new();
         let bounds = MapBounds::from_size((10.0, 10.0));
         let mut grid = NavGrid::default();
-        grid.rebuild_with_terrain(
-            bounds,
-            &[(Vec3::ZERO, 1.45)],
-            &TerrainHeightField::default(),
-        );
+        grid.rebuild_with_terrain(bounds, &[(Vec3::ZERO, 1.45)], &TerrainField::default());
         app.insert_resource(TeamRelations::default())
             .insert_resource(bounds)
             .insert_resource(grid)

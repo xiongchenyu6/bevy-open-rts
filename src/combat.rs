@@ -3,8 +3,6 @@
 //!
 //! Pure move out of lib.rs (module split); see IMPLEMENTATION_PLAN.md.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 #[derive(Component)]
@@ -1838,7 +1836,7 @@ pub(crate) fn move_units(
     mut kill_credits: ResMut<KillCredits>,
     mut match_state: ResMut<MatchState>,
     mut latest_battle_event: ResMut<LatestBattleEvent>,
-    terrain: Res<TerrainHeightField>,
+    terrain: Res<TerrainField>,
     map_bounds: Res<MapBounds>,
     mut unit_queries: ParamSet<(
         Query<(
@@ -2088,7 +2086,7 @@ pub(crate) fn move_units(
                 continue;
             }
             transform.translation += move_direction * step.min(distance);
-            if *domain == MovementDomain::Terrain && !terrain.is_flat() {
+            if *domain == MovementDomain::Terrain && !terrain.is_empty() {
                 transform.translation.y = terrain.height_at(transform.translation);
             }
             let actual_position = transform.translation;
@@ -2206,7 +2204,7 @@ pub(crate) fn physical_movement_path(
     goal: Vec3,
     radius: f32,
     obstacles: &[MovementObstacleSnapshot],
-    terrain: &TerrainHeightField,
+    terrain: &TerrainField,
     bounds: MapBounds,
 ) -> Option<Vec<Vec3>> {
     let expanded = obstacles

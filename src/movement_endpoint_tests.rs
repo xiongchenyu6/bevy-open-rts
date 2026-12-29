@@ -14,11 +14,11 @@ fn measured_app(endpoint: &str) -> (App, std::collections::BTreeMap<u64, Entity>
             .player_controllers
             .fill(SkirmishPlayerController::Human);
         setup.player_factions.fill(SkirmishFaction::Alliance);
-        setup.map_path = SKIRMISH_MAPS
+        setup.map_id = SKIRMISH_MAPS
             .iter()
             .find(|map| map.id == "crossfire")
             .unwrap()
-            .godot_path;
+            .id;
     }
     app.world_mut()
         .resource_mut::<NextState<AppScreen>>()
@@ -34,9 +34,12 @@ fn measured_app(endpoint: &str) -> (App, std::collections::BTreeMap<u64, Entity>
     for entity in entities {
         app.world_mut().despawn(entity);
     }
-    *app.world_mut().resource_mut::<TerrainHeightField>() = TerrainHeightField::default();
-    assert_eq!(app.world().resource::<MapBounds>().half_width, 32.0);
-    assert_eq!(app.world().resource::<MapBounds>().half_depth, 32.0);
+    // The recording brings its own obstacles; it was taken on flat ground of this size.
+    app.insert_resource(TerrainField::default());
+    app.insert_resource(MapBounds {
+        half_width: 32.0,
+        half_depth: 32.0,
+    });
     let rows: Vec<(
         u64,
         String,
@@ -273,7 +276,7 @@ fn measured_constructor_detours_around_stationary_tank_without_body_overlap() {
         );
         assert!(
             !app.world()
-                .resource::<TerrainHeightField>()
+                .resource::<TerrainField>()
                 .step_blocked(anchor, *point)
         );
         anchor = *point;
@@ -326,7 +329,7 @@ fn measured_constructor_detours_around_stationary_tank_without_body_overlap() {
         ));
         assert!(
             !app.world()
-                .resource::<TerrainHeightField>()
+                .resource::<TerrainField>()
                 .step_blocked(before, after)
         );
         assert!(

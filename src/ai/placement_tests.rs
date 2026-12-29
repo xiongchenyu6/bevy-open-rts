@@ -9,7 +9,7 @@ fn normal_app() -> App {
     ));
     {
         let mut settings = app.world_mut().resource_mut::<MatchSetupSettings>();
-        settings.map_path = "res://source/match/maps/PlainAndSimple.tscn";
+        settings.map_id = "dust_basin";
         settings.starting_resources = StartingResources::new(32, 16);
         settings.startup_loadout = StartupLoadoutMode::GodotSkirmish;
         settings.victory_condition = VictoryCondition::Annihilation;
@@ -284,10 +284,12 @@ fn ai_structure_picks_reject_all_real_blocked_sites() {
     let mut state =
         SystemState::<Query<(Entity, &Team, &Transform), With<Health>>>::new(app.world_mut());
     let targets = state.get(app.world()).unwrap();
+    let map = skirmish_map("dust_basin").unwrap();
+    let home = map_local_to_world(map, map.spawn_points[0]);
     let origin = targets
         .iter()
         .find(|(_, team, position)| {
-            **team == Team::Player(0) && position.translation == Vec3::new(-15.0, 0.0, -18.0)
+            **team == Team::Player(0) && xz_distance(position.translation, home) < 0.1
         })
         .unwrap()
         .2
@@ -302,7 +304,7 @@ fn ai_structure_picks_reject_all_real_blocked_sites() {
             19,
             &targets,
             *app.world().resource::<MapBounds>(),
-            app.world().resource::<TerrainHeightField>(),
+            app.world().resource::<TerrainField>(),
             &blocked
         )
         .is_none()
@@ -353,16 +355,16 @@ fn six_ai_economy_picks_escape_a_blocked_sector_without_extra_attempts() {
         seed,
         &targets,
         bounds,
-        app.world().resource::<TerrainHeightField>(),
+        app.world().resource::<TerrainField>(),
         &occupied,
     )
     .expect("six bounded picks must cover other legal sectors of the existing ring");
     assert!(is_spawn_position_free(site, radius, &occupied, bounds));
-    assert!(terrain_site_is_buildable(
-        app.world().resource::<TerrainHeightField>(),
-        site,
-        radius
-    ));
+    assert!(
+        app.world()
+            .resource::<TerrainField>()
+            .is_buildable(site, radius)
+    );
 }
 
 #[test]
@@ -371,7 +373,6 @@ fn recorded_41_second_radar_request_finds_the_legal_sixth_uniform_pick() {
     let mut state =
         SystemState::<Query<(Entity, &Team, &Transform), With<Health>>>::new(app.world_mut());
     let targets = state.get(app.world()).unwrap();
-    let map = SKIRMISH_MAPS.iter().find(|m| m.id == "big_arena").unwrap();
     let origin = Vec3::new(40.0, 0.0, 20.0);
     let bounds = MapBounds {
         half_width: 50.0,
@@ -379,7 +380,7 @@ fn recorded_41_second_radar_request_finds_the_legal_sixth_uniform_pick() {
     };
     // Exact live41.033337s snapshot blockers from diagnostic09, plus all
     // authored static resources, HQ and completed Factory. No world injection.
-    let mut occupied = vec![
+    let occupied = vec![
         (Vec3::new(34.742104, 0.0, 23.747704), 0.6),
         (Vec3::new(35.110890, 0.0, 22.142815), 0.6),
         (Vec3::new(35.750237, 0.0, 17.365707), 1.45),
@@ -388,14 +389,11 @@ fn recorded_41_second_radar_request_finds_the_legal_sixth_uniform_pick() {
         (Vec3::new(42.007645, 0.0, 15.420769), 1.5),
         (Vec3::new(43.813328, 0.0, 23.396313), 0.6),
         (Vec3::new(44.918900, 0.0, 24.650497), 0.6),
+        (Vec3::new(36.058998, 0.0, 26.025597), 0.6),
+        (Vec3::new(38.934898, 0.0, 25.400299), 0.6),
         (origin, 2.0),
         (Vec3::new(29.411005, 0.0, 23.565561), 1.5),
     ];
-    occupied.extend(
-        map.resources
-            .iter()
-            .map(|r| (map_local_to_world(map, r.position), 0.6)),
-    );
     let radius = registry::entity("RadarUplink").unwrap().radius;
     for attempt in 0..6 {
         let old = ai_structure_build_position_unchecked(
@@ -423,7 +421,7 @@ fn recorded_41_second_radar_request_finds_the_legal_sixth_uniform_pick() {
         28,
         &targets,
         bounds,
-        &TerrainHeightField::default(),
+        &TerrainField::default(),
         &occupied,
     )
     .expect("actual six-pick budget contains a legal sixth uniform candidate");
@@ -523,7 +521,7 @@ fn recorded_packed_52_second_city_allows_bounded_influence_preserving_expansion(
         32,
         &targets,
         bounds,
-        &TerrainHeightField::default(),
+        &TerrainField::default(),
         &occupied,
     )
     .expect("packed inner city has a real legal expanded base site within six attempts");

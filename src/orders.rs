@@ -3,8 +3,6 @@
 //!
 //! Pure move out of lib.rs (module split); see IMPLEMENTATION_PLAN.md.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 #[derive(Resource)]

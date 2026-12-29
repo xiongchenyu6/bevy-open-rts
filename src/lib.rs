@@ -16,7 +16,6 @@ use bevy::{
 use bevy_common_assets::{json::JsonAssetPlugin, ron::RonAssetPlugin};
 use bevy_cursor_kit::prelude::{CursorAssetPlugin, CustomCursorImageBuilder, StaticCursor};
 use bevy_fluent::FluentPlugin;
-use bevy_rts_camera::{RtsCameraControls, RtsCameraPlugin, RtsCameraSystemSet};
 use iyes_progress::prelude::*;
 use moonshine_kind::prelude::Instance;
 use serde::Deserialize;
@@ -25,6 +24,10 @@ use std::collections::{BTreeMap, VecDeque};
 mod capture_api;
 mod mobile_layout;
 pub use capture_api::*;
+#[cfg(not(target_arch = "wasm32"))]
+mod shot_api;
+#[cfg(not(target_arch = "wasm32"))]
+pub use shot_api::*;
 mod audio;
 pub(crate) use audio::*;
 mod ai;
@@ -38,6 +41,8 @@ mod terrain;
 pub(crate) use terrain::*;
 mod maps;
 pub(crate) use maps::*;
+mod scene;
+pub(crate) use scene::*;
 mod support_powers;
 pub(crate) use support_powers::*;
 mod spawn;
@@ -926,7 +931,7 @@ pub(crate) const GODOT_STARTING_RESOURCE_OPTIONS: &[StartingResourceOption] = &[
 
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MatchSetupSettings {
-    pub(crate) map_path: &'static str,
+    pub(crate) map_id: &'static str,
     pub(crate) starting_resources: StartingResources,
     pub(crate) visible_player: VisiblePlayer,
     pub(crate) ai_difficulties: AiDifficultySettings,
@@ -943,7 +948,7 @@ pub(crate) struct MatchSetupSettings {
 impl Default for MatchSetupSettings {
     fn default() -> Self {
         Self {
-            map_path: SKIRMISH_MAPS[0].godot_path,
+            map_id: SKIRMISH_MAPS[0].id,
             victory_condition: VictoryCondition::default(),
             starting_resources: StartingResources::new(32, 16),
             visible_player: VisiblePlayer::default(),
@@ -965,8 +970,8 @@ impl Default for MatchSetupSettings {
 
 impl MatchSetupSettings {
     #[cfg(test)]
-    pub(crate) fn with_map(mut self, map_path: &'static str) -> Self {
-        self.map_path = map_path;
+    pub(crate) fn with_map(mut self, map_id: &'static str) -> Self {
+        self.map_id = map_id;
         self
     }
 
@@ -1205,7 +1210,7 @@ impl SkirmishMenuSelection {
     pub(crate) fn from_match_setup(settings: MatchSetupSettings) -> Self {
         let map_index = SKIRMISH_MAPS
             .iter()
-            .position(|map| map.godot_path == settings.map_path)
+            .position(|map| map.id == settings.map_id)
             .unwrap_or(0);
         let starting_resource_index = GODOT_STARTING_RESOURCE_OPTIONS
             .iter()
@@ -1361,7 +1366,7 @@ impl SkirmishMenuSelection {
         };
         let ai_difficulties = skirmish_ai_difficulties_from_controllers(&player_controllers);
         MatchSetupSettings {
-            map_path: self.resolved_map(seed).godot_path,
+            map_id: self.resolved_map(seed).id,
             starting_resources: self.starting_resources(),
             visible_player,
             ai_difficulties,
@@ -2361,7 +2366,8 @@ pub(crate) fn add_shared_match_resources(app: &mut App) -> &mut App {
         .init_resource::<ActiveMission>()
         .init_resource::<TutorialState>()
         .init_resource::<CampaignProgress>()
-        .init_resource::<TerrainHeightField>()
+        .init_resource::<TerrainField>()
+        .init_resource::<FogOfWar>()
         .init_resource::<TeamColorMaterials>()
         .init_resource::<CombatFlashMesh>()
         .init_resource::<ShockwaveRingMesh>()
@@ -2495,9 +2501,6 @@ pub(crate) fn add_main_menu_scene(app: &mut App) -> &mut App {
 
 /// Registers the live match scene shared by `cargo run`, capture, and gameplay tests.
 pub fn add_shared_match_scene(app: &mut App) -> &mut App {
-    if !app.is_plugin_added::<RtsCameraPlugin>() {
-        app.add_plugins(RtsCameraPlugin);
-    }
     add_shared_match_resources(app)
         .add_systems(
             OnEnter(AppScreen::InMatch),
@@ -2591,15 +2594,6 @@ pub fn add_game_scenes(app: &mut App) -> &mut App {
 }
 
 /// Live and offscreen scenes share the same ambient and shadow resolution.
-pub(crate) fn configure_scene_lighting(app: &mut App) {
-    app.insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.74, 0.84, 1.0),
-        brightness: 620.0,
-        affects_lightmapped_meshes: true,
-    });
-    app.insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 });
-}
-
 pub(crate) fn queue_startup_loading_assets(
     mut loading: ResMut<AssetsLoading<AppScreen>>,
     mut retained: ResMut<StartupLoadingAssets>,
@@ -2947,7 +2941,9 @@ pub fn build_game_app(mode: GameAppMode) -> App {
             add_headless_game_plugins(&mut app);
         }
     };
-    configure_scene_lighting(&mut app);
+    if matches!(mode, GameAppMode::Interactive) {
+        app.add_plugins(ScenePlugin);
+    }
     app.insert_resource(ClearColor(Color::srgb(0.028, 0.034, 0.045)))
         .insert_resource(StartupLoadingPolicy {
             preload_assets: matches!(mode, GameAppMode::Interactive),
@@ -3036,12 +3032,8 @@ pub(crate) fn add_runtime_systems(app: &mut App) -> &mut App {
     app.add_systems(
         Update,
         (
-            camera_control
-                .before(RtsCameraSystemSet)
-                .in_set(SimulationPhase::UiAndManagement)
-                .run_if(match_in_progress),
-            apply_camera_settings
-                .before(RtsCameraSystemSet)
+            (steer_camera, place_camera)
+                .chain()
                 .in_set(SimulationPhase::UiAndManagement)
                 .run_if(match_in_progress),
             minimap_input
@@ -3372,7 +3364,7 @@ pub(crate) fn add_runtime_systems(app: &mut App) -> &mut App {
             update_visibility
                 .in_set(SimulationPhase::PostCombat)
                 .run_if(match_in_progress),
-            update_fog_overlay
+            update_fog_of_war
                 .in_set(SimulationPhase::PostCombat)
                 .run_if(match_in_progress),
             update_pulses
@@ -3409,10 +3401,6 @@ pub(crate) fn add_runtime_systems(app: &mut App) -> &mut App {
                     emit_resource_glints,
                     update_resource_glints,
                     tick_weather,
-                    apply_weather_environment,
-                    wet_ground_with_rain,
-                    emit_dust_puffs,
-                    update_dust_puffs,
                     update_debris_chunks,
                     update_scorch_marks,
                     emit_damage_smoke,
@@ -3466,11 +3454,7 @@ pub(crate) fn add_runtime_systems(app: &mut App) -> &mut App {
             draw_world_overlays
                 .in_set(SimulationPhase::PostCombat)
                 .run_if(match_in_progress),
-            (
-                draw_selected_rally_flags,
-                draw_rain,
-                draw_deployed_vehicle_markers,
-            )
+            (draw_selected_rally_flags, draw_deployed_vehicle_markers)
                 .in_set(SimulationPhase::PostCombat)
                 .run_if(match_in_progress),
         ),
@@ -3513,7 +3497,7 @@ pub(crate) fn add_runtime_systems(app: &mut App) -> &mut App {
                 .in_set(SimulationPhase::PostCombat)
                 .run_if(match_in_progress),
             apply_camera_shake
-                .after(RtsCameraSystemSet)
+                .after(place_camera)
                 .run_if(match_in_progress),
         ),
     )
@@ -4003,7 +3987,7 @@ pub(crate) struct VisualFaction(pub(crate) SkirmishFaction);
 
 #[derive(SystemParam)]
 pub(crate) struct OrderResources<'w> {
-    pub(crate) terrain: Res<'w, TerrainHeightField>,
+    pub(crate) terrain: Res<'w, TerrainField>,
     pub(crate) map_bounds: Res<'w, MapBounds>,
     pub(crate) relations: Res<'w, TeamRelations>,
     pub(crate) command_mode: ResMut<'w, CommandMode>,
@@ -4059,7 +4043,7 @@ pub(crate) struct StructurePlacementInputResources<'w, 's> {
 
 #[derive(SystemParam)]
 pub(crate) struct StructurePlacementPreviewParams<'w, 's> {
-    pub(crate) terrain: Res<'w, TerrainHeightField>,
+    pub(crate) terrain: Res<'w, TerrainField>,
     pub(crate) command_mode: Res<'w, CommandMode>,
     pub(crate) hud_zones: Res<'w, HudHitZones>,
     pub(crate) visible_player: Res<'w, VisiblePlayer>,
@@ -4098,7 +4082,7 @@ pub(crate) fn apply_match_setup_settings(
     mut player_color_slots: ResMut<PlayerColorSlots>,
     mut camera_state: ResMut<RtsCamera>,
 ) {
-    selected_map.godot_path = setup_settings.map_path;
+    selected_map.id = setup_settings.map_id;
     for team in player_teams(setup_settings.active_teams.len()) {
         let _ = economies.get_mut(team);
     }
@@ -4654,149 +4638,32 @@ pub(crate) fn skirmish_faction_playstyle_summary(faction: SkirmishFaction) -> &'
 pub(crate) fn setup(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut images: Option<ResMut<Assets<Image>>>,
+    images: Option<ResMut<Assets<Image>>>,
     mut next_id: ResMut<NextSpawnId>,
     selected_map: Res<SelectedSkirmishMap>,
     setup_settings: Res<MatchSetupSettings>,
-    camera_state: Res<RtsCamera>,
-    options: Res<MenuOptionsState>,
-    mut terrain_field: ResMut<TerrainHeightField>,
 ) {
     let skirmish_map = selected_map.definition();
-    let catalog_consistent = skirmish_map.is_catalog_consistent();
-    debug_assert!(catalog_consistent);
     let map_bounds = MapBounds::from_map(skirmish_map);
     commands.insert_resource(map_bounds);
+    let field = TerrainField::of(skirmish_map);
+    commands.insert_resource(FogOfWar::default());
 
     commands.spawn((
-        rts_camera_component(&camera_state, map_bounds, options.camera_tilt),
-        RtsCameraControls {
-            // Pan with the arrow keys + screen-edge; rotate with middle-drag or [ ].
-            // WASD / Q / E are deliberately left to the godot-style command hotkeys.
-            key_up: KeyCode::ArrowUp,
-            key_down: KeyCode::ArrowDown,
-            key_left: KeyCode::ArrowLeft,
-            key_right: KeyCode::ArrowRight,
-            key_rotate_left: KeyCode::BracketLeft,
-            key_rotate_right: KeyCode::BracketRight,
-            pan_speed: options.camera_pan_speed,
-            edge_pan_width: if options.camera_edge_pan {
-                CAMERA_EDGE_PAN_WIDTH
-            } else {
-                0.0
-            },
-            ..default()
-        },
-        bevy::camera::Hdr,
-        cinematic_camera_look(),
+        Camera3d::default(),
+        battlefield_lens(),
+        picture_finish(),
         default_match_chromatic_aberration(),
         default_match_vignette(),
         MainCamera,
         MatchScopedEntity,
     ));
 
-    // Sun direction and warm ambient mirror godot's Match.tscn
-    // (DirectionalLight3D basis -Z, white ambient, procedural sky).
-    commands.spawn((
-        DirectionalLight {
-            shadow_maps_enabled: true,
-            illuminance: 13_500.0,
-            color: Color::srgb(1.0, 0.97, 0.93),
-            ..default()
-        },
-        // Tight cascades pack shadow-map resolution over the visible playfield
-        // instead of stretching it across the whole map.
-        bevy::light::CascadeShadowConfigBuilder {
-            num_cascades: 4,
-            minimum_distance: 0.1,
-            maximum_distance: 120.0,
-            first_cascade_far_bound: 28.0,
-            overlap_proportion: 0.2,
-        }
-        .build(),
-        // Sun direction; the -0.318 z component is a tuned angle, not 1/pi.
-        #[allow(clippy::approx_constant)]
-        Transform::from_xyz(0.0, 38.0, 0.0).looking_to(Vec3::new(0.534, -0.784, -0.318), Vec3::Y),
-        MatchScopedEntity,
-    ));
-
-    terrain_field.rebuild(skirmish_map);
-    let terrain_mesh_handle = if terrain_field.is_flat() {
-        meshes.add(flat_terrain_mesh(skirmish_map.size))
-    } else {
-        meshes.add(terrain_mesh(&terrain_field))
-    };
-    // Kept as a resource so the weather system can wet the ground during rain.
-    // The baked detail texture multiplies base_color, so weather tint changes
-    // (and wet-ground darkening) compose with the dune/patch variation.
-    let terrain_detail = images
-        .as_deref_mut()
-        .map(|images| terrain_detail_texture(images, skirmish_map.size));
-    let terrain_normal = images
-        .as_deref_mut()
-        .map(|images| terrain_normal_texture(images, skirmish_map.size));
-    let terrain_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.82, 0.6, 0.5),
-        base_color_texture: terrain_detail.clone(),
-        normal_map_texture: terrain_normal,
-        perceptual_roughness: 0.95,
-        ..default()
-    });
-    commands.insert_resource(TerrainMaterialHandle(terrain_material.clone()));
-    commands.spawn((
-        Name::new(format!("{} Terrain", skirmish_map.name)),
-        Mesh3d(terrain_mesh_handle),
-        // Warm sand in godot's hue (terrain.material.tres) but darkened to sit
-        // mid-tonemap-curve, so the vertex-color ground variation reads instead
-        // of blowing out white under the sun + ACES shoulder. The handle is
-        // kept so the weather system can wet the ground during rain.
-        MeshMaterial3d(terrain_material.clone()),
-        bevy_rts_camera::Ground,
-        MatchScopedEntity,
-    ));
-
-    // Fog shroud needs the image asset system (real render / capture). Pure
-    // headless logic tests have no `Assets<Image>`, so skip it there.
-    if let Some(mut images) = images {
-        spawn_battlefield_outskirts(
-            &mut commands,
-            &mut meshes,
-            &mut materials,
-            &mut images,
-            map_bounds,
-            terrain_detail.as_ref(),
-        );
-        spawn_fog_overlay(
-            &mut commands,
-            &mut meshes,
-            &mut materials,
-            &mut images,
-            map_bounds,
-            terrain_field.max_height() + FOG_OVERLAY_Y,
-        );
-    }
-
     commands.insert_resource(ResourceTintMaterials {
         ore: materials.add(resource_tint_material(ResourceKind::Ore)),
         crystal: materials.add(resource_tint_material(ResourceKind::Crystal)),
     });
-
-    // Decorative scenery rocks (godot's decorations/RockLargeA.tscn uses the PLAIN
-    // rock_largeA, NOT the crystal model — using rock_crystalsLargeA here made them
-    // look like harvestable ore that couldn't be selected/harvested).
-    for x in [-17.0, -8.0, 6.0, 15.0] {
-        spawn_prop(
-            &mut commands,
-            &asset_server,
-            "models/kenney-spacekit/rock_largeA.glb",
-            Vec3::new(x, 0.0, -2.0 + x.sin() * 8.0),
-            0.9,
-        );
-    }
-    // Sparse deterministic pebble clusters so the sand reads hand-dressed.
-    scatter_ground_clutter(&mut commands, &asset_server, skirmish_map, &terrain_field);
 
     for team in player_teams(setup_settings.active_teams.len())
         .filter(|team| setup_settings.team_active(*team))
@@ -4815,7 +4682,6 @@ pub(crate) fn setup(
         );
     }
     setup_resource_nodes(&mut commands, &asset_server, skirmish_map);
-    spawn_terrain_walls(&mut commands, &asset_server, skirmish_map);
     setup_supply_crates(&mut commands, &asset_server, skirmish_map);
     setup_neutral_tech(
         &mut commands,
@@ -4824,7 +4690,9 @@ pub(crate) fn setup(
         skirmish_map,
         setup_settings.visible_player.team,
     );
-    setup_ui(&mut commands, &asset_server, terrain_detail, map_bounds);
+    let radar_picture = images.map(|mut images| images.add(overview_image(&field, 256)));
+    setup_ui(&mut commands, &asset_server, radar_picture, map_bounds);
+    commands.insert_resource(field);
 }
 
 #[cfg(test)]
@@ -5494,7 +5362,7 @@ pub(crate) fn focus_latest_battle_event(
 ) {
     if keyboard.just_pressed(KeyCode::Space) {
         if let Some(focus) = latest_battle_event.focus {
-            set_camera_focus_safely(&mut camera_state, focus, *map_bounds);
+            camera_state.look_at(focus, *map_bounds);
         }
     }
 }
@@ -7221,7 +7089,7 @@ pub(crate) fn draw_terrain_order_path(
     gizmos: &mut Gizmos,
     start: Vec3,
     targets: &[Vec3],
-    terrain: &TerrainHeightField,
+    terrain: &TerrainField,
 ) {
     let mut from = start;
     for (index, target) in targets.iter().enumerate() {
@@ -7302,7 +7170,7 @@ pub(crate) fn air_to_terrain_marker_color(team: Team, visible_team: Team) -> Opt
 pub(crate) fn draw_selected_rally_flags(
     mut gizmos: Gizmos<HudGizmos>,
     visible_player: Res<VisiblePlayer>,
-    terrain: Res<TerrainHeightField>,
+    terrain: Res<TerrainField>,
     selected: Query<(&Transform, &Team, &RallyPoint), (With<Selected>, With<Structure>)>,
 ) {
     let color = Color::srgb(0.55, 0.95, 0.62);

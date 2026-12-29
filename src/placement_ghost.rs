@@ -3,8 +3,6 @@
 //! before committing — not just a ring on the ground. Green tint = a legal
 //! spot, red tint = blocked. The gizmo footprint ring still draws underneath.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 /// Tracks the single live placement-ghost entity, which building it shows, and

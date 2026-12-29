@@ -1,6 +1,5 @@
 //! Exact contact placement, safe initial egress, and bounded shared-grid routing.
 use crate::*;
-use bevy::prelude::*;
 
 pub(crate) fn unit_contact_move_target_position(
     source_position: Vec3,

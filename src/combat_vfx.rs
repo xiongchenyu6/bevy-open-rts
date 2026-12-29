@@ -1,8 +1,6 @@
 //! Combat visual effects: shot pulses, impact bursts, wreckage, structure
 //! destruction (fireball + smoke), and veterancy promotion flashes.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 #[derive(Component)]

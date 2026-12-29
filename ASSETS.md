@@ -1,5 +1,16 @@
 # Generated Art Assets
 
+## Battlefields (`assets/terrain/`)
+
+- `{desert,highland,snow,ash}/{0..4}_{colour,relief}.jpg`: five layers of ground per biome, made by
+  `tools/art/ground_textures.py` from CC0 material of [Poly Haven](https://polyhaven.com): gravelly_sand,
+  dry_ground_rocks, grass_path_3, rocky_trail, cliff_side (desert); leafy_grass, rocky_terrain_02, dirt,
+  aerial_rocks_01, rock_face_03 (highland); snow_02, snow_03, rocks_ground_04, rocks_ground_05, rock_08 (snow);
+  burned_ground_01, coast_sand_05, rock_ground_02, gray_rocks, dark_rock (ash).
+- `rocks.glb`: ten boulders, reduced and baked by `tools/art/rocks.py` from CC0 scans of Poly Haven:
+  namaqualand_boulder_02 to 06, boulder_01, rock_07, rock_09, rock_moss_set_01.
+- `flora.glb`, `flora.png`: trees, shrubs and grass, drawn and modelled by `tools/art/flora.py`; no outside material.
+
 ## Current battlefield material
 
 - `assets/textures/armor-matte-original-v2.png`: 1254 × 1254 PNG, generated

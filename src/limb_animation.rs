@@ -6,8 +6,6 @@
 //! aim hold (attacking) / gait swing (moving); legs — stride while moving;
 //! body — lean/bob to match. Idle limbs return to their exact rest pose.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 #[derive(Clone, Copy, PartialEq)]

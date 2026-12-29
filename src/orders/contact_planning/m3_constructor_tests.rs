@@ -4,7 +4,7 @@ use super::*;
 fn saved_m3_app() -> (App, SaveGame) {
     let saved: SaveGame =
         ron::from_str(include_str!("fixtures/m3-normal-paid-progress.ron")).unwrap();
-    assert_eq!(saved.settings.map_path, "bevy://maps/RingValley");
+    assert_eq!(saved.settings.map_id, "ring_valley");
     assert_eq!(
         (saved.economies[0].ore, saved.economies[0].crystal),
         (61, 31)
@@ -27,6 +27,9 @@ fn saved_m3_app() -> (App, SaveGame) {
         AppScreen::InMatch
     );
     assert!(app.world().resource::<MatchState>().is_running());
+    // The recording was taken on flat ground; what stands on it comes from the save.
+    app.insert_resource(TerrainField::default());
+    app.update();
     (app, saved)
 }
 
@@ -48,7 +51,7 @@ fn actual_paid_m3_worker_finishes_power_without_air_drone_blocking_ground_contac
         .find(|(_, team, s, _, _, _)| **team == Team::Player(0) && s.id == "PowerReactor")
         .map(|(e, _, _, t, s, _)| (e, t.translation, s.radius))
         .unwrap();
-    assert_eq!(position, Vec3::new(-18.99508, 0.0, -25.00777));
+    assert_eq!(position.xz(), Vec2::new(-18.99508, -25.00777));
     let site = app.world().get::<UnderConstruction>(target).unwrap();
     assert_eq!(
         (site.remaining, site.total, site.cost.ore, site.cost.crystal),

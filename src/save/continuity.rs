@@ -4,7 +4,7 @@ use super::*;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct SavedSettings {
-    pub(crate) map_path: String,
+    pub(crate) map_id: String,
     pub(crate) starting_ore: i32,
     pub(crate) starting_crystal: i32,
     pub(crate) active_teams: Vec<bool>,
@@ -808,7 +808,7 @@ pub(crate) fn validate_save(save: &SaveGame) -> Result<(), String> {
     }
     let n = save.settings.active_teams.len();
     let settings = &save.settings;
-    if skirmish_map_by_path(&settings.map_path).is_none() {
+    if skirmish_map(&settings.map_id).is_none() {
         return Err("Unknown saved map".to_string());
     }
     if n == 0
@@ -848,7 +848,7 @@ pub(crate) fn validate_save(save: &SaveGame) -> Result<(), String> {
     } else if !save.mission_triggers.is_empty() {
         return Err("Mission state has no mission".to_string());
     }
-    if !save.explored.is_empty() && save.explored.len() != FOG_OVERLAY_RES * FOG_OVERLAY_RES {
+    if !save.explored.is_empty() && save.explored.len() != FOG_TEXELS * FOG_TEXELS {
         return Err("Invalid saved explored terrain".to_string());
     }
     let mut keys = std::collections::HashSet::new();

@@ -4,8 +4,6 @@
 //!
 //! Pure move out of lib.rs (module-split Stage 5); see IMPLEMENTATION_PLAN.md.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 #[derive(Component)]
@@ -2129,7 +2127,7 @@ pub(crate) fn minimap_input(
         return;
     };
     if mouse.just_pressed(MouseButton::Left) {
-        set_camera_focus_safely(&mut camera_state, target, *order_resources.map_bounds);
+        camera_state.look_at(target, *order_resources.map_bounds);
     }
     let Some(controlled_team) = controlled_player_team(Some(&*visible_player)) else {
         return;
@@ -2305,7 +2303,7 @@ pub(crate) fn battle_log_entry_buttons(
                 .get(button.0)
                 .and_then(|entry| entry.focus)
         {
-            set_camera_focus_safely(&mut camera_state, focus, *map_bounds);
+            camera_state.look_at(focus, *map_bounds);
         }
         *background = BackgroundColor(battle_log_entry_button_color(*interaction));
         *border = BorderColor::all(match *interaction {
@@ -4299,7 +4297,7 @@ pub(crate) fn update_minimap(
         }
 
         parent.spawn(minimap_camera_marker_bundle(
-            camera_state.focus,
+            camera_state.goal.focus,
             *map_bounds,
         ));
 

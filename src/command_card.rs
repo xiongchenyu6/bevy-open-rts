@@ -2,8 +2,6 @@
 //! icons, hotkeys, tooltips, availability), command shortcuts, action
 //! execution, and the production-queue button plumbing.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -1,52 +1,37 @@
-//! The RTS camera: game-facing `RtsCamera` state, the bevy_rts_camera bridge,
-//! player camera settings, and camera bookmarks.
-//!
-//! Pure move out of lib.rs (module-split Stage 2); see IMPLEMENTATION_PLAN.md.
-
-use bevy::prelude::*;
-use bevy_rts_camera::{RtsCamera as RtsCam, RtsCameraControls};
+//! The battlefield camera: a long lens looking down from the south. Input moves the goal in
+//! [`RtsCamera`]; the picture glides after it.
 
 use crate::*;
 
-pub(crate) const CAMERA_MIN_DISTANCE: f32 = 5.5;
+/// Vertical field of view. A long lens keeps sizes comparable across the screen.
+pub(crate) const CAMERA_FOV: f32 = 0.49;
 
-pub(crate) const CAMERA_DEFAULT_DISTANCE: f32 = 7.0;
+/// Metres from the camera to the ground it looks at.
+pub(crate) const CAMERA_MIN_DISTANCE: f32 = 18.0;
+pub(crate) const CAMERA_DEFAULT_DISTANCE: f32 = 34.0;
+pub(crate) const CAMERA_MAX_DISTANCE: f32 = 48.0;
 
-pub(crate) const CAMERA_MAX_DISTANCE: f32 = 9.0;
-
-pub(crate) const CAMERA_DEFAULT_YAW: f32 = -0.72;
-
-pub(crate) const CAMERA_DEFAULT_PITCH: f32 = -1.02;
-
-pub(crate) const CAMERA_BOUNDS_MARGIN: f32 = 1.2;
-
-pub(crate) const CAMERA_EDGE_PAN_WIDTH: f32 = 0.018;
-
-// bevy_rts_camera (perspective, ground-following) framing — RTS tilt and a height
-// range mapped from the legacy CAMERA_MIN/MAX_DISTANCE zoom span. NOTE the plugin's
-// `angle` is measured from straight-down: 0.0 = top-down, larger = more oblique.
-// ~0.55 rad ≈ 32° off vertical ≈ godot's ~58°-below-horizontal isometric look.
-pub(crate) const CAMERA_RTS_ANGLE: f32 = 0.55;
-
-pub(crate) const CAMERA_RTS_HEIGHT_MIN: f32 = 6.0;
-
-pub(crate) const CAMERA_RTS_HEIGHT_MAX: f32 = 11.0;
-
-// Player-adjustable camera ranges (Options menu → 镜头). Tilt is the plugin angle
-// (0 = top-down). Steps/min/max bound the +/- buttons and slider normalisation.
-pub(crate) const CAMERA_TILT_MIN: f32 = 0.15;
-
-pub(crate) const CAMERA_TILT_MAX: f32 = 1.05;
-
+/// Radians away from looking straight down; the player's choice in the options.
+pub(crate) const CAMERA_DEFAULT_TILT: f32 = 0.60;
+pub(crate) const CAMERA_TILT_MIN: f32 = 0.35;
+pub(crate) const CAMERA_TILT_MAX: f32 = 0.85;
 pub(crate) const CAMERA_TILT_STEP: f32 = 0.05;
 
-pub(crate) const CAMERA_RTS_PAN_SPEED: f32 = 18.0;
+/// Metres per second at the default distance.
+pub(crate) const CAMERA_DEFAULT_PAN_SPEED: f32 = 28.0;
+pub(crate) const CAMERA_PAN_SPEED_MIN: f32 = 12.0;
+pub(crate) const CAMERA_PAN_SPEED_MAX: f32 = 60.0;
+pub(crate) const CAMERA_PAN_SPEED_STEP: f32 = 4.0;
 
-pub(crate) const CAMERA_PAN_SPEED_MIN: f32 = 8.0;
-
-pub(crate) const CAMERA_PAN_SPEED_MAX: f32 = 32.0;
-
-pub(crate) const CAMERA_PAN_SPEED_STEP: f32 = 2.0;
+/// The view centre stays this far inside the map.
+const CAMERA_BOUNDS_MARGIN: f32 = 6.0;
+/// Share of the window's width and height along the border that pans.
+pub(crate) const CAMERA_EDGE_PAN_WIDTH: f32 = 0.012;
+const ROTATE_KEYS_PER_SECOND: f32 = 1.4;
+const ROTATE_PER_PIXEL: f32 = 0.006;
+const ZOOM_PER_LINE: f32 = 0.12;
+/// How fast the picture catches up with the goal.
+const GLIDE_PER_SECOND: f32 = 14.0;
 
 pub(crate) const CAMERA_BOOKMARK_KEYS: [KeyCode; 4] = [
     KeyCode::Digit1,
@@ -58,238 +43,65 @@ pub(crate) const CAMERA_BOOKMARK_KEYS: [KeyCode; 4] = [
 #[derive(Component)]
 pub(crate) struct MainCamera;
 
-#[derive(Resource)]
-pub(crate) struct RtsCamera {
+/// A place the camera looks at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CameraView {
     pub(crate) focus: Vec3,
     pub(crate) distance: f32,
     pub(crate) yaw: f32,
-    pub(crate) pitch: f32,
-    /// Set when game code wants to jump the camera to `focus`/`distance`; consumed
-    /// by `camera_control`, which pushes the values into the `bevy_rts_camera`
-    /// component with `snap = true`. When false, the bridge instead mirrors the
-    /// plugin's live camera back into this resource so minimap/bookmarks stay fresh.
-    pub(crate) pending_jump: bool,
 }
 
-impl Default for RtsCamera {
+impl Default for CameraView {
     fn default() -> Self {
         Self {
             focus: Vec3::ZERO,
             distance: CAMERA_DEFAULT_DISTANCE,
-            yaw: CAMERA_DEFAULT_YAW,
-            pitch: CAMERA_DEFAULT_PITCH,
-            pending_jump: false,
+            yaw: 0.0,
         }
     }
+}
+
+impl CameraView {
+    fn clamped(self, bounds: MapBounds) -> Self {
+        Self {
+            focus: safe_camera_focus(self.focus, bounds),
+            distance: safe_camera_distance(self.distance),
+            yaw: self.yaw,
+        }
+    }
+
+    fn transform(self, tilt: f32) -> Transform {
+        let turn = Quat::from_rotation_y(self.yaw);
+        let back = turn * Vec3::new(0.0, tilt.cos(), tilt.sin());
+        Transform::from_translation(self.focus + back * self.distance)
+            .looking_at(self.focus, turn * Vec3::NEG_Z)
+    }
+}
+
+/// Where the camera is heading, and where it is.
+#[derive(Resource, Clone, Copy, Default)]
+pub(crate) struct RtsCamera {
+    pub(crate) goal: CameraView,
+    shown: CameraView,
+    /// Skip the glide on the next frame.
+    jump: bool,
 }
 
 impl RtsCamera {
     pub(crate) fn focused_on(focus: Vec3) -> Self {
-        Self {
-            focus,
-            pending_jump: true,
-            ..default()
-        }
-    }
-}
-
-/// Maps the legacy orthographic `distance` (5.5..9.0) onto `bevy_rts_camera`'s
-/// `target_zoom` (0.0 = zoomed out, 1.0 = zoomed in).
-pub(crate) fn camera_zoom_from_distance(distance: f32) -> f32 {
-    let span = CAMERA_MAX_DISTANCE - CAMERA_MIN_DISTANCE;
-    ((CAMERA_MAX_DISTANCE - distance) / span).clamp(0.0, 1.0)
-}
-
-pub(crate) fn camera_distance_from_zoom(zoom: f32) -> f32 {
-    let span = CAMERA_MAX_DISTANCE - CAMERA_MIN_DISTANCE;
-    CAMERA_MAX_DISTANCE - zoom.clamp(0.0, 1.0) * span
-}
-
-/// A shippable-looking camera pipeline for the low-poly scene: HDR + ACES
-/// filmic tonemapping (analytic, no LUT asset) + a gentle bloom so the emissive
-/// muzzle/impact/death flashes and team-color accents actually glow. Applied to
-/// both the live match camera and the offscreen capture camera so screenshots
-/// match what the player sees.
-pub(crate) fn cinematic_camera_look() -> impl Bundle {
-    use bevy::core_pipeline::tonemapping::Tonemapping;
-    use bevy::light::ShadowFilteringMethod;
-    use bevy::post_process::bloom::Bloom;
-    use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
-    (
-        Tonemapping::AcesFitted,
-        Bloom {
-            intensity: 0.14,
-            ..Bloom::NATURAL
-        },
-        // Soft PCF so cascade edges read as gentle penumbra, not stair-steps.
-        ShadowFilteringMethod::Gaussian,
-        // A little extra contrast and saturation: the sand stops reading as a
-        // flat haze and units separate from the ground. Free at runtime — it
-        // is folded into the existing tonemapping pass.
-        ColorGrading::with_identical_sections(
-            ColorGradingGlobal {
-                post_saturation: 1.06,
-                ..default()
-            },
-            ColorGradingSection {
-                contrast: 1.08,
-                ..default()
-            },
-        ),
-    )
-}
-
-/// Builds the `bevy_rts_camera` component from the game's camera state + map bounds.
-pub(crate) fn rts_camera_component(state: &RtsCamera, bounds: MapBounds, tilt: f32) -> RtsCam {
-    let mut cam = RtsCam {
-        // Fixed isometric-ish tilt (player-adjustable via Options → 镜头).
-        angle: tilt,
-        target_angle: tilt,
-        min_angle: tilt,
-        dynamic_angle: false,
-        height_min: CAMERA_RTS_HEIGHT_MIN,
-        height_max: CAMERA_RTS_HEIGHT_MAX,
-        bounds: camera_bounds_aabb(bounds),
-        target_zoom: camera_zoom_from_distance(state.distance),
-        snap: true,
-        ..default()
-    };
-    cam.target_focus.translation = safe_camera_focus(state.focus, bounds);
-    cam
-}
-
-pub(crate) fn camera_bounds_aabb(bounds: MapBounds) -> bevy::math::bounding::Aabb2d {
-    let min = bounds.clamp_ground_point(Vec3::new(f32::MIN, 0.0, f32::MIN), CAMERA_BOUNDS_MARGIN);
-    let max = bounds.clamp_ground_point(Vec3::new(f32::MAX, 0.0, f32::MAX), CAMERA_BOUNDS_MARGIN);
-    bevy::math::bounding::Aabb2d {
-        min: Vec2::new(min.x, min.z),
-        max: Vec2::new(max.x, max.z),
-    }
-}
-
-#[derive(Resource)]
-pub(crate) struct CameraBookmarks {
-    pub(crate) slots: [Option<CameraBookmark>; 4],
-}
-
-impl Default for CameraBookmarks {
-    fn default() -> Self {
-        Self {
-            slots: [None, None, None, None],
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct CameraBookmark {
-    pub(crate) focus: Vec3,
-    pub(crate) distance: f32,
-    pub(crate) yaw: f32,
-    pub(crate) pitch: f32,
-}
-
-impl CameraBookmark {
-    pub(crate) fn capture(camera: &RtsCamera) -> Self {
-        Self {
-            focus: camera.focus,
-            distance: camera.distance,
-            yaw: camera.yaw,
-            pitch: camera.pitch,
-        }
+        let mut camera = Self::default();
+        camera.jump_to(CameraView { focus, ..default() });
+        camera
     }
 
-    pub(crate) fn restore(self, camera: &mut RtsCamera) {
-        camera.focus = self.focus;
-        camera.distance = self.distance;
-        camera.yaw = self.yaw;
-        camera.pitch = self.pitch;
-        camera.pending_jump = true;
+    pub(crate) fn jump_to(&mut self, view: CameraView) {
+        self.goal = view;
+        self.jump = true;
     }
 
-    pub(crate) fn restore_safely(self, camera: &mut RtsCamera, bounds: MapBounds) {
-        self.restore(camera);
-        clamp_camera_view_safely(camera, bounds);
+    pub(crate) fn look_at(&mut self, focus: Vec3, bounds: MapBounds) {
+        self.jump_to(CameraView { focus, ..self.goal }.clamped(bounds));
     }
-}
-
-/// Bridges the game's `RtsCamera` resource and the `bevy_rts_camera` component.
-///
-/// Live input (WASD/edge-pan/zoom/rotate) is owned by the plugin's
-/// `RtsCameraControls`; this system runs before `RtsCameraSystemSet`. On an
-/// explicit `pending_jump` it pushes `focus`/`distance` into the component with
-/// `snap = true`; otherwise it mirrors the plugin's live target back into the
-/// resource so the minimap and camera bookmarks read up-to-date values.
-pub(crate) fn camera_control(
-    map_bounds: Res<MapBounds>,
-    mut camera_state: ResMut<RtsCamera>,
-    mut camera_q: Query<&mut RtsCam, With<MainCamera>>,
-) {
-    let Ok(mut cam) = camera_q.single_mut() else {
-        return;
-    };
-    cam.bounds = camera_bounds_aabb(*map_bounds);
-    if camera_state.pending_jump {
-        let focus = safe_camera_focus(camera_state.focus, *map_bounds);
-        cam.target_focus.translation = focus;
-        cam.target_zoom = camera_zoom_from_distance(camera_state.distance);
-        cam.snap = true;
-        camera_state.focus = focus;
-        camera_state.distance = safe_camera_distance(camera_state.distance);
-        camera_state.pending_jump = false;
-    } else {
-        camera_state.focus = cam.target_focus.translation;
-        camera_state.distance = camera_distance_from_zoom(cam.target_zoom);
-    }
-}
-
-/// Applies camera options and gates edge-pan while UI overlays own the cursor.
-pub(crate) fn apply_camera_settings(
-    options: Res<MenuOptionsState>,
-    window_q: Query<&Window, With<PrimaryWindow>>,
-    match_menu: Res<MatchMenuState>,
-    briefing: Res<MatchBriefingState>,
-    ui_buttons: Query<
-        (
-            &ComputedNode,
-            &UiGlobalTransform,
-            Option<&InheritedVisibility>,
-        ),
-        With<Button>,
-    >,
-    mut camera_q: Query<(&mut RtsCam, &mut RtsCameraControls), With<MainCamera>>,
-) {
-    let Ok((mut cam, mut controls)) = camera_q.single_mut() else {
-        return;
-    };
-    cam.angle = options.camera_tilt;
-    cam.target_angle = options.camera_tilt;
-    cam.min_angle = options.camera_tilt;
-    controls.pan_speed = options.camera_pan_speed;
-    controls.edge_pan_width = effective_camera_edge_pan_width(
-        &options,
-        &match_menu,
-        &briefing,
-        window_q
-            .single()
-            .ok()
-            .is_some_and(|window| cursor_is_over_interactive_button(window, &ui_buttons)),
-    );
-    #[cfg(target_arch = "wasm32")]
-    if crate::web_delivery::touch_device() {
-        controls.edge_pan_width = 0.0;
-    }
-}
-
-pub(crate) fn effective_camera_edge_pan_width(
-    options: &MenuOptionsState,
-    match_menu: &MatchMenuState,
-    _briefing: &MatchBriefingState,
-    interactive_ui_active: bool,
-) -> f32 {
-    if !options.camera_edge_pan || match_menu.visible || interactive_ui_active {
-        return 0.0;
-    }
-    CAMERA_EDGE_PAN_WIDTH
 }
 
 pub(crate) fn safe_camera_distance(distance: f32) -> f32 {
@@ -300,44 +112,218 @@ pub(crate) fn safe_camera_focus(focus: Vec3, bounds: MapBounds) -> Vec3 {
     bounds.clamp_ground_point(focus, CAMERA_BOUNDS_MARGIN)
 }
 
-pub(crate) fn set_camera_focus_safely(camera: &mut RtsCamera, focus: Vec3, bounds: MapBounds) {
-    camera.focus = safe_camera_focus(focus, bounds);
-    // Flag an explicit jump so `camera_control` pushes it into the plugin instead
-    // of mirroring the (stale) live camera back over it.
-    camera.pending_jump = true;
+pub(crate) fn battlefield_lens() -> Projection {
+    Projection::Perspective(PerspectiveProjection {
+        fov: CAMERA_FOV,
+        near: 1.0,
+        far: 260.0,
+        ..default()
+    })
 }
 
-pub(crate) fn clamp_camera_focus_safely(camera: &mut RtsCamera, bounds: MapBounds) {
-    camera.focus = safe_camera_focus(camera.focus, bounds);
+/// Tone, glow and grading shared by everything rendered in 3D.
+pub(crate) fn picture_finish() -> impl Bundle {
+    use bevy::core_pipeline::tonemapping::Tonemapping;
+    use bevy::light::ShadowFilteringMethod;
+    use bevy::post_process::bloom::Bloom;
+    use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
+    (
+        bevy::camera::Hdr,
+        Tonemapping::AcesFitted,
+        Bloom {
+            intensity: 0.12,
+            ..Bloom::NATURAL
+        },
+        ShadowFilteringMethod::Gaussian,
+        ColorGrading::with_identical_sections(
+            ColorGradingGlobal {
+                post_saturation: 1.08,
+                ..default()
+            },
+            ColorGradingSection {
+                contrast: 1.06,
+                ..default()
+            },
+        ),
+    )
 }
 
-pub(crate) fn clamp_camera_distance_safely(camera: &mut RtsCamera) {
-    camera.distance = safe_camera_distance(camera.distance);
+/// Keys, screen edges, wheel and middle mouse button move the goal.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn steer_camera(
+    time: Res<Time<Real>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut motion: MessageReader<MouseMotion>,
+    mut wheel: MessageReader<MouseWheel>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    options: Res<MenuOptionsState>,
+    menu: Res<MatchMenuState>,
+    zones: Res<HudHitZones>,
+    bounds: Res<MapBounds>,
+    field: Res<TerrainField>,
+    buttons: Query<
+        (
+            &ComputedNode,
+            &UiGlobalTransform,
+            Option<&InheritedVisibility>,
+        ),
+        With<Button>,
+    >,
+    views: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    mut camera: ResMut<RtsCamera>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let dt = time.delta_secs().min(0.1);
+    let mut goal = camera.goal;
+
+    let held = |minus: KeyCode, plus: KeyCode| {
+        f32::from(keyboard.pressed(plus)) - f32::from(keyboard.pressed(minus))
+    };
+    let mut pan = Vec2::new(
+        held(KeyCode::ArrowLeft, KeyCode::ArrowRight),
+        held(KeyCode::ArrowUp, KeyCode::ArrowDown),
+    );
+    let on_button = cursor_is_over_interactive_button(window, &buttons);
+    let edge = edge_pan_width(&options, &menu, on_button);
+    if edge > 0.0
+        && window.focused
+        && let Some(cursor) = window.cursor_position()
+    {
+        let share = cursor / Vec2::new(window.width(), window.height());
+        pan.x += f32::from(share.x > 1.0 - edge) - f32::from(share.x < edge);
+        pan.y += f32::from(share.y > 1.0 - edge) - f32::from(share.y < edge);
+    }
+    let turn = Quat::from_rotation_y(goal.yaw);
+    let speed = options.camera_pan_speed * goal.distance / CAMERA_DEFAULT_DISTANCE;
+    goal.focus += turn * Vec3::new(pan.x, 0.0, pan.y).clamp_length_max(1.0) * speed * dt;
+
+    goal.yaw += held(KeyCode::BracketLeft, KeyCode::BracketRight) * ROTATE_KEYS_PER_SECOND * dt;
+    let dragged: Vec2 = motion.read().map(|event| event.delta).sum();
+    if mouse.pressed(MouseButton::Middle) {
+        goal.yaw -= dragged.x * ROTATE_PER_PIXEL;
+    }
+
+    let lines: f32 = wheel
+        .read()
+        .map(|event| match event.unit {
+            MouseScrollUnit::Line => event.y,
+            MouseScrollUnit::Pixel => event.y / 60.0,
+        })
+        .sum();
+    if lines != 0.0 && !menu.visible && !cursor_is_over_hud(window, &zones) {
+        let before = goal.distance;
+        goal.distance = safe_camera_distance(before * (-lines * ZOOM_PER_LINE).exp());
+        // Zooming in moves towards what is under the cursor.
+        if goal.distance < before
+            && let Some(cursor) = window.cursor_position()
+            && let Ok((lens, view)) = views.single()
+            && let Ok(ray) = lens.viewport_to_world(view, cursor)
+            && let Some(target) = field.raycast(ray.origin, *ray.direction)
+        {
+            goal.focus += (target - goal.focus).with_y(0.0) * (1.0 - goal.distance / before);
+        }
+    }
+
+    let goal = goal.clamped(*bounds);
+    if goal != camera.goal {
+        camera.goal = goal;
+    }
 }
 
-pub(crate) fn clamp_camera_view_safely(camera: &mut RtsCamera, bounds: MapBounds) {
-    clamp_camera_focus_safely(camera, bounds);
-    clamp_camera_distance_safely(camera);
+/// Moves the camera entity after its goal.
+pub(crate) fn place_camera(
+    time: Res<Time<Real>>,
+    options: Res<MenuOptionsState>,
+    field: Res<TerrainField>,
+    mut camera: ResMut<RtsCamera>,
+    mut cameras: Query<&mut Transform, With<MainCamera>>,
+) {
+    let ground = field.height_at(camera.goal.focus);
+    camera.goal.focus.y = ground;
+    if camera.jump {
+        camera.shown = camera.goal;
+        camera.jump = false;
+    } else {
+        let t = 1.0 - (-GLIDE_PER_SECOND * time.delta_secs()).exp();
+        let goal = camera.goal;
+        let shown = &mut camera.shown;
+        shown.focus = shown.focus.lerp(goal.focus, t);
+        shown.distance = shown.distance.lerp(goal.distance, t);
+        shown.yaw = shown.yaw.lerp(goal.yaw, t);
+    }
+    for mut transform in &mut cameras {
+        *transform = camera.shown.transform(options.camera_tilt);
+    }
 }
 
+pub(crate) fn edge_pan_width(
+    options: &MenuOptionsState,
+    menu: &MatchMenuState,
+    on_button: bool,
+) -> f32 {
+    #[cfg(target_arch = "wasm32")]
+    if crate::web_delivery::touch_device() {
+        return 0.0;
+    }
+    if !options.camera_edge_pan || menu.visible || on_button {
+        0.0
+    } else {
+        CAMERA_EDGE_PAN_WIDTH
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct CameraBookmarks {
+    pub(crate) slots: [Option<CameraView>; 4],
+}
+
+/// Ctrl+Alt+number stores the view, Alt+number returns to it.
 pub(crate) fn handle_camera_bookmark_hotkeys(
     keyboard: &ButtonInput<KeyCode>,
     bookmarks: &mut CameraBookmarks,
-    camera_state: &mut RtsCamera,
-    map_bounds: MapBounds,
+    camera: &mut RtsCamera,
+    bounds: MapBounds,
     alt: bool,
     ctrl: bool,
 ) {
-    for (index, key) in CAMERA_BOOKMARK_KEYS.iter().enumerate() {
-        if !keyboard.just_pressed(*key) {
+    for (slot, key) in bookmarks.slots.iter_mut().zip(CAMERA_BOOKMARK_KEYS) {
+        if !alt || !keyboard.just_pressed(key) {
             continue;
         }
-        if alt && ctrl {
-            bookmarks.slots[index] = Some(CameraBookmark::capture(camera_state));
-            continue;
+        if ctrl {
+            *slot = Some(camera.goal);
+        } else if let Some(view) = slot {
+            camera.jump_to(view.clamped(bounds));
         }
-        if alt && let Some(bookmark) = bookmarks.slots[index] {
-            bookmark.restore_safely(camera_state, map_bounds);
-        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_camera_looks_at_its_focus_from_the_south() {
+        let view = CameraView {
+            focus: Vec3::new(4.0, 2.0, -3.0),
+            ..default()
+        };
+        let transform = view.transform(CAMERA_DEFAULT_TILT);
+        assert!(transform.translation.z > view.focus.z);
+        assert!((transform.translation.distance(view.focus) - view.distance).abs() < 1e-3);
+        let to_focus = (view.focus - transform.translation).normalize();
+        assert!(transform.forward().dot(to_focus) > 0.9999);
+        assert!(transform.right().dot(Vec3::X) > 0.9999);
+    }
+
+    #[test]
+    fn the_view_stays_on_the_map() {
+        let bounds = MapBounds::from_size((60.0, 40.0));
+        let mut camera = RtsCamera::default();
+        camera.look_at(Vec3::new(500.0, 0.0, -500.0), bounds);
+        assert!(bounds.contains_ground_point(camera.goal.focus));
     }
 }

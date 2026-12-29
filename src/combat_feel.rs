@@ -2072,7 +2072,7 @@ impl CombatAudioMixer {
 
 /// Loudness of a battlefield sound heard from the camera focus.
 fn audio_falloff(camera: &RtsCamera, position: Vec3) -> f32 {
-    focus_falloff(xz_distance(camera.focus, position), 7.0, 32.0)
+    focus_falloff(xz_distance(camera.goal.focus, position), 7.0, 32.0)
 }
 
 /// Small deterministic pitch wobble so repeated hits do not sound stamped.
@@ -2239,7 +2239,7 @@ pub(crate) fn emit_combat_feel(
     };
     let shake_falloff = |position: Vec3| {
         focus_falloff(
-            xz_distance(camera.focus, position),
+            xz_distance(camera.goal.focus, position),
             CAMERA_SHAKE_NEAR_DISTANCE,
             CAMERA_SHAKE_FAR_DISTANCE,
         )

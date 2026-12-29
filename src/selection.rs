@@ -2,8 +2,6 @@
 //! idle-worker cycling, double-click select-same-type, and the pointer→terrain
 //! helpers the selection/drag code shares with order issuing.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 #[derive(Resource)]
@@ -46,7 +44,7 @@ impl Default for DoubleClickState {
 
 pub(crate) fn select_entities(
     mut commands: Commands,
-    terrain: Res<TerrainHeightField>,
+    terrain: Res<TerrainField>,
     support_fire_guard: Res<SupportFireClickGuard>,
     mouse: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -708,7 +706,7 @@ pub(crate) fn process_idle_worker_selection_requests(
         false,
         requested_team,
     );
-    set_camera_focus_safely(&mut camera_state, position, *map_bounds);
+    camera_state.look_at(position, *map_bounds);
     record_selection_audio_feedback(&mut audio_feedback, true, true);
     push_battle_log(
         &mut battle_log,
@@ -761,7 +759,7 @@ pub(crate) fn focus_entities(
     }
 
     if count > 0 {
-        set_camera_focus_safely(camera_state, focus / count as f32, bounds);
+        camera_state.look_at(focus / count as f32, bounds);
     }
 }
 
@@ -903,7 +901,7 @@ pub(crate) fn exact_control_group_slot(
 pub(crate) fn pointer_ground(
     window: &Window,
     camera_q: &Query<(&Camera, &GlobalTransform), With<MainCamera>>,
-    terrain: &TerrainHeightField,
+    terrain: &TerrainField,
 ) -> Option<Vec3> {
     let cursor = window.cursor_position()?;
     let (camera, camera_transform) = camera_q.single().ok()?;

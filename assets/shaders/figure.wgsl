@@ -1,0 +1,293 @@
+// Units, buildings and things on the battlefield. One draw call per model: every figure has its own
+// pose and state in `figures`, the vertex shader moves the parts.
+#import bevy_pbr::{
+    mesh_bindings::mesh,
+    mesh_functions,
+    mesh_view_bindings::{globals, view},
+    pbr_functions,
+    pbr_types,
+    view_transformations::position_world_to_clip,
+}
+#ifndef PREPASS_PIPELINE
+#import "shaders/world.wgsl"::{light, veil}
+#endif
+
+struct Part {
+    pivot: vec3<f32>,
+    kind: u32,
+    axis: vec3<f32>,
+    parent: i32,
+    value: f32,
+    upper: f32,         // 1 for the turret and what it carries
+}
+
+struct Figure {
+    team: vec4<f32>,    // colour of the owner; light on the outline
+    aim: vec4<f32>,     // turret, gun, recoil, seconds of work
+    drive: vec4<f32>,   // way of the left side, of the right side, steering, walking cycles
+    state: vec4<f32>,   // open, damage, flash of a hit, built
+    fate: vec4<f32>,    // burnt (1 hot, 2 cold), charge, own number, plan (1 allowed, 2 not allowed)
+    shape: vec4<f32>,   // height, style of construction, pieces (1 only the turret, 2 without it)
+}
+
+@group(#{MATERIAL_BIND_GROUP}) @binding(0) var paint_map: texture_2d<f32>;    // paint, team colour
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var paint_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var surface_map: texture_2d<f32>;  // roughness, metal, shade, glow
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var<storage, read> parts: array<Part>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var<storage, read> figures: array<Figure>;
+
+const TAU: f32 = 6.2831853;
+
+struct Vertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) part: vec4<u32>,   // part; 1 belt, 2 mirrored half, 4 outer edge of the belt; way along the belt in mm
+}
+
+struct Seen {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) rest: vec3<f32>,
+    @location(4) belt: vec3<f32>,
+    @location(5) @interpolate(flat) slot: u32,
+    @location(6) @interpolate(flat) flags: u32,
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    @location(7) unclipped_depth: f32,
+#endif
+}
+
+struct Posed {
+    position: vec3<f32>,
+    normal: vec3<f32>,
+}
+
+fn turned(v: vec3<f32>, axis: vec3<f32>, angle: f32) -> vec3<f32> {
+    let c = cos(angle);
+    let s = sin(angle);
+    return v * c + cross(axis, v) * s + axis * dot(axis, v) * (1.0 - c);
+}
+
+// The same rules as `Part::motion` in src/model.rs and `own` in tools/art/motion.py.
+fn pose_of(position: vec3<f32>, normal: vec3<f32>, first: u32, mirrored: bool, figure: Figure) -> Posed {
+    var p = position;
+    var n = normal;
+    var next = i32(first);
+    let work = figure.aim.w;
+    for (var depth = 0; depth < 6 && next >= 0; depth++) {
+        let part = parts[next];
+        next = part.parent;
+        if part.kind == 0u { continue; }
+        let side = select(1.0, -1.0, mirrored && abs(part.pivot.x) > 1e-4);
+        let pivot = part.pivot * vec3(side, 1.0, 1.0);
+        let way = select(figure.drive.y, figure.drive.x, pivot.x < 0.0);
+        let phase = (figure.drive.w + part.value + select(0.0, 0.5, side < 0.0)) * TAU;
+        let swing = 0.38397 * sin(phase);
+        let bend = -0.66323 * max(cos(phase), 0.0);
+        // The mirrored half moves as in a mirror.
+        let mirror_axis = part.axis * vec3(side, 1.0, 1.0);
+        var axis = part.axis;
+        var angle = 0.0;
+        var shift = vec3(0.0);
+        p -= pivot;
+        switch part.kind {
+            case 1u: { angle = figure.aim.x; }
+            case 2u: {
+                angle = figure.aim.y;
+                shift = turned(vec3(0.0, 0.0, figure.aim.z * part.value), axis, angle);
+            }
+            case 3u: { angle = -way / part.value; }
+            case 4u: {
+                p = turned(p, axis, -way / part.value);
+                n = turned(n, axis, -way / part.value);
+                axis = vec3(0.0, 1.0, 0.0);
+                angle = figure.drive.z;
+            }
+            case 6u: { axis = mirror_axis; angle = side * TAU * fract(part.value * work); }
+            case 7u: { angle = swing; }
+            case 8u: { angle = bend; }
+            case 9u: { angle = -swing - bend; }
+            case 10u: { axis = mirror_axis; angle = side * radians(part.value) * sin(TAU * 0.35 * work); }
+            case 11u: { shift = mirror_axis * part.value * (0.5 - 0.5 * cos(TAU * 0.8 * work)); }
+            case 12u: {
+                axis = mirror_axis;
+                angle = side * radians(30.0) * work;
+                shift = mirror_axis * part.value * sin(TAU * 0.25 * work);
+            }
+            case 13u: { shift = mirror_axis * part.value * figure.state.x; }
+            case 14u: { axis = mirror_axis; angle = side * radians(part.value) * figure.state.x; }
+            default: {}
+        }
+        p = turned(p, axis, angle) + pivot + shift;
+        n = turned(n, axis, angle);
+    }
+    return Posed(p, n);
+}
+
+@vertex
+fn vertex(v: Vertex) -> Seen {
+    var out: Seen;
+    let slot = mesh_functions::get_tag(v.instance_index);
+    let figure = figures[slot];
+    let first = v.part.x;
+    let mirrored = (v.part.y & 2u) != 0u;
+    var posed = pose_of(v.position, v.normal, first, mirrored, figure);
+    let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
+#ifdef PREPASS_PIPELINE
+    // Only what is built throws a shadow.
+    posed.position.y = min(posed.position.y, front_height(figure));
+#endif
+    let upper = parts[first].upper;
+    let pieces = figure.shape.z;
+    if (pieces == 1.0 && upper == 0.0) || (pieces == 2.0 && upper == 1.0) {
+        posed.position = vec3(0.0);
+    }
+    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(posed.position, 1.0));
+    out.position = position_world_to_clip(out.world_position.xyz);
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(posed.normal, v.instance_index);
+    out.uv = v.uv;
+    out.rest = vec3(v.position.x, posed.position.y, v.position.z);
+    let way = select(figure.drive.y, figure.drive.x, posed.position.x < 0.0);
+    out.belt = vec3(f32(v.part.z) * 0.001 - way, f32((v.part.y >> 2u) & 1u), f32(v.part.y & 1u));
+    out.slot = slot;
+    out.flags = mesh[v.instance_index].flags;
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    out.unclipped_depth = out.position.z;
+    out.position.z = min(out.position.z, 1.0);
+#endif
+    return out;
+}
+
+// How far up a building under construction has grown.
+fn front_height(figure: Figure) -> f32 {
+    return select(mix(-0.05, figure.shape.x + 0.3, figure.state.w), 1000.0, figure.state.w >= 1.0);
+}
+
+#ifdef PREPASS_PIPELINE
+
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+@fragment
+fn fragment(in: Seen) -> @builtin(frag_depth) f32 {
+    return in.unclipped_depth;
+}
+#else
+@fragment
+fn fragment(in: Seen) {}
+#endif
+
+#else
+
+fn hash31(p: vec3<f32>) -> f32 {
+    var q = fract(p * 0.1031);
+    q += dot(q, q.zyx + 31.32);
+    return fract((q.x + q.y) * q.z);
+}
+
+fn noise3(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    let low = mix(
+        mix(hash31(i), hash31(i + vec3(1.0, 0.0, 0.0)), u.x),
+        mix(hash31(i + vec3(0.0, 1.0, 0.0)), hash31(i + vec3(1.0, 1.0, 0.0)), u.x), u.y);
+    let high = mix(
+        mix(hash31(i + vec3(0.0, 0.0, 1.0)), hash31(i + vec3(1.0, 0.0, 1.0)), u.x),
+        mix(hash31(i + vec3(0.0, 1.0, 1.0)), hash31(i + vec3(1.0, 1.0, 1.0)), u.x), u.y);
+    return mix(low, high, u.z);
+}
+
+// Colour of the energy a faction builds with.
+fn craft(style: f32) -> vec3<f32> {
+    if style < 0.5 { return vec3(0.16, 0.62, 1.0); }
+    if style < 1.5 { return vec3(1.0, 0.30, 0.04); }
+    return vec3(0.08, 1.0, 0.70);
+}
+
+@fragment
+fn fragment(in: Seen) -> @location(0) vec4<f32> {
+    let figure = figures[in.slot];
+    let paint = textureSampleBias(paint_map, paint_sampler, in.uv, -0.4);
+    let surface = textureSampleBias(surface_map, paint_sampler, in.uv, -0.4);
+    let line_width = fwidth(in.rest.y);
+    var pbr = pbr_types::pbr_input_new();
+    pbr.flags = in.flags;
+    pbr.frag_coord = in.position;
+    pbr.world_position = in.world_position;
+    pbr.world_normal = normalize(in.world_normal);
+    pbr.N = pbr.world_normal;
+    pbr.V = pbr_functions::calculate_view(in.world_position, false);
+    let rim = pow(1.0 - clamp(dot(pbr.N, pbr.V), 0.0, 1.0), 2.5);
+
+    let plan = figure.fate.w;
+    if plan > 0.0 {
+        let hue = select(vec3(1.0, 0.10, 0.06), vec3(0.12, 0.85, 1.0), plan < 1.5);
+        let line = smoothstep(0.72, 0.95, abs(fract(in.rest.y * 7.0 - globals.time * 0.5) * 2.0 - 1.0));
+        let solid = dot(paint.rgb, vec3(0.3, 0.5, 0.2));
+        return vec4(hue * (0.35 + 0.9 * solid + 1.6 * rim + 0.7 * line), 0.30 + 0.45 * rim + 0.22 * line);
+    }
+
+    let own = figure.fate.z;
+    let rough_noise = noise3(in.rest * 2.3 + own * 91.0) * 0.62 + noise3(in.rest * 6.7 + own * 37.0) * 0.38;
+    var glow_from_below = vec3(0.0);
+    if figure.state.w < 1.0 {
+        let style = figure.shape.y;
+        let ragged = select(0.05, 0.55, style > 1.5) * (rough_noise - 0.5);
+        let above = in.rest.y - front_height(figure) + ragged;
+        let hue = craft(style);
+        if above > 0.0 {
+            // The part that is still to come: thin lines of light.
+            let level = abs(fract(in.rest.y * 4.0 - globals.time * 0.25) - 0.5) * 0.25;
+            let edge = max(line_width * 0.9, 0.006);
+            if level > edge && rim < 0.55 { discard; }
+            return vec4(veil(hue * (0.45 + 1.1 * rim), in.world_position.xyz), 1.0);
+        }
+        let depth = select(9.0, 2.2, style > 0.5 && style < 1.5);
+        glow_from_below = hue * (exp(above * depth) * 2.4 + exp(above * 60.0) * 6.0);
+    }
+
+    var colour = paint.rgb * mix(vec3(1.0), figure.team.rgb, paint.a);
+    var roughness = surface.r;
+    var metal = surface.g;
+    var shade = surface.b;
+    var glow = surface.a * (1.0 + 2.5 * figure.fate.y);
+
+    if in.belt.z > 0.5 {
+        // Plates of a tank track, with a gap between them and a groove along the middle.
+        let plate = abs(fract(in.belt.x / 0.115) - 0.5) * 2.0;
+        let raised = smoothstep(0.98, 0.72, plate);
+        let across = abs(in.belt.y - 0.5) * 2.0;
+        let pad = raised * smoothstep(0.03, 0.12, across) * smoothstep(1.0, 0.92, across);
+        colour = mix(colour * 0.22, colour * 1.5 + 0.02, pad);
+        shade *= mix(0.45, 1.0, pad);
+        roughness = mix(0.95, roughness, pad);
+    }
+
+    let damage = figure.state.y;
+    let burnt = figure.fate.x;
+    let sooty = max(smoothstep(0.80 - 0.50 * damage, 0.95 - 0.45 * damage, rough_noise) * smoothstep(0.05, 0.4, damage), min(burnt, 1.0));
+    let char = mix(vec3(0.016, 0.014, 0.013), vec3(0.085, 0.042, 0.022), smoothstep(0.45, 0.8, rough_noise));
+    colour = mix(colour, char + colour * 0.10, 0.90 * sooty);
+    roughness = mix(roughness, 0.92, sooty);
+    metal *= 1.0 - 0.8 * sooty;
+    glow *= 1.0 - sooty;
+    let crack = 1.0 - smoothstep(0.0, 0.035, abs(noise3(in.rest * 4.1 + own * 13.0) - 0.5));
+    let heat = max(smoothstep(0.55, 0.95, damage), clamp(2.0 - burnt, 0.0, 1.0) * min(burnt, 1.0));
+    let ember = crack * sooty * heat * (0.6 + 0.4 * sin(globals.time * 5.0 + rough_noise * 40.0));
+
+    pbr.material.base_color = vec4(colour, 1.0);
+    pbr.material.perceptual_roughness = clamp(roughness, 0.08, 1.0);
+    pbr.material.metallic = metal;
+    pbr.material.reflectance = vec3(0.5);
+    pbr.diffuse_occlusion = vec3(mix(1.0, shade, 0.85));
+    var lit = light(pbr);
+    lit += (paint.rgb * glow * 9000.0 + vec3(1.0, 0.24, 0.03) * ember * 5200.0) * view.exposure;
+    lit += glow_from_below * 1800.0 * view.exposure;
+    lit = mix(lit, vec3(1.0, 0.93, 0.80), 0.55 * figure.state.z);
+    lit += figure.team.rgb * rim * figure.team.a * 1.2;
+    return vec4(veil(lit, in.world_position.xyz), 1.0);
+}
+
+#endif

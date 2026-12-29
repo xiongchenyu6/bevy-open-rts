@@ -1,8 +1,6 @@
 //! Match briefing (opening objective card) and match-end overlay
 //! (victory/defeat title, stats + sparkline charts, rematch buttons).
 
-use bevy::prelude::*;
-
 use crate::*;
 
 pub(crate) const MATCH_END_TITLE_COLOR: Color = Color::srgb(0.98, 0.96, 0.42);
@@ -303,7 +301,7 @@ pub(crate) fn match_end_buttons(
                         && let Some(mission) = mission_by_index(index)
                         && let Some(settings) = match_settings_for_mission(mission)
                     {
-                        selected_map.godot_path = settings.map_path;
+                        selected_map.id = settings.map_id;
                         *setup = settings;
                         active_mission.0 = Some(index);
                         *trigger_state = MissionTriggerState::default();

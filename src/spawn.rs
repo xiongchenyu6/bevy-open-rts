@@ -2,8 +2,6 @@
 //! assembly (registry parts, procedural models, faction
 //! identity markers), placement wrappers, and paradrop spawning.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 pub(crate) fn setup_team(
@@ -1117,7 +1115,7 @@ pub(crate) fn place_structure_at(
     point: Vec3,
     rotation_y_radians: f32,
     bounds: MapBounds,
-    terrain: &TerrainHeightField,
+    terrain: &TerrainField,
     economies: &mut Economies,
     structures: &Query<StructurePrereqItem<'_>>,
     occupiers: &Query<
@@ -1159,7 +1157,7 @@ pub(crate) fn place_structure_at_for_faction(
     point: Vec3,
     rotation_y_radians: f32,
     bounds: MapBounds,
-    terrain: &TerrainHeightField,
+    terrain: &TerrainField,
     economies: &mut Economies,
     structures: &Query<StructurePrereqItem<'_>>,
     occupiers: &Query<

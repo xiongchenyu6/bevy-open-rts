@@ -37,11 +37,7 @@ fn normal_easy_ground_wave_members_concentrate_fire_against_repaired_city() {
     ));
     {
         let mut setup = app.world_mut().resource_mut::<MatchSetupSettings>();
-        setup.map_path = SKIRMISH_MAPS
-            .iter()
-            .find(|m| m.id == "big_arena")
-            .unwrap()
-            .godot_path;
+        setup.map_id = SKIRMISH_MAPS.iter().find(|m| m.id == "caldera").unwrap().id;
         setup.starting_resources = StartingResources::new(32, 16);
         setup.startup_loadout = StartupLoadoutMode::GodotSkirmish;
         setup.victory_condition = VictoryCondition::Annihilation;

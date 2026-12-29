@@ -19,7 +19,7 @@ fn constructor_can_leave_recorded_clearance_pocket_without_crossing_obstacles() 
             half_depth: 42.0,
         },
         &obstacles,
-        &TerrainHeightField::default(),
+        &TerrainField::default(),
     );
     let escape = Vec3::new(-29.25, source.y, 24.75);
     assert!(
@@ -79,7 +79,7 @@ fn contact_escape_does_not_cross_a_blocked_terrain_wall() {
             half_depth: 10.0,
         },
         &obstacles,
-        &TerrainHeightField::default(),
+        &TerrainField::default(),
     );
     for z in 0..grid.height {
         grid.blocked[(z * grid.width + grid.width / 2) as usize] = true;
@@ -119,7 +119,7 @@ fn constructor_can_escape_recorded_finished_refinery_overlap() {
             half_depth: 42.0,
         },
         &obstacles,
-        &TerrainHeightField::default(),
+        &TerrainField::default(),
     );
     let approach = reachable_unit_contact_approach(
         source,
@@ -394,11 +394,11 @@ fn recorded_tech_divide_app() -> App {
     ));
     {
         let mut settings = app.world_mut().resource_mut::<MatchSetupSettings>();
-        settings.map_path = SKIRMISH_MAPS
+        settings.map_id = SKIRMISH_MAPS
             .iter()
             .find(|map| map.id == "tech_divide")
             .unwrap()
-            .godot_path;
+            .id;
         settings.starting_resources = StartingResources::new(32, 16);
         settings.startup_loadout = StartupLoadoutMode::GodotSkirmish;
         settings.victory_condition = VictoryCondition::Annihilation;
@@ -520,19 +520,11 @@ fn normal_paid_refinery_finishes_without_enclosing_its_constructor() {
 
 #[test]
 fn building_escape_never_crosses_a_real_terrain_cliff() {
-    const PLATEAUS: &[TerrainPlateauSpec] = &[TerrainPlateauSpec {
-        min: (10.0, 0.0),
-        max: (20.0, 20.0),
-        level: 1,
-    }];
-    let map = SkirmishMapDef {
-        size: (20.0, 20.0),
-        terrain_plateaus: PLATEAUS,
-        terrain_ramps: EMPTY_TERRAIN_RAMPS,
-        ..SKIRMISH_MAPS[0]
-    };
-    let mut terrain = TerrainHeightField::default();
-    terrain.rebuild(&map);
+    let terrain = TerrainField::new(Box::leak(Box::new(TerrainSpec {
+        half: Vec2::splat(10.0),
+        high: vec![(1, slab(5.0, 0.0, 5.0, 12.0))],
+        ..default()
+    })));
     let source = Vec3::new(-4.0, 0.05, 0.0);
     let target = Vec3::new(4.0, 1.4, 0.0);
     let obstacles = [(Vec3::new(-4.0, 0.0, 0.2), 1.5), (target, 1.5)];
@@ -577,7 +569,7 @@ fn building_escape_never_crosses_a_sealed_static_wall() {
             half_depth: 10.0,
         },
         &obstacles,
-        &TerrainHeightField::default(),
+        &TerrainField::default(),
     );
     assert!(
         reachable_unit_contact_approach(
@@ -607,7 +599,7 @@ fn overlap_escape_exception_excludes_resources_and_mobile_units() {
             half_depth: 10.0,
         },
         &[resource, buildings[0]],
-        &TerrainHeightField::default(),
+        &TerrainField::default(),
     );
     assert!(
         reachable_unit_contact_approach(
@@ -628,7 +620,7 @@ fn overlap_escape_exception_excludes_resources_and_mobile_units() {
             half_depth: 10.0,
         },
         &buildings,
-        &TerrainHeightField::default(),
+        &TerrainField::default(),
     );
     assert!(
         reachable_unit_contact_approach(
@@ -766,7 +758,7 @@ fn recorded_deep_techlab_builder_has_a_curved_monotonic_exit() {
             half_depth: 48.0,
         },
         &obstacles,
-        &TerrainHeightField::default(),
+        &TerrainField::default(),
     );
     let approach = reachable_unit_contact_approach(
         source, 0.6, target, 1.6, &grid, &obstacles, &buildings, &occupied,
@@ -802,7 +794,7 @@ fn normal_separation_releases_recorded_pair_without_entering_static_bodies() {
         half_width: 48.0,
         half_depth: 48.0,
     });
-    app.insert_resource(TerrainHeightField::default());
+    app.insert_resource(TerrainField::default());
     app.add_systems(Update, separate_units);
     let positions = [
         Vec3::new(-36.16629, 0.05, -26.76077),
@@ -887,7 +879,7 @@ fn recorded_factory_padding_deficit_has_a_curved_outward_contact_route() {
             half_depth: 48.0,
         },
         &obstacles,
-        &TerrainHeightField::default(),
+        &TerrainField::default(),
     );
     let approach = reachable_unit_contact_approach(
         source, 0.6, target, 1.5, &grid, &obstacles, &buildings, &occupied,

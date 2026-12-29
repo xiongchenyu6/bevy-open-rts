@@ -2,8 +2,6 @@
 //!
 //! Pure move out of lib.rs (module-split Stage 1); see IMPLEMENTATION_PLAN.md.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 mod endpoints;
@@ -53,7 +51,7 @@ pub(crate) fn separate_units(
     time: Res<Time>,
     relations: Res<TeamRelations>,
     map_bounds: Res<MapBounds>,
-    terrain: Res<TerrainHeightField>,
+    terrain: Res<TerrainField>,
     mut units: Query<
         (
             &Team,
@@ -205,14 +203,12 @@ pub(crate) struct NavGrid {
 }
 
 impl NavGrid {
-    /// Full rebuild: static obstacles plus terrain cliffs. A cell whose height
-    /// differs from a 4-neighbor by more than a unit can climb becomes blocked,
-    /// so cliff bands stop A*/line_clear while gentle ramps stay open.
+    /// Full rebuild: static obstacles plus everything the terrain does not let pass.
     pub(crate) fn rebuild_with_terrain(
         &mut self,
         bounds: MapBounds,
         obstacles: &[(Vec3, f32)],
-        terrain: &TerrainHeightField,
+        terrain: &TerrainField,
     ) {
         self.origin_x = -bounds.half_width;
         self.origin_z = -bounds.half_depth;
@@ -237,22 +233,15 @@ impl NavGrid {
                 }
             }
         }
-        if !terrain.is_flat() {
+        if !terrain.is_empty() {
             for cz in 0..self.height {
                 for cx in 0..self.width {
-                    let here = terrain.height_at(self.cell_center(cx, cz));
-                    let cliff = [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)]
-                        .iter()
-                        .any(|&(dx, dz)| {
-                            let nx = (cx + dx).clamp(0, self.width - 1);
-                            let nz = (cz + dz).clamp(0, self.height - 1);
-                            let there = terrain.height_at(self.cell_center(nx, nz));
-                            (there - here).abs() > TERRAIN_MAX_STEP_M
-                        });
-                    if cliff {
-                        self.blocked[(cz * self.width + cx) as usize] = true;
-                        self.terrain_blocked[(cz * self.width + cx) as usize] = true;
-                    }
+                    let index = (cz * self.width + cx) as usize;
+                    self.terrain_blocked[index] = !terrain.ground(cx, cz).is_passable();
+                    // Bodies keep one cell away from anything they cannot enter.
+                    self.blocked[index] |= (-1..=1).any(|dz| {
+                        (-1..=1).any(|dx| !terrain.ground(cx + dx, cz + dz).is_passable())
+                    });
                 }
             }
         }
@@ -498,7 +487,7 @@ pub(crate) struct PlannedPath {
 /// Rebuilds the nav grid when structures/resource nodes appear or disappear.
 pub(crate) fn rebuild_nav_grid(
     map_bounds: Res<MapBounds>,
-    terrain: Res<TerrainHeightField>,
+    terrain: Res<TerrainField>,
     mut grid: ResMut<NavGrid>,
     obstacles: Query<
         (&Transform, &Selectable, Option<&Health>),
@@ -614,7 +603,7 @@ mod tests {
         // blocked, A* must find a detour and string-pull it into few waypoints.
         let bounds = MapBounds::from_size((10.0, 10.0));
         let wall = vec![(Vec3::ZERO, 1.5)];
-        grid.rebuild_with_terrain(bounds, &wall, &TerrainHeightField::default());
+        grid.rebuild_with_terrain(bounds, &wall, &TerrainField::default());
         let from = Vec3::new(-4.0, 0.0, 0.0);
         let to = Vec3::new(4.0, 0.0, 0.0);
         assert!(
@@ -645,7 +634,7 @@ mod tests {
         let rocks: Vec<(Vec3, f32)> = (0..9)
             .map(|i| (Vec3::new(-6.0 + i as f32 * 1.5, 0.0, 0.0), 0.8))
             .collect();
-        grid.rebuild_with_terrain(bounds, &rocks, &TerrainHeightField::default());
+        grid.rebuild_with_terrain(bounds, &rocks, &TerrainField::default());
         let from = Vec3::new(0.0, 0.0, -6.0);
         let to = Vec3::new(0.0, 0.0, 6.0);
         assert!(
@@ -668,7 +657,7 @@ mod tests {
         grid.rebuild_with_terrain(
             MapBounds::from_size((10.0, 10.0)),
             &[],
-            &TerrainHeightField::default(),
+            &TerrainField::default(),
         );
         assert!(grid.line_clear(Vec3::new(-4.0, 0.0, -4.0), Vec3::new(4.0, 0.0, 4.0)));
     }

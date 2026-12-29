@@ -79,7 +79,7 @@ fn count<F: bevy::ecs::query::QueryFilter>(app: &mut App) -> usize {
 }
 
 fn spawn_strike_at_camera_focus(app: &mut App) {
-    let focus = app.world().resource::<RtsCamera>().focus;
+    let focus = app.world().resource::<RtsCamera>().goal.focus;
     let world = app.world_mut();
     let mut commands = world.commands();
     spawn_strike_impact(&mut commands, focus, 4.8, Team::Player(0));
@@ -109,7 +109,7 @@ fn strike_near_the_camera_shakes_it_and_queues_secondary_explosions() {
 #[test]
 fn distant_strike_does_not_shake_the_camera() {
     let mut app = running_match();
-    let focus = app.world().resource::<RtsCamera>().focus;
+    let focus = app.world().resource::<RtsCamera>().goal.focus;
     let far = focus + Vec3::new(CAMERA_SHAKE_FAR_DISTANCE + 5.0, 0.0, 0.0);
     {
         let world = app.world_mut();
@@ -126,7 +126,7 @@ fn distant_strike_does_not_shake_the_camera() {
 #[test]
 fn rifle_fire_never_shakes_the_camera() {
     let mut app = running_match();
-    let focus = app.world().resource::<RtsCamera>().focus;
+    let focus = app.world().resource::<RtsCamera>().goal.focus;
     {
         let world = app.world_mut();
         let mut commands = world.commands();
@@ -159,7 +159,7 @@ fn combat_feel_never_writes_simulation_state() {
         simulation_fingerprint(&mut loud),
         "twin matches must start identical"
     );
-    let focus_before = loud.world().resource::<RtsCamera>().focus;
+    let focus_before = loud.world().resource::<RtsCamera>().goal.focus;
     let mut shook = false;
     for tick in 0..90 {
         if tick % 15 == 0 {
@@ -194,8 +194,8 @@ fn combat_feel_never_writes_simulation_state() {
         "feel effects moved or damaged a real actor"
     );
     assert_eq!(
-        loud.world().resource::<RtsCamera>().focus,
-        quiet.world().resource::<RtsCamera>().focus,
+        loud.world().resource::<RtsCamera>().goal.focus,
+        quiet.world().resource::<RtsCamera>().goal.focus,
         "camera shake leaked into the camera focus the game reads"
     );
 }
@@ -310,7 +310,7 @@ fn resolved_match_clears_in_flight_feel_effects_but_keeps_the_battlefield() {
 #[test]
 fn weapon_tracer_alone_stages_a_muzzle_flash() {
     let mut app = running_match();
-    let focus = app.world().resource::<RtsCamera>().focus;
+    let focus = app.world().resource::<RtsCamera>().goal.focus;
     app.update();
     let before = count::<With<CombatFlash>>(&mut app);
     {
@@ -329,7 +329,7 @@ fn weapon_tracer_alone_stages_a_muzzle_flash() {
 #[test]
 fn replicated_unit_death_stages_a_wreck_once_and_then_expires() {
     let mut app = running_match();
-    let focus = app.world().resource::<RtsCamera>().focus;
+    let focus = app.world().resource::<RtsCamera>().goal.focus;
     app.update();
     let wrecks = count::<With<CombatWreckage>>(&mut app);
     {
@@ -359,7 +359,7 @@ fn replicated_unit_death_stages_a_wreck_once_and_then_expires() {
 #[test]
 fn locally_simulated_unit_death_is_announced_but_not_staged_twice() {
     let mut app = running_match();
-    let focus = app.world().resource::<RtsCamera>().focus;
+    let focus = app.world().resource::<RtsCamera>().goal.focus;
     app.update();
     let wrecks = count::<With<CombatWreckage>>(&mut app);
     {
@@ -503,7 +503,7 @@ fn units_wire_live_motion_state_react_to_damage_and_emp_without_drifting_root() 
 #[test]
 fn strike_and_shots_spawn_additive_juice_and_zoom_punch_then_clear_on_match_end() {
     let mut app = running_match();
-    let focus = app.world().resource::<RtsCamera>().focus;
+    let focus = app.world().resource::<RtsCamera>().goal.focus;
     app.update();
     {
         let world = app.world_mut();
@@ -650,7 +650,7 @@ fn screen_shake_off_suppresses_chromatic_aberration_pulse() {
 #[test]
 fn combat_streak_reveals_hud_badge_at_three_hits_and_clears_on_match_end() {
     let mut app = running_match();
-    let focus = app.world().resource::<RtsCamera>().focus;
+    let focus = app.world().resource::<RtsCamera>().goal.focus;
     app.update();
 
     // Hidden initially.

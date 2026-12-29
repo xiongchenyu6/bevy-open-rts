@@ -4,8 +4,6 @@
 //! rotating the node spins the dish in place and the node's GlobalTransform
 //! gives the true chimney mouth for smoke spawns.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 /// A dish node that sweeps around its own axis.

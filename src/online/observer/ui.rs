@@ -10,7 +10,7 @@ pub(in crate::online) fn record(
     mode: Res<CommandMode>,
     visible_player: Res<VisiblePlayer>,
     zones: Res<HudHitZones>,
-    terrain: Res<TerrainHeightField>,
+    terrain: Res<TerrainField>,
     cameras: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     selected: Query<

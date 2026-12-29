@@ -5,18 +5,8 @@
 //! Pure move out of lib.rs (module-split Stage 6); see IMPLEMENTATION_PLAN.md.
 
 use bevy::camera::{ClearColorConfig, RenderTarget, ScalingMode};
-use bevy::prelude::*;
-use bevy_rts_camera::RtsCamera as RtsCam;
 
 use crate::*;
-
-#[cfg(not(target_arch = "wasm32"))]
-mod camera_edges;
-#[cfg(not(target_arch = "wasm32"))]
-pub use camera_edges::{
-    capture_camera_edge_observation, capture_camera_menu_button, capture_camera_menu_observation,
-    capture_camera_minimap_point, capture_camera_mouse_wheel,
-};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod portrait_export;
@@ -192,8 +182,8 @@ pub fn build_capture_app(width: u32, height: u32) -> App {
         std::time::Duration::from_secs_f32(1.0 / 30.0),
     ));
 
-    configure_scene_lighting(&mut app);
-    app.insert_resource(ClearColor(Color::srgb(0.028, 0.034, 0.045)))
+    app.add_plugins(ScenePlugin)
+        .insert_resource(ClearColor(Color::srgb(0.028, 0.034, 0.045)))
         .insert_resource(StartupLoadingPolicy {
             preload_assets: true,
         })
@@ -264,8 +254,6 @@ pub fn build_model_harness_capture_app(width: u32, height: u32) -> App {
     ))
     .insert_resource(ClearColor(Color::srgb(0.028, 0.034, 0.045)))
     .insert_resource(RenderErrorHandler(handle_render_error));
-
-    configure_scene_lighting(&mut app);
 
     let image = Image::new_target_texture(
         width,
@@ -377,8 +365,7 @@ pub fn capture_spawn_model_harness_page(
         world.spawn((
             Name::new("Model Harness Camera"),
             Camera3d::default(),
-            bevy::camera::Hdr,
-            cinematic_camera_look(),
+            picture_finish(),
             Camera {
                 clear_color: ClearColorConfig::Custom(Color::srgb(0.028, 0.034, 0.045)),
                 ..default()
@@ -559,15 +546,17 @@ pub fn capture_world_to_screen(app: &mut App, world_pos: Vec3) -> Option<Vec2> {
 pub fn capture_focus_camera_on(app: &mut App, focus: Vec3) {
     let bounds = *app.world().resource::<MapBounds>();
     let mut camera = app.world_mut().resource_mut::<RtsCamera>();
-    set_camera_focus_safely(&mut camera, focus, bounds);
-    camera.pending_jump = true;
+    camera.look_at(focus, bounds);
 }
 
 /// Zooms the capture camera all the way in (for close-up model inspection).
 pub fn capture_zoom_camera_closest(app: &mut App) {
     let mut camera = app.world_mut().resource_mut::<RtsCamera>();
-    camera.distance = CAMERA_MIN_DISTANCE;
-    camera.pending_jump = true;
+    let view = CameraView {
+        distance: CAMERA_MIN_DISTANCE,
+        ..camera.goal
+    };
+    camera.jump_to(view);
 }
 
 /// Hides the opening briefing so focused proof screenshots can show the world
@@ -1046,8 +1035,11 @@ pub fn capture_stage_art_combat(app: &mut App) -> Option<Vec3> {
     // Fit all three siege vehicles and the target; a model-inspection zoom
     // cuts the front/rear vehicles out of the frame.
     let mut camera = world.resource_mut::<RtsCamera>();
-    camera.distance = 24.0;
-    camera.pending_jump = true;
+    let view = CameraView {
+        distance: 24.0,
+        ..camera.goal
+    };
+    camera.jump_to(view);
     Some(position)
 }
 
@@ -1072,8 +1064,7 @@ pub fn capture_set_weather(app: &mut App, kind: &str) -> bool {
     let kind = match kind {
         "clear" => WeatherKind::Clear,
         "overcast" => WeatherKind::Overcast,
-        "rain" => WeatherKind::Rain,
-        "sandstorm" => WeatherKind::Sandstorm,
+        "storm" => WeatherKind::Storm,
         _ => return false,
     };
     let mut weather = app.world_mut().resource_mut::<WeatherState>();
@@ -1093,7 +1084,7 @@ pub fn capture_start_mission(app: &mut App, index: usize) -> bool {
         return false;
     };
     let world = app.world_mut();
-    world.resource_mut::<SelectedSkirmishMap>().godot_path = settings.map_path;
+    world.resource_mut::<SelectedSkirmishMap>().id = settings.map_id;
     *world.resource_mut::<MatchSetupSettings>() = settings;
     world.resource_mut::<ActiveMission>().0 = Some(index);
     *world.resource_mut::<MissionTriggerState>() = MissionTriggerState::default();
@@ -1452,8 +1443,8 @@ pub fn capture_construction_contact_debug(app: &mut App) -> serde_json::Value {
     }).collect();
     let camera_state = world.get_resource::<RtsCamera>().map(|camera| {
         serde_json::json!({
-            "focus": camera.focus.to_array(), "distance": camera.distance,
-            "yaw": camera.yaw, "pitch": camera.pitch, "pending_jump": camera.pending_jump,
+            "focus": camera.goal.focus.to_array(), "distance": camera.goal.distance,
+            "yaw": camera.goal.yaw,
         })
     });
     let rendered_camera = {
@@ -2386,23 +2377,8 @@ pub fn capture_select_map(app: &mut App, map_id: &str) -> Result<(), String> {
                     .join(", ")
             )
         })?;
-    app.world_mut()
-        .resource_mut::<MatchSetupSettings>()
-        .map_path = map.godot_path;
-    app.world_mut()
-        .resource_mut::<SelectedSkirmishMap>()
-        .godot_path = map.godot_path;
-    Ok(())
-}
-
-/// Diagnostic-only camera framing of a genuine per-player fog boundary.
-/// Does not create actors, grant sight, or change explored memory.
-pub fn capture_frame_fog_edge(app: &mut App) -> Result<(), String> {
-    app.world_mut()
-        .insert_resource(VisiblePlayer::per_player(Team::Player(0)));
-    let (_, own_hq, _) =
-        capture_player_command_center(app).ok_or("fog diagnostic requires an existing owned HQ")?;
-    capture_focus_camera_on(app, own_hq + Vec3::new(12.0, 0.0, 0.0));
+    app.world_mut().resource_mut::<MatchSetupSettings>().map_id = map.id;
+    app.world_mut().resource_mut::<SelectedSkirmishMap>().id = map.id;
     Ok(())
 }
 
@@ -2417,14 +2393,10 @@ pub fn capture_frame_whole_map(app: &mut App) {
         map.size.0.max(map.size.1)
     };
     let world = app.world_mut();
-    let mut cameras = world.query_filtered::<&mut RtsCam, With<MainCamera>>();
-    for mut camera in cameras.iter_mut(world) {
-        camera.height_max = map_extent * 1.05;
-        camera.height_min = map_extent * 1.05;
-        camera.target_focus.translation = Vec3::ZERO;
-        camera.target_zoom = 0.0;
-        camera.snap = true;
-    }
+    world.resource_mut::<RtsCamera>().jump_to(CameraView {
+        distance: map_extent * 2.0,
+        ..default()
+    });
 }
 
 /// Gives the player a constructed radar uplink (plus a power reactor so it

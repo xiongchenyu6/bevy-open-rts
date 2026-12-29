@@ -3,8 +3,6 @@
 //!
 //! Pure move out of lib.rs (module split); see IMPLEMENTATION_PLAN.md.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 pub(crate) const PRODUCTION_QUEUE_LIMIT: usize = 5;
@@ -222,7 +220,7 @@ pub(crate) fn structure_placement_feedback_text(
 
 pub(crate) fn structure_placement_input(
     mut commands: Commands,
-    terrain: Res<TerrainHeightField>,
+    terrain: Res<TerrainField>,
     mouse: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     window_q: Query<&Window, With<PrimaryWindow>>,
@@ -1491,7 +1489,7 @@ pub(crate) fn draw_structure_placement_preview(
     faction: SkirmishFaction,
     point: Vec3,
     bounds: MapBounds,
-    terrain: &TerrainHeightField,
+    terrain: &TerrainField,
     economies: &Economies,
     structures: &Query<StructurePrereqItem<'_>>,
     occupiers: &Query<
@@ -1716,7 +1714,7 @@ pub(crate) fn structure_placement_validity(
     id: &'static str,
     point: Vec3,
     bounds: MapBounds,
-    terrain: &TerrainHeightField,
+    terrain: &TerrainField,
     economies: &Economies,
     structures: &Query<StructurePrereqItem<'_>>,
     occupiers: &Query<
@@ -1748,7 +1746,7 @@ pub(crate) fn structure_placement_validity_for_faction(
     id: &'static str,
     point: Vec3,
     bounds: MapBounds,
-    terrain: &TerrainHeightField,
+    terrain: &TerrainField,
     economies: &Economies,
     structures: &Query<StructurePrereqItem<'_>>,
     occupiers: &Query<
@@ -1782,32 +1780,10 @@ pub(crate) fn structure_placement_validity_for_faction(
     if structure_placement_collides(point, def.radius, occupiers) {
         return StructurePlacementValidity::CollidesWithObject;
     }
-    if !terrain_site_is_buildable(terrain, point, def.radius) {
+    if !terrain.is_buildable(point, def.radius) {
         return StructurePlacementValidity::UnevenTerrain;
     }
     StructurePlacementValidity::Valid
-}
-
-/// Structures need level ground: every sampled footprint point must sit within
-/// one climbable step of the center height (rules out cliff edges and ramps).
-pub(crate) fn terrain_site_is_buildable(
-    terrain: &TerrainHeightField,
-    point: Vec3,
-    radius: f32,
-) -> bool {
-    if terrain.is_flat() {
-        return true;
-    }
-    let mut lowest = terrain.height_at(point);
-    let mut highest = lowest;
-    for i in 0..8 {
-        let angle = i as f32 * std::f32::consts::TAU / 8.0;
-        let sample = point + Vec3::new(angle.cos(), 0.0, angle.sin()) * radius;
-        let height = terrain.height_at(sample);
-        lowest = lowest.min(height);
-        highest = highest.max(height);
-    }
-    highest - lowest <= TERRAIN_MAX_STEP_M
 }
 
 pub(crate) fn selected_under_construction_stop_target<'a>(

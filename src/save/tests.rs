@@ -169,7 +169,7 @@ fn sample_save() -> SaveGame {
         fog_remnants: vec![],
         crates: vec![],
         settings: SavedSettings {
-            map_path: "res://source/match/maps/PlainAndSimple.tscn".to_string(),
+            map_id: "dust_basin".to_string(),
             starting_ore: 32,
             starting_crystal: 16,
             active_teams: vec![true, true],

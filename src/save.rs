@@ -4,7 +4,6 @@
 //! explored terrain. Saved entity keys are remapped to newly spawned entities;
 //! runtime Entity values never survive a load. Unsupported schemas are rejected.
 
-use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::*;
@@ -68,7 +67,7 @@ pub(crate) fn collect_save_game(world: &mut World) -> Option<SaveGame> {
     }
     let settings = world.resource::<MatchSetupSettings>();
     let saved_settings = SavedSettings {
-        map_path: settings.map_path.to_string(),
+        map_id: settings.map_id.to_string(),
         starting_ore: settings.starting_resources.ore,
         starting_crystal: settings.starting_resources.crystal,
         active_teams: settings.active_teams.clone(),
@@ -278,7 +277,7 @@ pub(crate) fn collect_save_game(world: &mut World) -> Option<SaveGame> {
         })
         .collect();
     let explored = world
-        .get_resource::<FogOverlay>()
+        .get_resource::<FogOfWar>()
         .map_or_else(Vec::new, |fog| fog.explored.clone());
     let fog_remnants = world
         .query::<(&FogMemoryStructureRemnant, &Transform)>()
@@ -337,9 +336,9 @@ pub(crate) fn collect_save_game(world: &mut World) -> Option<SaveGame> {
 /// Rebuilds `MatchSetupSettings` from a save (the restart flow re-derives the
 /// map/relations/factions from it, exactly like a fresh match start).
 pub(crate) fn match_settings_from_save(save: &SavedSettings) -> Option<MatchSetupSettings> {
-    let map = skirmish_map_by_path(&save.map_path)?;
+    let map = skirmish_map(&save.map_id)?;
     Some(MatchSetupSettings {
-        map_path: map.godot_path,
+        map_id: map.id,
         victory_condition: VictoryCondition::ALL
             .get(save.victory_condition as usize)
             .copied()
@@ -574,7 +573,7 @@ pub(crate) fn apply_loaded_save(world: &mut World) {
             .position(|mission| mission.id == id)
     });
     world.resource_mut::<MissionTriggerState>().fired = save.mission_triggers.clone();
-    if let Some(mut fog) = world.get_resource_mut::<FogOverlay>() {
+    if let Some(mut fog) = world.get_resource_mut::<FogOfWar>() {
         fog.explored = save.explored.clone();
     }
     restore_ai_director(&mut world.resource_mut::<AiDirector>(), &save.ai);

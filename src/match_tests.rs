@@ -282,80 +282,27 @@ fn allied_vision_is_shared_through_allies() {
 }
 
 #[test]
-fn edge_pan_is_disabled_by_options_overlays_and_interactive_ui_only() {
+fn edge_pan_is_disabled_by_options_menu_and_buttons_only() {
     let options = MenuOptionsState::default();
+    let playing = MatchMenuState::default();
     assert_eq!(
-        effective_camera_edge_pan_width(
-            &options,
-            &MatchMenuState::default(),
-            &MatchBriefingState::default(),
-            false,
-        ),
+        edge_pan_width(&options, &playing, false),
         CAMERA_EDGE_PAN_WIDTH
     );
-
-    let mut edge_pan_disabled = options;
-    edge_pan_disabled.camera_edge_pan = false;
-    assert_eq!(
-        effective_camera_edge_pan_width(
-            &edge_pan_disabled,
-            &MatchMenuState::default(),
-            &MatchBriefingState::default(),
-            false,
-        ),
-        0.0
-    );
-
-    assert_eq!(
-        effective_camera_edge_pan_width(
-            &options,
-            &MatchMenuState {
-                visible: true,
-                ..default()
-            },
-            &MatchBriefingState::default(),
-            false,
-        ),
-        0.0
-    );
-    assert_eq!(
-        effective_camera_edge_pan_width(
-            &options,
-            &MatchMenuState::default(),
-            &MatchBriefingState {
-                visible: true,
-                ..default()
-            },
-            false,
-        ),
-        CAMERA_EDGE_PAN_WIDTH,
-        "the opening battle briefing is passive; it must not block edge pan"
-    );
-    assert_eq!(
-        effective_camera_edge_pan_width(
-            &options,
-            &MatchMenuState::default(),
-            &MatchBriefingState::default(),
-            true,
-        ),
-        0.0
-    );
-
-    let mut window = Window {
-        resolution: WindowResolution::new(1280, 720),
+    assert_eq!(edge_pan_width(&options, &playing, true), 0.0, "on a button");
+    let paused = MatchMenuState {
+        visible: true,
         ..default()
     };
-    window.set_cursor_position(Some(Vec2::new(640.0, 10.0)));
-    assert!(cursor_is_over_hud(&window, &HudHitZones::default()));
+    assert_eq!(edge_pan_width(&options, &paused, false), 0.0, "menu open");
+    let switched_off = MenuOptionsState {
+        camera_edge_pan: false,
+        ..options
+    };
     assert_eq!(
-        effective_camera_edge_pan_width(
-            &options,
-            &MatchMenuState::default(),
-            &MatchBriefingState::default(),
-            false,
-        ),
-        CAMERA_EDGE_PAN_WIDTH,
-        "passive HUD strips must not block top/bottom edge pan"
+        edge_pan_width(&switched_off, &playing, false),
+        0.0,
+        "option"
     );
 }
 
@@ -1439,13 +1386,12 @@ fn weather_cycles_between_clear_and_events_deterministically() {
     app.init_resource::<WeatherState>();
     app.add_systems(Update, tick_weather);
 
-    // Starts clear with no fog/rain/dust.
+    // Starts clear.
     {
         let weather = app.world().resource::<WeatherState>();
         assert_eq!(weather.current, WeatherKind::Clear);
-        let params = weather.blended();
-        assert_eq!(params.fog_density, 0.0);
-        assert_eq!(params.rain + params.dust, 0.0);
+        assert_eq!(weather.amount(WeatherKind::Clear), 1.0);
+        assert_eq!(weather.amount(WeatherKind::Storm), 0.0);
     }
 
     // Step past the first phase: an event rolls in and cross-fades.
@@ -2825,21 +2771,6 @@ fn support_powers_split_along_faction_doctrine() {
             .count();
         assert!((3..=4).contains(&count), "doctrine size {count}");
     }
-}
-
-#[test]
-fn terrain_detail_variation_probe() {
-    let mut min = f32::MAX;
-    let mut max = f32::MIN;
-    for iz in 0..64 {
-        for ix in 0..64 {
-            let c = terrain_vertex_color(ix as f32 * 1.5 - 48.0, iz as f32 * 1.5 - 48.0);
-            min = min.min(c[0]);
-            max = max.max(c[0]);
-        }
-    }
-    println!("terrain tint range: {min:.3}..{max:.3}");
-    assert!(max - min > 0.12, "noise too flat: {min}..{max}");
 }
 
 // A burst of promotions must collapse into one "×N" battle-log line instead

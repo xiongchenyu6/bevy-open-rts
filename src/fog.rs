@@ -1,8 +1,6 @@
 //! Fog of war: per-entity visibility state, the shroud overlay texture, and
 //! fog memory (last-seen enemy structure remnants).
 
-use bevy::prelude::*;
-
 use crate::*;
 
 pub(crate) const FOG_REVEAL_RADIUS: f32 = 11.5;
@@ -25,28 +23,29 @@ pub(crate) struct FogMemoryStructureRemnant {
 #[derive(Component)]
 pub(crate) struct VisionRadius(pub(crate) f32);
 
-/// Fog-of-war shroud texture resolution (pixels per side) drawn over the map.
-pub(crate) const FOG_OVERLAY_RES: usize = 192;
+/// Grid cells along each side of the map in which sight is remembered and drawn.
+pub(crate) const FOG_TEXELS: usize = 256;
+/// The picture of the fog follows sight at this pace.
+const FOG_REDRAW_SECONDS: f32 = 0.05;
+const FOG_GLIDE_PER_SECOND: f32 = 7.0;
 
-/// Alpha of the dim shroud over explored-but-not-currently-visible terrain.
-/// Keep this LIGHT: it multiplies with the filmic exposure, and at 150 the
-/// explored map read as nearly unexplored-black ("点亮的地图很快就黑了").
-pub(crate) const FOG_OVERLAY_EXPLORED_ALPHA: u8 = 92;
-
-/// Height above the terrain at which the shroud plane sits.
-pub(crate) const FOG_OVERLAY_Y: f32 = 0.06;
-
-/// Marker for the textured shroud plane covering the whole map.
-#[derive(Component)]
-pub(crate) struct FogOverlayPlane;
-
-/// Live fog-of-war shroud: a CPU-updated texture sampled over the map. Each cell
-/// is clear where the viewing player (or an ally) currently sees, dimmed where it
-/// was explored before, and black where never seen (godot's shroud+fog layers).
+/// What the viewing player has seen of the map.
 #[derive(Resource)]
-pub(crate) struct FogOverlay {
-    pub(crate) handle: Handle<Image>,
+pub(crate) struct FogOfWar {
     pub(crate) explored: Vec<bool>,
+    /// Seen now and seen before as drawn, 0..=1. Glides after the facts.
+    shown: Vec<Vec2>,
+    since_redraw: f32,
+}
+
+impl Default for FogOfWar {
+    fn default() -> Self {
+        Self {
+            explored: vec![false; FOG_TEXELS * FOG_TEXELS],
+            shown: vec![Vec2::ZERO; FOG_TEXELS * FOG_TEXELS],
+            since_redraw: FOG_REDRAW_SECONDS,
+        }
+    }
 }
 
 pub(crate) fn initial_visibility_state(team: Team, visible_team: Team) -> VisibilityState {
@@ -63,172 +62,118 @@ pub(crate) fn initial_visibility(team: Team, visible_team: Team) -> Visibility {
     }
 }
 
-pub(crate) fn spawn_fog_overlay(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    images: &mut Assets<Image>,
-    bounds: MapBounds,
-    surface_y: f32,
-) {
-    use bevy::image::ImageSampler;
-    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-
-    // Start fully shrouded (opaque black, alpha 255). `update_fog_overlay` carves
-    // out the seen/explored areas each frame.
-    let data = [0u8, 0, 0, 255].repeat(FOG_OVERLAY_RES * FOG_OVERLAY_RES);
-    let mut image = Image::new(
-        Extent3d {
-            width: FOG_OVERLAY_RES as u32,
-            height: FOG_OVERLAY_RES as u32,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        bevy::asset::RenderAssetUsages::all(),
-    );
-    // Linear filtering smooths the low-res shroud into soft fog edges.
-    image.sampler = ImageSampler::linear();
-    let handle = images.add(image);
-
-    commands.spawn((
-        Name::new("Fog of war shroud"),
-        Mesh3d(
-            meshes.add(
-                Plane3d::default()
-                    .mesh()
-                    .size(bounds.half_width * 2.0, bounds.half_depth * 2.0),
-            ),
-        ),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::WHITE,
-            base_color_texture: Some(handle.clone()),
-            alpha_mode: AlphaMode::Blend,
-            unlit: true,
-            ..default()
-        })),
-        Transform::from_xyz(0.0, surface_y, 0.0),
-        FogOverlayPlane,
-        bevy::light::NotShadowCaster,
-        MatchScopedEntity,
-    ));
-
-    commands.insert_resource(FogOverlay {
-        handle,
-        explored: vec![false; FOG_OVERLAY_RES * FOG_OVERLAY_RES],
-    });
-}
-
-/// Repaints the fog shroud texture from the viewing player's (and allies')
-/// current vision. Clear where seen now, dim where explored before, black where
-/// never seen. Hidden entirely in spectator/all-visible mode.
-pub(crate) fn update_fog_overlay(
+/// Remembers what the viewing player and allies see now and draws it into the fog picture that
+/// every world material reads (red: seen now, green: seen before).
+pub(crate) fn update_fog_of_war(
+    time: Res<Time>,
     visible_player: Res<VisiblePlayer>,
     relations: Res<TeamRelations>,
-    bounds: Option<Res<MapBounds>>,
-    fog: Option<ResMut<FogOverlay>>,
-    images: Option<ResMut<Assets<Image>>>,
+    bounds: Res<MapBounds>,
+    mut fog: ResMut<FogOfWar>,
     revealers: Query<(&Team, &Transform, &VisionRadius, &VisibilityState)>,
-    mut overlay_vis: Query<&mut Visibility, With<FogOverlayPlane>>,
+    shared: Option<Res<WorldShared>>,
+    images: Option<ResMut<Assets<Image>>>,
 ) {
-    let (Some(bounds), Some(mut fog), Some(mut images)) = (bounds, fog, images) else {
+    fog.since_redraw += time.delta_secs();
+    if fog.since_redraw < FOG_REDRAW_SECONDS {
+        return;
+    }
+    let elapsed = fog.since_redraw;
+    fog.since_redraw = 0.0;
+    let everything = visible_player.all_players_visible();
+    let mut seen = vec![everything; FOG_TEXELS * FOG_TEXELS];
+    if !everything {
+        for (team, transform, vision, state) in &revealers {
+            if state.visible && relations.are_allied(visible_player.team, *team) {
+                let radius = vision.0 + FOG_COMPENSATION;
+                mark_disc(&mut seen, *bounds, transform.translation, radius);
+            }
+        }
+        for (explored, seen) in fog.explored.iter_mut().zip(&seen) {
+            *explored |= seen;
+        }
+    }
+    let (Some(shared), Some(mut images)) = (shared, images) else {
         return;
     };
-    let bounds = *bounds;
-    let hide_fog = visible_player.all_players_visible();
-    for mut visibility in &mut overlay_vis {
-        *visibility = if hide_fog {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        };
-    }
-    if hide_fog {
+    let now = softened(&seen);
+    let before = if everything {
+        now.clone()
+    } else {
+        softened(&fog.explored)
+    };
+    let t = 1.0 - (-FOG_GLIDE_PER_SECOND * elapsed).exp();
+    let Some(mut image) = images.get_mut(&shared.fog) else {
         return;
+    };
+    let Some(pixels) = image.data.as_mut() else {
+        return;
+    };
+    for (((shown, pixel), now), before) in fog
+        .shown
+        .iter_mut()
+        .zip(pixels.chunks_exact_mut(2))
+        .zip(now)
+        .zip(before)
+    {
+        *shown = shown.lerp(Vec2::new(now, before), t);
+        pixel[0] = (shown.x * 255.0 + 0.5) as u8;
+        pixel[1] = (shown.y * 255.0 + 0.5) as u8;
     }
-    let visible_team = visible_player.team;
-    let res = FOG_OVERLAY_RES;
-    let mut visible_now = vec![false; res * res];
-    let (hw, hd) = (bounds.half_width.max(0.01), bounds.half_depth.max(0.01));
-    for (team, transform, vision, state) in &revealers {
-        if !state.visible || !relations.are_allied(visible_team, *team) {
-            continue;
-        }
-        let r = vision.0 + FOG_COMPENSATION;
-        let pos = transform.translation;
-        // Center + radius in texture pixels (map is centered on the origin).
-        let cu = (pos.x + hw) / (2.0 * hw) * res as f32;
-        let cv = (pos.z + hd) / (2.0 * hd) * res as f32;
-        let pr_x = (r / (2.0 * hw) * res as f32).max(0.5);
-        let pr_z = (r / (2.0 * hd) * res as f32).max(0.5);
-        let min_x = ((cu - pr_x).floor().max(0.0)) as usize;
-        let max_x = ((cu + pr_x).ceil().min(res as f32 - 1.0)) as usize;
-        let min_y = ((cv - pr_z).floor().max(0.0)) as usize;
-        let max_y = ((cv + pr_z).ceil().min(res as f32 - 1.0)) as usize;
-        for py in min_y..=max_y {
-            for px in min_x..=max_x {
-                let dx = (px as f32 + 0.5 - cu) / pr_x;
-                let dy = (py as f32 + 0.5 - cv) / pr_z;
-                if dx * dx + dy * dy <= 1.0 {
-                    visible_now[py * res + px] = true;
-                }
+}
+
+fn mark_disc(cells: &mut [bool], bounds: MapBounds, centre: Vec3, radius: f32) {
+    let half = Vec2::new(bounds.half_width, bounds.half_depth);
+    let per_metre = FOG_TEXELS as f32 / (2.0 * half);
+    let c = (centre.xz() + half) * per_metre;
+    let r = radius * per_metre;
+    let last = FOG_TEXELS as f32 - 1.0;
+    let low = (c - r)
+        .floor()
+        .clamp(Vec2::ZERO, Vec2::splat(last))
+        .as_usizevec2();
+    let high = (c + r)
+        .ceil()
+        .clamp(Vec2::ZERO, Vec2::splat(last))
+        .as_usizevec2();
+    for y in low.y..=high.y {
+        for x in low.x..=high.x {
+            let d = (Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - c) / r;
+            if d.length_squared() <= 1.0 {
+                cells[y * FOG_TEXELS + x] = true;
             }
         }
     }
-    let Some(mut image) = images.get_mut(&fog.handle) else {
-        return;
-    };
-    let Some(data) = image.data.as_mut() else {
-        return;
-    };
-    for i in 0..res * res {
-        if visible_now[i] {
-            fog.explored[i] = true;
-        }
-        data[i * 4 + 3] = if visible_now[i] {
-            0
-        } else if fog.explored[i] {
-            FOG_OVERLAY_EXPLORED_ALPHA
-        } else {
-            255
-        };
-    }
-    feather_fog_alpha(data, res);
 }
 
-/// Feather only the displayed alpha. The original boolean visibility and
-/// explored memory remain exact; this never changes entity sight or selection.
-fn feather_fog_alpha(data: &mut [u8], res: usize) {
-    const WEIGHTS: [u32; 5] = [1, 4, 6, 4, 1];
-    let original: Vec<u8> = data.chunks_exact(4).map(|pixel| pixel[3]).collect();
-    let mut horizontal = vec![0u32; res * res];
-    for y in 0..res {
-        for x in 0..res {
-            horizontal[y * res + x] = WEIGHTS
-                .iter()
-                .enumerate()
-                .map(|(tap, weight)| {
-                    let px = (x as isize + tap as isize - 2).clamp(0, res as isize - 1) as usize;
-                    original[y * res + px] as u32 * weight
-                })
-                .sum();
-        }
-    }
-    for y in 0..res {
-        for x in 0..res {
-            let sum: u32 = WEIGHTS
-                .iter()
-                .enumerate()
-                .map(|(tap, weight)| {
-                    let py = (y as isize + tap as isize - 2).clamp(0, res as isize - 1) as usize;
-                    horizontal[py * res + x] * weight
-                })
-                .sum();
-            let i = y * res + x;
-            data[i * 4 + 3] = ((sum + 128) / 256) as u8;
-        }
-    }
+/// The cells as numbers with a soft border.
+fn softened(cells: &[bool]) -> Vec<f32> {
+    const WEIGHTS: [f32; 5] = [0.0625, 0.25, 0.375, 0.25, 0.0625];
+    let across = |source: &[f32], step: usize| -> Vec<f32> {
+        let line = |i: usize| {
+            if step == 1 {
+                i % FOG_TEXELS
+            } else {
+                i / FOG_TEXELS
+            }
+        };
+        (0..source.len())
+            .map(|i| {
+                (0..5)
+                    .map(|tap| {
+                        let at = line(i) as i32 + tap - 2;
+                        let shift = at.clamp(0, FOG_TEXELS as i32 - 1) - line(i) as i32;
+                        source[(i as i32 + shift * step as i32) as usize] * WEIGHTS[tap as usize]
+                    })
+                    .sum()
+            })
+            .collect()
+    };
+    let numbers = cells
+        .iter()
+        .map(|cell| f32::from(*cell))
+        .collect::<Vec<_>>();
+    across(&across(&numbers, 1), FOG_TEXELS)
 }
 
 pub(crate) fn update_visibility(
@@ -381,57 +326,34 @@ pub(crate) fn spawn_fog_memory_structure_remnant(
 }
 
 #[cfg(test)]
-mod fog_feather_tests {
+mod tests {
     use super::*;
 
-    fn pixels(alpha: &[u8]) -> Vec<u8> {
-        alpha.iter().flat_map(|&a| [0, 0, 0, a]).collect()
-    }
-
     #[test]
-    fn fog_feather_preserves_uniform_visibility_states_and_rgb() {
-        for alpha in [0, FOG_OVERLAY_EXPLORED_ALPHA, 255] {
-            let mut data = pixels(&[alpha; 49]);
-            let before = data.clone();
-            feather_fog_alpha(&mut data, 7);
-            assert_eq!(data, before);
+    fn a_disc_covers_its_radius_and_nothing_beyond() {
+        let bounds = MapBounds::from_size((100.0, 60.0));
+        let mut cells = vec![false; FOG_TEXELS * FOG_TEXELS];
+        let centre = Vec3::new(20.0, 0.0, -10.0);
+        mark_disc(&mut cells, bounds, centre, 9.0);
+        for (i, cell) in cells.iter().enumerate() {
+            let at = Vec3::new(
+                ((i % FOG_TEXELS) as f32 + 0.5) / FOG_TEXELS as f32 * 100.0 - 50.0,
+                0.0,
+                ((i / FOG_TEXELS) as f32 + 0.5) / FOG_TEXELS as f32 * 60.0 - 30.0,
+            );
+            assert_eq!(*cell, at.distance(centre) <= 9.0, "{at}");
         }
     }
 
     #[test]
-    fn fog_feather_forms_a_monotonic_display_gradient_across_the_boundary() {
-        let original: Vec<u8> = (0..81).map(|i| if i % 9 < 5 { 0 } else { 255 }).collect();
-        let mut data = pixels(&original);
-        feather_fog_alpha(&mut data, 9);
-        let edge: Vec<u8> = (0..9).map(|x| data[(4 * 9 + x) * 4 + 3]).collect();
-        assert_eq!(edge[0], 0);
-        assert!(edge[3] > 0 && edge[3] < edge[4] && edge[4] < 255);
-        assert!(edge.windows(2).all(|pair| pair[0] <= pair[1]));
-        assert!(edge[5] > edge[4] && edge[5] < edge[6] && edge[6] < 255);
-        assert_eq!(edge[8], 255);
-    }
-
-    #[test]
-    fn fog_feather_blends_all_display_states_without_changing_rgb() {
-        let original: Vec<u8> = (0..81)
-            .map(|i| match i % 9 {
-                0..=2 => 0,
-                3..=5 => FOG_OVERLAY_EXPLORED_ALPHA,
-                _ => 255,
-            })
-            .collect();
-        let mut data = pixels(&original);
-        feather_fog_alpha(&mut data, 9);
-        let row: Vec<u8> = (0..9).map(|x| data[(4 * 9 + x) * 4 + 3]).collect();
-        assert!(row.windows(2).all(|pair| pair[0] <= pair[1]));
-        assert!(
-            row.iter()
-                .any(|&alpha| alpha > 0 && alpha < FOG_OVERLAY_EXPLORED_ALPHA)
-        );
-        assert!(
-            row.iter()
-                .any(|&alpha| alpha > FOG_OVERLAY_EXPLORED_ALPHA && alpha < 255)
-        );
-        assert!(data.chunks_exact(4).all(|pixel| pixel[..3] == [0, 0, 0]));
+    fn the_border_between_seen_and_unseen_is_a_gradient() {
+        let cells = (0..FOG_TEXELS * FOG_TEXELS)
+            .map(|i| i % FOG_TEXELS < 100)
+            .collect::<Vec<_>>();
+        let soft = softened(&cells);
+        let row = &soft[50 * FOG_TEXELS..51 * FOG_TEXELS];
+        assert_eq!((row[90], row[110]), (1.0, 0.0));
+        assert!(row.windows(2).all(|pair| pair[0] >= pair[1]));
+        assert!(row[99] > 0.5 && row[99] < 1.0 && row[100] > 0.0 && row[100] < 0.5);
     }
 }

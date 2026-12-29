@@ -68,14 +68,16 @@ fn roundtrips(id: &str) {
     let expected = poses(app.world_mut(), id);
     assert!(!expected.is_empty());
     let def = registry::entity(id).unwrap();
-    assert!(expected.iter().all(|p| p.0.y == def.height));
+    let field = app.world().resource::<TerrainField>().clone();
+    let ground = |p: Vec3| match def.domain {
+        registry::MoveDomain::Air => def.height,
+        registry::MoveDomain::Terrain => field.height_at(p),
+    };
+    assert!(expected.iter().all(|p| p.0.y == ground(p.0)));
     let original = collect_save_game(app.world_mut()).unwrap();
-    assert!(
-        original
-            .units
-            .iter()
-            .any(|u| u.id == id && u.team == 0 && u.position[1] == def.height)
-    );
+    assert!(original.units.iter().any(|u| u.id == id
+        && u.team == 0
+        && u.position[1] == ground(Vec3::from_array(u.position))));
     // First apply, then a new collect/save/load cycle: any erroneous offset would accumulate.
     let mut next = original.clone();
     for _ in 0..3 {

@@ -77,7 +77,7 @@ mod tests {
     }
     #[test]
     fn four_and_eight_slot_lobbies_keep_actions_outside_scrollable_player_content() {
-        for map_id in ["plain_and_simple", "big_arena"] {
+        for map_id in ["dust_basin", "caldera"] {
             let mut app = build_game_app(GameAppMode::Headless);
             let mut lobby = OnlineLobbySnapshot::new("LOCAL-QA".into(), "Host".into());
             resize_lobby_for_map(

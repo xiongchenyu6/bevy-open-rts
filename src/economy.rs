@@ -3,8 +3,6 @@
 //!
 //! Pure move out of lib.rs (module split); see IMPLEMENTATION_PLAN.md.
 
-use bevy::prelude::*;
-
 use crate::*;
 
 #[cfg(test)]
@@ -54,8 +52,7 @@ pub(crate) struct ResourceSpec {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct NamedSupplyCrateSpec {
-    pub(crate) name: &'static str,
+pub(crate) struct SupplyCrateSpec {
     pub(crate) effect: SupplyCrateEffect,
     pub(crate) position: (f32, f32),
 }

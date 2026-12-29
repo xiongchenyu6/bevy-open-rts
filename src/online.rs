@@ -7,7 +7,6 @@
 use bevy::{
     ecs::system::SystemParam,
     input::keyboard::{Key, KeyboardInput},
-    prelude::*,
     tasks::IoTaskPool,
 };
 #[cfg(test)]
@@ -1225,7 +1224,7 @@ struct OnlineCommandApplyParams<'w, 's> {
     session: Res<'w, OnlineSession>,
     inbox: ResMut<'w, OnlineCommandInbox>,
     asset_server: Option<Res<'w, AssetServer>>,
-    terrain: Option<Res<'w, TerrainHeightField>>,
+    terrain: Option<Res<'w, TerrainField>>,
     map_bounds: Res<'w, MapBounds>,
     relations: Res<'w, TeamRelations>,
     next_id: Option<ResMut<'w, NextSpawnId>>,
@@ -6472,7 +6471,7 @@ fn online_match_setup(
         .map(|slot| slot.team_id)
         .collect::<Vec<_>>();
     Ok(MatchSetupSettings {
-        map_path: map.godot_path,
+        map_id: map.id,
         starting_resources,
         visible_player: VisiblePlayer::per_player(Team::Player(local_runtime_slot)),
         ai_difficulties: skirmish_ai_difficulties_from_controllers(&player_controllers),
@@ -8040,7 +8039,7 @@ mod tests {
             .insert_resource(OnlineCommandInbox::default())
             .insert_resource(MapBounds::default())
             .insert_resource(TeamRelations::default())
-            .insert_resource(TerrainHeightField::default())
+            .insert_resource(TerrainField::default())
             .insert_resource(NextSpawnId(100))
             .insert_resource(economies)
             .insert_resource(BuildQueue::default())

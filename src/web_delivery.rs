@@ -286,7 +286,7 @@ fn touch_camera(
     };
     let (x, y, z) = (read("x"), read("y"), read("zoom"));
     if x.abs() + y.abs() + z.abs() > 0.0 {
-        let scale = camera.distance * 0.003;
+        let scale = camera.goal.distance * 0.0009;
         let (right, up) = views
             .single()
             .map(|view| {
@@ -298,9 +298,12 @@ fn touch_camera(
                 )
             })
             .unwrap_or((Vec3::X, -Vec3::Z));
-        camera.focus += (-right * x + up * y) * scale;
-        camera.distance = safe_camera_distance(camera.distance + z);
-        camera.pending_jump = true;
+        let view = CameraView {
+            focus: camera.goal.focus + (-right * x + up * y) * scale,
+            distance: safe_camera_distance(camera.goal.distance + z),
+            ..camera.goal
+        };
+        camera.jump_to(view);
         for name in ["x", "y", "zoom"] {
             let _ = js_sys::Reflect::set(&v, &name.into(), &0.into());
         }
