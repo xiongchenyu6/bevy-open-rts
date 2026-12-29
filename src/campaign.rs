@@ -179,7 +179,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 (-39.0, 18.0),
             ),
         ],
-        art: "campaign/mission_01-v2.jpg",
+        art: "campaign/mission_01.jpg",
     },
     MissionDef {
         id: "strike_the_outpost",
@@ -208,7 +208,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
             ),
             help(150.0, &[("Tank", 2)], (-27.0, -27.0)),
         ],
-        art: "campaign/mission_02-v2.jpg",
+        art: "campaign/mission_02.jpg",
     },
     MissionDef {
         id: "canyon_siege",
@@ -238,7 +238,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
             ),
             help(241.0, &[("Tank", 3), ("RocketInfantry", 4)], (-42.0, -12.0)),
         ],
-        art: "campaign/mission_03-v2.jpg",
+        art: "campaign/mission_03.jpg",
     },
     MissionDef {
         id: "highland_bastion_stand",
@@ -292,7 +292,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 (-34.0, 1.0),
             ),
         ],
-        art: "campaign/mission_04-v2.jpg",
+        art: "campaign/mission_04.jpg",
     },
     MissionDef {
         id: "twin_front",
@@ -335,7 +335,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
             ),
             help(331.0, &[("Tank", 4), ("RocketInfantry", 4)], (-32.0, -27.0)),
         ],
-        art: "campaign/mission_05-v2.jpg",
+        art: "campaign/mission_05.jpg",
     },
     MissionDef {
         id: "thunder_decapitation",
@@ -375,7 +375,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
                 (-46.0, -43.0),
             ),
         ],
-        art: "campaign/mission_06-v2.jpg",
+        art: "campaign/mission_06.jpg",
     },
 ];
 

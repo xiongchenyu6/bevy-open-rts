@@ -5,6 +5,10 @@ use super::*;
 
 /// Armed enemies this close to a building are a threat to it.
 const ALARM_M: f32 = 15.0;
+/// Buildings further away from home than this are outposts. The army at home goes out for them
+/// only when it is so many times stronger than the intruders.
+const BASE_M: f32 = 24.0;
+const OUTPOST_ODDS: f32 = 1.3;
 /// A unit this close to where it should be is there.
 const CLOSE_M: f32 = 7.0;
 /// Attacks gather this far in front of their target.
@@ -68,10 +72,10 @@ pub(super) fn decide(
         && worth(&reserve) >= skill.enough(mind.waves, waited)
         && threat(side).is_none()
     {
-        let units = if skill.all_in {
-            reserve
-        } else {
+        let units = if skill.holds_back(mind.waves) {
             worth_as_much(reserve, skill.next_wave(mind.waves))
+        } else {
+            reserve
         };
         told.extend(start_attack(side, mind, &units, senses, search));
     }
@@ -109,14 +113,31 @@ pub(super) fn strength(side: &Side) -> f32 {
         .sum()
 }
 
+/// What the units of enemies around a place are worth.
+fn intruders(side: &Side, place: Vec3) -> f32 {
+    side.seen
+        .iter()
+        .filter(|enemy| !enemy.is_building && xz_distance(enemy.place, place) < ALARM_M)
+        .map(|enemy| price(enemy.def))
+        .sum()
+}
+
 /// The place of the armed enemy closest to the base, if one is close to a building.
 pub(super) fn threat(side: &Side) -> Option<Vec3> {
+    let guards = side
+        .units
+        .iter()
+        .filter(|unit| fights(unit) && xz_distance(unit.place(), side.home) < BASE_M * 1.5)
+        .map(|unit| price(unit.def))
+        .sum::<f32>();
     side.seen
         .iter()
         .filter(|enemy| !enemy.is_building && enemy.def.weapon.is_some())
         .filter(|enemy| {
             side.buildings.iter().any(|building| {
+                let is_outpost = xz_distance(building.place, side.home) > BASE_M;
                 xz_distance(building.place, enemy.place) < ALARM_M + building.def.radius
+                    && (!is_outpost || guards > intruders(side, enemy.place) * OUTPOST_ODDS)
             })
         })
         .min_by(|a, b| xz_distance(side.home, a.place).total_cmp(&xz_distance(side.home, b.place)))
@@ -180,15 +201,8 @@ fn defend(
     reserve: &[&OwnUnit],
     senses: &Senses,
 ) -> Option<PlayerCommand> {
-    let intruders = side
-        .seen
-        .iter()
-        .filter(|enemy| !enemy.is_building && xz_distance(enemy.place, threat) < ALARM_M)
-        .map(|enemy| price(enemy.def))
-        .sum::<f32>();
-    let at_home = worth(reserve);
     let mut called = reserve.to_vec();
-    if at_home < intruders
+    if worth(reserve) < intruders(side, threat)
         && let Some(attack) = &mind.attack
         && attack.staging.is_some()
     {

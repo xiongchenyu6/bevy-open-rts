@@ -379,3 +379,26 @@ fn places_of_a_group_are_reachable_and_apart() {
         }
     }
 }
+
+#[test]
+fn two_trucks_that_meet_in_a_narrow_lane_both_get_through() {
+    let mut app = plain();
+    // A wall across the whole map with one gap, twelve metres long and just wider than a truck.
+    for z in [7.3, 19.3, 31.3] {
+        place_building(&mut app, at(0.0, z), 6.0);
+        place_building(&mut app, at(0.0, -z), 6.0);
+    }
+    let west = spawn(&mut app, "Worker", 0, at(-9.0, 0.0));
+    let east = spawn(&mut app, "Worker", 0, at(9.0, 0.0));
+    order(&mut app, west, MoveOrder::to(at(14.0, 0.0)));
+    order(&mut app, east, MoveOrder::to(at(-14.0, 0.0)));
+    let mut worst = 0.0f32;
+    for _ in 0..60 {
+        run(&mut app, 1.0);
+        worst = worst.max(worst_overlap(&app, &[west, east]));
+    }
+    let (west, east) = (place_of(&app, west), place_of(&app, east));
+    assert!(west.x > 12.0, "{west}");
+    assert!(east.x < -12.0, "{east}");
+    assert!(worst < 0.15, "{worst} m into each other");
+}

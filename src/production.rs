@@ -161,7 +161,6 @@ pub(crate) fn process_build_queue(
     standing: Query<(&Transform, &Footprint, &MovementDomain), (With<Unit>, Without<MoveOrder>)>,
     targets: OrderTargets,
     resources: Query<ResourceItem<'_>>,
-    harvesters: Query<&HarvestOrder>,
 ) {
     let player = visible_player_team(visible_player.as_deref());
     let mut busy = Vec::new();
@@ -230,7 +229,7 @@ pub(crate) fn process_build_queue(
             .collect::<Vec<_>>();
         let order = first_order(def, job.team, out, rally, &targets).unwrap_or_else(|| {
             let ore = (def.resource_capacity > 0)
-                .then(|| free_resource(out, None, &resources, &harvesters))
+                .then(|| nearest_resource(out, None, &resources))
                 .flatten();
             if let Some(target) = ore {
                 let state = HarvestState::MovingToResource;

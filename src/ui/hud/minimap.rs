@@ -3,16 +3,20 @@
 
 use std::f32::consts::TAU;
 
-use bevy::math::{uvec2, vec2, vec4};
+use bevy::{
+    asset::RenderAssetUsages,
+    math::{uvec2, vec2, vec4},
+};
 
 use super::*;
 
 /// Pixels of the picture from west to east.
 const ACROSS: usize = 320;
 const REDRAW_SECONDS: f32 = 0.04;
-/// What has never been seen stays nearly dark, what is out of sight dim.
-const UNSEEN: f32 = 0.16;
-const REMEMBERED: f32 = 0.52;
+/// What has never been seen is dark, what is out of sight dim.
+const UNSEEN: f32 = 0.36;
+const REMEMBERED: f32 = 0.66;
+const SEEN: f32 = 1.2;
 /// An alarm is marked for this long.
 const ALARM_SECONDS: f32 = 3.5;
 
@@ -33,6 +37,13 @@ struct Minimap {
     is_held: bool,
 }
 
+/// The ground as a picture that can be painted over again and again.
+fn canvas_of(field: &TerrainField) -> Image {
+    let mut image = overview_image(field, ACROSS);
+    image.asset_usage = RenderAssetUsages::all();
+    image
+}
+
 /// Puts the picture into its frame.
 fn hang_up_map(
     mut commands: Commands,
@@ -48,7 +59,7 @@ fn hang_up_map(
     let height = overview_height(&field, ACROSS);
     minimap.size = uvec2(ACROSS as u32, height as u32);
     minimap.ground = overview_pixels(&field, ACROSS);
-    minimap.image = images.add(overview_image(&field, ACROSS));
+    minimap.image = images.add(canvas_of(&field));
     minimap.since_redraw = REDRAW_SECONDS;
     let shape = minimap.size.as_vec2();
     let shown = shape * Measures::of(&screen).map / shape.max_element();
@@ -241,7 +252,7 @@ fn draw_map(
         } else {
             known.fog.shown_at(place)
         };
-        let light = UNSEEN.lerp(REMEMBERED, seen.y).lerp(1.0, seen.x);
+        let light = UNSEEN.lerp(REMEMBERED, seen.y).lerp(SEEN, seen.x);
         for (pixel, ground) in pixel.iter_mut().zip(ground).take(3) {
             *pixel = (*ground as f32 * light) as u8;
         }
@@ -408,6 +419,12 @@ impl Plugin for MinimapPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_picture_keeps_its_pixels_after_it_was_drawn() {
+        let image = canvas_of(&TerrainField::of(skirmish_map("dust_basin").unwrap()));
+        assert!(image.asset_usage.contains(RenderAssetUsages::MAIN_WORLD));
+    }
 
     #[test]
     fn marks_stay_on_the_picture() {

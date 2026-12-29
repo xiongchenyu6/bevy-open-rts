@@ -80,7 +80,7 @@ fn veil(colour: vec3<f32>, position: vec3<f32>) -> vec3<f32> {
     let s = seen(position);
     let grey = dot(colour, vec3(0.2126, 0.7152, 0.0722));
     let remembered = mix(vec3(grey), colour, 0.45) * vec3(0.30, 0.34, 0.42);
-    let unknown = vec3(0.004, 0.006, 0.010) + remembered * 0.03;
+    let unknown = vec3(0.004, 0.006, 0.010) + remembered * vec3(0.46, 0.48, 0.56);
     let q = abs(position.xz) - world.half;
     let outside = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0);
     let blown = position.xz * 0.075 - globals.time * vec2(0.62, 0.16);

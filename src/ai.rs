@@ -49,9 +49,10 @@ impl AiDifficulty {
                 training_pause: 26.0,
                 guns: 1,
                 tech: 0,
+                guard: 0.0,
                 powers: false,
                 goes_out: false,
-                all_in: false,
+                measured_waves: 8,
                 retreats: false,
             },
             Self::Easy => &Skill {
@@ -63,31 +64,33 @@ impl AiDifficulty {
                 first_wave: 1500.0,
                 growth: 1.25,
                 largest_wave: 6500.0,
-                rest: 90.0,
+                rest: 75.0,
                 training_pause: 13.0,
                 guns: 2,
                 tech: 1,
+                guard: 4.0,
                 powers: false,
                 goes_out: true,
-                all_in: false,
+                measured_waves: 4,
                 retreats: false,
             },
             Self::Normal => &Skill {
                 pause: 1.0,
-                workers: 6,
+                workers: 5,
                 refineries: 2,
                 sites: 2,
-                peace: 200.0,
+                peace: 220.0,
                 first_wave: 3000.0,
                 growth: 1.3,
                 largest_wave: 11_000.0,
                 rest: 35.0,
-                training_pause: 3.0,
+                training_pause: 6.0,
                 guns: 4,
                 tech: 2,
+                guard: 5.0,
                 powers: true,
                 goes_out: true,
-                all_in: true,
+                measured_waves: 0,
                 retreats: true,
             },
             Self::Hard => &Skill {
@@ -95,17 +98,18 @@ impl AiDifficulty {
                 workers: 9,
                 refineries: 3,
                 sites: 3,
-                peace: 150.0,
-                first_wave: 4200.0,
-                growth: 1.3,
-                largest_wave: 16_000.0,
+                peace: 240.0,
+                first_wave: 6500.0,
+                growth: 1.35,
+                largest_wave: 20_000.0,
                 rest: 15.0,
                 training_pause: 0.0,
                 guns: 5,
                 tech: 2,
+                guard: 9.0,
                 powers: true,
                 goes_out: true,
-                all_in: true,
+                measured_waves: 0,
                 retreats: true,
             },
         }
@@ -134,12 +138,14 @@ struct Skill {
     guns: usize,
     /// 0: no radar, 1: radar, 2: laboratory.
     tech: u8,
+    /// What the army is worth before the next building is saved for: ore for every second so far.
+    guard: f32,
     powers: bool,
     /// It scouts and takes neutral buildings and crates.
     goes_out: bool,
-    /// It attacks with everything it has. Otherwise only with what the attack should cost, and it
-    /// stops training when it has twice as much.
-    all_in: bool,
+    /// So many attacks cost no more than planned, and until then it stops training when it has
+    /// twice as much. Later ones take everything it has, so that a match comes to an end.
+    measured_waves: u32,
     /// It takes a beaten attack back.
     retreats: bool,
 }
@@ -154,9 +160,17 @@ impl Skill {
         (self.first_wave * self.growth.powi(waves as i32)).min(self.largest_wave)
     }
 
+    /// Whether the next attack costs no more than planned.
+    fn holds_back(&self, waves: u32) -> bool {
+        waves < self.measured_waves
+    }
+
     /// What an army has to be worth to go, when it has been ready to go for some seconds: always
-    /// less, so that no match comes to a standstill.
+    /// less, in the end whoever is left, so that no match comes to a standstill.
     fn enough(&self, waves: u32, waited: f32) -> f32 {
+        if waited > LONGEST_WAIT * 2.0 {
+            return 1.0;
+        }
         (self.next_wave(waves) * (1.0 - waited / LONGEST_WAIT)).max(SMALLEST_WAVE)
     }
 }

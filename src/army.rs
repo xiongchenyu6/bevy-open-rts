@@ -362,7 +362,7 @@ fn follow_things(
             let now = health.ratio();
             let lost = actor.health - now;
             if lost > 0.002 && site.is_none() {
-                figure.flash = (figure.flash + 0.22 + lost * 2.5).min(0.9);
+                figure.flash = figure.flash.max((0.12 + lost * 1.5).min(0.45));
             }
             actor.health = now;
             figure.damage = if site.is_some() {
@@ -372,7 +372,7 @@ fn follow_things(
             };
         }
         if let Some(deposit) = deposit {
-            let left = deposit.amount as f32 / 6000.0;
+            let left = deposit.amount as f32 / deposit.kind.full_deposit() as f32;
             transform.scale = Vec3::splat(0.55 + 0.45 * left.clamp(0.0, 1.0));
             transform.translation = place.translation;
             continue;

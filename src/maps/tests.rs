@@ -185,7 +185,7 @@ fn all_players_start_with_the_same_supplies() {
             let mut far = (battle.map.resources.iter())
                 .filter(|r| matches!(r.kind, ResourceKind::Crystal) == crystal)
                 .map(|r| xz_distance(battle.at(r.position), home))
-                .filter(|d| *d < 16.0)
+                .filter(|d| *d < 14.0)
                 .collect::<Vec<_>>();
             far.sort_by(f32::total_cmp);
             far

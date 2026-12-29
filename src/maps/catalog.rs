@@ -7,9 +7,6 @@ use bevy::math::{Mat2, Vec2, vec2};
 
 use super::*;
 
-const ORE_PER_NODE: i32 = 9000;
-const CRYSTAL_PER_NODE: i32 = 1500;
-
 /// The authored share of one player.
 struct Plan {
     id: &'static str,
@@ -41,16 +38,14 @@ impl Plan {
             .iter()
             .flat_map(|m| self.fields.iter().map(move |f| (m, f)))
             .flat_map(|(m, &(centre, facing, ore, crystal))| {
-                resource_arc(centre.into(), facing, ore, crystal)
+                let at_start = self.starts.contains(&centre);
+                resource_arc(centre.into(), facing, ore, crystal, at_start)
                     .into_iter()
                     .map(|(kind, p)| (kind, *m * p))
             })
             .map(|(kind, p)| ResourceSpec {
                 kind,
-                amount: match kind {
-                    ResourceKind::Ore => ORE_PER_NODE,
-                    ResourceKind::Crystal => CRYSTAL_PER_NODE,
-                },
+                amount: kind.full_deposit(),
                 position: local(p),
             })
             .collect::<Vec<_>>();
@@ -102,15 +97,17 @@ fn resource_arc(
     facing: f32,
     ore: usize,
     crystal: usize,
+    at_start: bool,
 ) -> Vec<(ResourceKind, Vec2)> {
-    const RADIUS: f32 = 9.5;
-    const SPACING: f32 = 3.0;
+    // Most of the digging is done at the start. Two trucks pass each other in front of the
+    // deposits there, and one drives through between two of them.
+    let (inner, spacing) = if at_start { (11.0, 4.2) } else { (9.5, 3.0) };
     let count = ore + crystal;
     (0..count)
         .map(|i| {
-            let along = (i as f32 - (count - 1) as f32 * 0.5) * SPACING / RADIUS;
+            let along = (i as f32 - (count - 1) as f32 * 0.5) * spacing / inner;
             // A staggered second row keeps the field from looking like a string of beads.
-            let radius = RADIUS + if i % 2 == 0 { 0.0 } else { 0.8 };
+            let radius = inner + if i % 2 == 0 { 0.0 } else { 0.8 };
             let angle = facing / 360.0 * TAU + along;
             let kind = if i < ore {
                 ResourceKind::Ore

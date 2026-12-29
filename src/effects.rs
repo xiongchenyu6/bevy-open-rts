@@ -97,7 +97,7 @@ impl Effects {
             at: ground,
             right,
             ahead,
-            colour: Vec3::splat(0.008),
+            colour: Vec3::new(0.034, 0.027, 0.021),
             strength,
             age: 0.0,
             lasts: 50.0,

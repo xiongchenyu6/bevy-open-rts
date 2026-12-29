@@ -164,11 +164,10 @@ pub(crate) fn finish_construction(
     )>,
     builders: Query<(Entity, &Transform, &ConstructOrder, Has<OrderQueue>)>,
     resources: Query<ResourceItem<'_>>,
-    harvesters: Query<&HarvestOrder>,
 ) {
     let player = visible_player_team(visible_player.as_deref());
     let dig = |here: Vec3, kind: Option<ResourceKind>| {
-        let target = free_resource(here, kind, &resources, &harvesters)?;
+        let target = nearest_resource(here, kind, &resources)?;
         let state = HarvestState::MovingToResource;
         Some(UnitQueuedOrder::Harvest { target, state })
     };

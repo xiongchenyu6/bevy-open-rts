@@ -5,10 +5,12 @@ use crate::*;
 /// A worker takes this much time for every lot it loads.
 const LOT_SECONDS: f32 = 0.6;
 const UNLOAD_SECONDS: f32 = 1.4;
+/// Who loads or unloads goes on with it when others squeeze past and push it this far away.
+const NUDGE_M: f32 = 0.8;
 /// Workers look for resources this far around them.
 pub(crate) const RESOURCE_SEARCH_RADIUS_M: f32 = 30.0;
 /// One worker at a node makes it look this much further away, two make it look four times that.
-const CROWD_PENALTY_M: f32 = 3.0;
+const CROWD_PENALTY_M: f32 = 12.0;
 pub(crate) const NODE_RADIUS_M: f32 = 0.75;
 
 #[derive(Clone, Copy)]
@@ -29,6 +31,14 @@ impl ResourceKind {
         match self {
             Self::Ore => t("矿石", "Ore"),
             Self::Crystal => t("水晶", "Crystal"),
+        }
+    }
+
+    /// What a deposit holds in the beginning.
+    pub(crate) fn full_deposit(self) -> i32 {
+        match self {
+            Self::Ore => 9000,
+            Self::Crystal => 2200,
         }
     }
 
@@ -103,6 +113,8 @@ pub(crate) struct HarvestOrder {
     pub(crate) collect_remaining: f32,
     /// What it has been gathering. It keeps to this kind when a node is used up.
     pub(crate) last_kind: Option<ResourceKind>,
+    /// Whether it has looked for a free node on this trip.
+    has_chosen: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +131,7 @@ impl HarvestOrder {
             state,
             collect_remaining: 0.0,
             last_kind: None,
+            has_chosen: false,
         }
     }
 }
@@ -197,9 +210,12 @@ pub(crate) fn update_harvest_orders(
     dropoffs: Query<DropoffItem<'_>>,
     mut news: MessageWriter<News>,
 ) {
+    // Who is on the way home leaves its place to others.
     let mut crowd = std::collections::HashMap::<Entity, u32>::new();
     for (.., order, _) in &workers {
-        if let Some(node) = order.resource {
+        if let Some(node) = order.resource
+            && order.state != HarvestState::MovingToDropoff
+        {
             *crowd.entry(node).or_default() += 1;
         }
     }
@@ -218,7 +234,8 @@ pub(crate) fn update_harvest_orders(
                     .try_remove::<(HarvestOrder, MoveOrder)>();
                 continue;
             };
-            if !approach(&mut commands, entity, here, home, walk) {
+            let unloads = order.collect_remaining > 0.0 && is_beside(here, home);
+            if !unloads && !approach(&mut commands, entity, here, home, walk) {
                 order.collect_remaining = 0.0;
                 continue;
             }
@@ -237,30 +254,51 @@ pub(crate) fn update_harvest_orders(
             }
             order.state = HarvestState::MovingToResource;
             order.collect_remaining = 0.0;
+            order.has_chosen = false;
             continue;
         }
 
         let known = order
             .resource
             .filter(|node| nodes.get(*node).is_ok_and(|(.., node)| node.amount > 0));
-        let target = known.or_else(|| {
-            let found = nodes
+        let is_setting_out = order.state == HarvestState::MovingToResource && !order.has_chosen;
+        let target = if known.is_none() || is_setting_out {
+            // The one it was sent to or has dug at, or the next one that nobody is at.
+            let (from, kind) = known.and_then(|node| nodes.get(node).ok()).map_or(
+                (transform.translation, order.last_kind),
+                |(_, at, _, node)| (at.translation, Some(node.kind)),
+            );
+            let chosen = nodes
                 .iter()
-                .filter(|(.., node)| order.last_kind.is_none_or(|kind| kind == node.kind))
-                .map(|(node, place, body, content)| (node, place, body, *content))
-                .filter_map(|(node, place, body, content)| {
-                    let gap = body.plot(place).gap(transform.translation);
-                    let taken = crowd.get(&node).copied().unwrap_or(0);
-                    (content.amount > 0 && gap <= RESOURCE_SEARCH_RADIUS_M)
-                        .then_some((gap + crowd_penalty(taken), node))
+                .filter(|(.., node)| node.amount > 0 && kind.is_none_or(|kind| kind == node.kind))
+                .filter_map(|(node, place, body, _)| {
+                    let gap = body.plot(place).gap(from).max(0.0);
+                    let itself = u32::from(order.resource == Some(node));
+                    let others = crowd
+                        .get(&node)
+                        .copied()
+                        .unwrap_or(0)
+                        .saturating_sub(itself);
+                    (gap <= RESOURCE_SEARCH_RADIUS_M)
+                        .then_some((gap + CROWD_PENALTY_M * (others * others) as f32, node))
                 })
-                .min_by(|a, b| a.0.total_cmp(&b.0));
-            found.map(|(_, node)| node)
-        });
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, node)| node);
+            if let Some(count) = order.resource.and_then(|node| crowd.get_mut(&node)) {
+                *count = count.saturating_sub(1);
+            }
+            if let Some(node) = chosen {
+                *crowd.entry(node).or_default() += 1;
+            }
+            order.resource = chosen;
+            order.has_chosen = true;
+            chosen
+        } else {
+            known
+        };
         let Some((_, place, node_body, mut node)) =
             target.and_then(|target| nodes.get_mut(target).ok())
         else {
-            order.resource = None;
             if cargo.has_any() {
                 order.state = HarvestState::MovingToDropoff;
             } else {
@@ -275,12 +313,9 @@ pub(crate) fn update_harvest_orders(
             }
             continue;
         };
-        if known.is_none() {
-            order.resource = target;
-            *crowd.entry(target.expect("found")).or_default() += 1;
-        }
         let there = node_body.plot(place);
-        if !approach(&mut commands, entity, here, there, walk) {
+        let digs = order.state == HarvestState::Collecting && is_beside(here, there);
+        if !digs && !approach(&mut commands, entity, here, there, walk) {
             order.state = HarvestState::MovingToResource;
             continue;
         }
@@ -302,28 +337,23 @@ pub(crate) fn update_harvest_orders(
     }
 }
 
-/// There is room for one worker in front of a node, and perhaps for another one behind it.
-fn crowd_penalty(taken: u32) -> f32 {
-    CROWD_PENALTY_M * (taken * taken) as f32
+/// Close enough to go on with what it has begun there.
+fn is_beside(worker: Plot, there: Plot) -> bool {
+    there.gap(worker.at) <= worker.body.half_length() + CONTACT_MARGIN_M + NUDGE_M
 }
 
-/// The nearest resource that is not crowded already.
-pub(crate) fn free_resource(
+/// The nearest resource. Workers that find it taken look further by themselves.
+pub(crate) fn nearest_resource(
     here: Vec3,
     kind: Option<ResourceKind>,
     resources: &Query<ResourceItem<'_>>,
-    harvesters: &Query<&HarvestOrder>,
 ) -> Option<Entity> {
     resources
         .iter()
         .filter(|(_, _, _, node)| node.amount > 0 && kind.is_none_or(|kind| kind == node.kind))
         .filter_map(|(entity, place, body, _)| {
             let gap = body.plot(place).gap(here);
-            let taken = harvesters
-                .iter()
-                .filter(|order| order.resource == Some(entity))
-                .count();
-            (gap <= RESOURCE_SEARCH_RADIUS_M).then_some((gap + crowd_penalty(taken as u32), entity))
+            (gap <= RESOURCE_SEARCH_RADIUS_M).then_some((gap, entity))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, entity)| entity)
@@ -350,6 +380,7 @@ pub(crate) fn nearest_resource_dropoff(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::*;
 
     fn cargo() -> ResourceCargo {
         ResourceCargo {
@@ -382,5 +413,44 @@ mod tests {
         cargo.take_from(&mut node);
         cargo.take_from(&mut node);
         assert_eq!((cargo.ore, node.amount), (7, 0));
+    }
+
+    /// Sends so many workers to one and the same deposit. What they bring home every second.
+    fn income(workers: usize) -> f32 {
+        let people = [SkirmishPlayerController::Human; 2];
+        let settings = duel("dust_basin", [SkirmishFaction::Alliance; 2], people);
+        let mut battle = Battle::start(settings);
+        let home = battle.all(US, "CommandCenter")[0];
+        let home = battle.place(home);
+        for i in battle.all(US, "Worker").len()..workers {
+            let round = std::f32::consts::TAU * i as f32 / workers as f32;
+            let place = home + Vec3::new(round.cos(), 0.0, round.sin()) * 5.5;
+            battle.unit("Worker", US, place);
+        }
+        battle.run(FRAME);
+        let world = battle.app.world_mut();
+        let far = |place: &Transform| xz_distance(place.translation, home);
+        let (target, ..) = world
+            .query::<(Entity, &Transform, &ResourceNode)>()
+            .iter(world)
+            .filter(|(.., node)| node.kind == ResourceKind::Ore)
+            .min_by(|a, b| far(a.1).total_cmp(&far(b.1)))
+            .unwrap();
+        for worker in battle.all(US, "Worker") {
+            let state = HarvestState::MovingToResource;
+            battle.order(worker, UnitQueuedOrder::Harvest { target, state });
+        }
+        battle.run(45.0);
+        let before = battle.economy(US).ore;
+        battle.run(120.0);
+        (battle.economy(US).ore - before) as f32 / 120.0
+    }
+
+    #[test]
+    fn more_workers_bring_home_more() {
+        let [three, five, nine] = [3, 5, 9].map(income);
+        assert!(five > three * 1.4, "{five} a second instead of {three}");
+        // They share four deposits.
+        assert!(nine > five * 1.25, "{nine} a second instead of {five}");
     }
 }

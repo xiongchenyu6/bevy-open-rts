@@ -18,6 +18,12 @@ pub(crate) const ARRIVED_M: f32 = 0.12;
 const TOUCH_M: f32 = 0.02;
 /// Share of the radius that has to stay clear of walls while moving. The grid rounds a little.
 const WALL_SHARE: f32 = 0.96;
+/// Who has not come closer for so long looks for another way.
+const HELD_UP_SECONDS: f32 = 0.9;
+/// Who is still held up after so many other ways gives up.
+const MOST_DETOURS: u8 = 2;
+/// Who has to back out of a narrow lane does not try to go on for so long.
+const MAKES_WAY_SECONDS: f32 = 3.0;
 /// Cells that all searches of one frame may look at.
 const SEARCH_BUDGET: usize = 60_000;
 /// No body reaches further from its middle.
@@ -66,8 +72,8 @@ pub(crate) struct Way {
     next: usize,
     /// Version of the grid it was found on.
     grid: u64,
-    /// It goes round bodies that stood in the way.
-    detour: bool,
+    /// How often it was changed because somebody stood in the way.
+    detours: u8,
 }
 
 /// What a unit is doing with its feet. Every unit has one.
@@ -80,6 +86,9 @@ pub(crate) struct Motion {
     stuck: f32,
     /// The point that `closest` is about.
     towards: Vec2,
+    /// For so many seconds it lets others push it back, because it had blocked the way of one that
+    /// blocked its own.
+    makes_way: f32,
 }
 
 /// The direction in which a unit wants to face when it stands.
@@ -142,6 +151,29 @@ pub(crate) fn plan_ways(
     for entity in &lost {
         commands.entity(entity).try_remove::<Way>();
     }
+    let is_blocked = |motion: &Motion, way: Option<&Way>| {
+        motion.stuck > HELD_UP_SECONDS && way.is_some_and(|way| way.detours < MOST_DETOURS)
+    };
+    // Who stands in the way: idle ones, and those that are held up themselves.
+    let mut standing = Vec::new();
+    if movers
+        .iter()
+        .any(|(.., motion, way)| is_blocked(motion, way))
+    {
+        standing.extend(
+            idle.iter()
+                .filter(|(.., domain)| **domain == MovementDomain::Terrain)
+                .map(|(place, body, _)| (None, body.plot(place))),
+        );
+        standing.extend(
+            movers
+                .iter()
+                .filter(|(_, _, _, domain, _, motion, _)| {
+                    **domain == MovementDomain::Terrain && motion.velocity.length() < 0.3
+                })
+                .map(|(entity, place, body, ..)| (Some(entity), body.plot(place))),
+        );
+    }
     search.effort = 0;
     for (entity, transform, body, domain, order, mut motion, way) in &mut movers {
         if *domain == MovementDomain::Air {
@@ -150,20 +182,22 @@ pub(crate) fn plan_ways(
         let here = transform.translation;
         // The way to a moving target stays good while the target has not gone far.
         let tolerance = (xz_distance(here, order.target.at) * 0.12).clamp(0.05, 2.0);
-        let blocked = motion.stuck > 0.9 && way.is_some_and(|way| !way.detour);
+        let blocked = is_blocked(&motion, way);
         let keep =
             way.is_some_and(|way| way.grid == grid.version && way.order.covers(order, tolerance));
         if (keep && !blocked) || search.effort > SEARCH_BUDGET {
             continue;
         }
+        if !keep {
+            motion.makes_way = 0.0;
+        }
         let others = if blocked {
             motion.stuck = 0.0;
-            idle.iter()
-                .filter(|(other, _, domain)| {
-                    **domain == MovementDomain::Terrain
-                        && xz_distance(other.translation, here) < 8.0
-                })
-                .map(|(other, footprint, _)| footprint.plot(other))
+            standing
+                .iter()
+                .filter(|(other, _)| *other != Some(entity))
+                .map(|(_, other)| *other)
+                .filter(|other| xz_distance(other.at, here) < 8.0)
                 .filter(|other| other.gap(order.target.at) > body.half_width())
                 .collect::<Vec<_>>()
         } else {
@@ -181,7 +215,7 @@ pub(crate) fn plan_ways(
             points,
             next: 0,
             grid: grid.version,
-            detour: blocked,
+            detours: way.filter(|_| blocked).map_or(0, |way| way.detours + 1),
         });
     }
 }
@@ -226,7 +260,16 @@ impl Body {
     }
 
     fn is_going(&self) -> bool {
-        self.gate.is_some() || (self.order.is_some() && !self.done)
+        self.gate.is_some() || (self.order.is_some() && !self.done && self.motion.makes_way <= 0.0)
+    }
+
+    /// Whether it blocks another one that blocks it, and has to be the one that backs out.
+    fn has_to_make_way(&self, other: &Body) -> bool {
+        self.is_going()
+            && other.is_going()
+            && self.motion.stuck > HELD_UP_SECONDS
+            && other.motion.stuck > HELD_UP_SECONDS
+            && self.entity < other.entity
     }
 
     /// The place it is heading for now, and the distance left to the end of the way.
@@ -320,6 +363,9 @@ fn steer(
     let wish = (point - me.at).normalize_or_zero();
     if me.gate.is_some() {
         return wish * me.speed;
+    }
+    if me.motion.makes_way > 0.0 {
+        return Vec2::ZERO;
     }
     let to_go = me.order.map_or(left, |order| left.min(order.left(me.at)));
     let brake = me.speed * 2.5;
@@ -497,6 +543,7 @@ fn part_overlaps(
     relations: &TeamRelations,
     rolled_over: &mut Vec<(usize, usize)>,
 ) {
+    let mut backing_out = Vec::new();
     for _ in 0..3 {
         let crowd = Crowd::new(bodies);
         let mut pushes = vec![Vec2::ZERO; bodies.len()];
@@ -530,6 +577,11 @@ fn part_overlaps(
                     }
                     continue;
                 }
+                if a.has_to_make_way(b) {
+                    backing_out.push(i);
+                } else if b.has_to_make_way(a) {
+                    backing_out.push(j);
+                }
                 let (give_a, give_b) = (a.gives_way(b), b.gives_way(a));
                 if give_a + give_b <= 0.0 {
                     continue;
@@ -559,6 +611,9 @@ fn part_overlaps(
             };
         }
     }
+    for i in backing_out {
+        bodies[i].motion.makes_way = MAKES_WAY_SECONDS;
+    }
 }
 
 /// Takes the next leg of the way, or notices the end of it.
@@ -567,6 +622,13 @@ fn follow_way(body: &mut Body, dt: f32) {
         if body.at.distance(gate) <= 0.2 {
             body.gate = None;
         }
+        return;
+    }
+    if body.motion.makes_way > 0.0 {
+        body.motion.makes_way -= dt;
+        // It goes on from wherever it is by then.
+        body.motion.closest = f32::MAX;
+        body.motion.stuck = 0.0;
         return;
     }
     let Some(order) = body.order.filter(|_| !body.done) else {
@@ -609,6 +671,7 @@ fn follow_way(body: &mut Body, dt: f32) {
         body.motion.stuck += dt;
     }
     if body.motion.stuck > 5.0 {
+        body.motion.stuck = 0.0;
         body.done = true;
     }
 }

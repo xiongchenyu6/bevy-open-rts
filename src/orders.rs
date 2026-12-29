@@ -220,12 +220,9 @@ pub(crate) fn apply_unit_order(
             elapsed: 0.0,
         }),
         UnitQueuedOrder::Garrison(target) => actor.insert(GarrisonOrder { target }),
-        UnitQueuedOrder::Harvest { target, state } => actor.insert(HarvestOrder {
-            resource: Some(target),
-            state,
-            collect_remaining: 0.0,
-            last_kind: None,
-        }),
+        UnitQueuedOrder::Harvest { target, state } => {
+            actor.insert(HarvestOrder::new(Some(target), state))
+        }
         UnitQueuedOrder::Repair(target) => actor.insert(RepairOrder { target }),
         UnitQueuedOrder::Construct(target) => actor.insert(ConstructOrder { target, dug_for }),
         UnitQueuedOrder::Follow(target) => actor.insert(FollowOrder {

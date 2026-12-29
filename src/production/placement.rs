@@ -256,7 +256,7 @@ impl BuildingSites<'_, '_> {
                 self.is_on_map(&plan, 1.0)
                     && self.is_near_base(team, &plan)
                     && self.check_ground(team, def, *place, yaw, LANE_M).is_ok()
-                    && (def.id == "Refinery" || !self.is_in_the_way_of_workers(team, &plan))
+                    && !self.is_in_the_way_of_workers(team, &plan)
             })
     }
 }

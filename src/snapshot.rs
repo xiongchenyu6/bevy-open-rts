@@ -655,10 +655,9 @@ fn change_unit(
         } else {
             HarvestState::MovingToResource
         };
-        actor.insert(HarvestOrder {
-            last_kind: unit.digs_for,
-            ..HarvestOrder::new(None, state)
-        });
+        let mut order = HarvestOrder::new(None, state);
+        order.last_kind = unit.digs_for;
+        actor.insert(order);
     }
     let queue = unit
         .queue

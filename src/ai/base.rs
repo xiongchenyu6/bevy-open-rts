@@ -8,15 +8,21 @@ const REPAIR_BELOW: f32 = 0.75;
 const DIG_REACH_M: f32 = 26.0;
 /// When there is nothing left close to the base they go so far, but not to fields of an enemy.
 const FAR_DIG_REACH_M: f32 = 75.0;
+/// An army worth less than this in ore wins nothing any more.
+const HOPELESS: f32 = 900.0;
 /// Deposits this close to each other are one field.
 const FIELD_M: f32 = 11.0;
+/// The middle of the field at home is no further from the command center.
+const HOME_FIELD_M: f32 = 14.0;
 
 /// Money that is not spoken for yet in this round.
 struct Purse(registry::Cost);
 
 impl Purse {
-    fn holds(&self, cost: registry::Cost, besides: registry::Cost) -> bool {
-        self.0.ore >= cost.ore + besides.ore && self.0.crystal >= cost.crystal + besides.crystal
+    /// Whether there is enough for something when the rest has to stay.
+    fn holds(&self, cost: registry::Cost, rest: registry::Cost) -> bool {
+        let covers = |have: i32, wanted: i32, rest: i32| wanted == 0 || have >= wanted + rest;
+        covers(self.0.ore, cost.ore, rest.ore) && covers(self.0.crystal, cost.crystal, rest.crystal)
     }
 
     fn pay(&mut self, cost: registry::Cost) {
@@ -40,6 +46,7 @@ pub(super) fn decide(
     told.extend(dig(side, skill, economy.crystal));
     told.extend(man_sites(side));
     told.extend(train_worker(side, skill, senses, &mut purse));
+    told.extend(sell_off(side, senses, &purse));
     told.extend(repair(side, &mut purse));
 
     let mut saving = registry::Cost::default();
@@ -64,12 +71,7 @@ pub(super) fn decide(
         }
     }
     // An enemy at the gate is more urgent than the next building, and so is having no army at all.
-    let least = if skill.tech == 0 {
-        0.0
-    } else {
-        300.0 + side.clock * 5.0
-    };
-    if army::threat(side).is_some() || army::strength(side) < least {
+    if army::threat(side).is_some() || army::strength(side) < side.clock * skill.guard {
         saving = registry::Cost::default();
     }
     told.extend(train(side, mind, skill, senses, &mut purse, saving));
@@ -87,15 +89,9 @@ fn crystal_diggers(side: &Side, skill: &Skill, crystal: i32) -> usize {
     }
 }
 
-/// Sends idle workers to the deposits, and changes one over when the balance is wrong.
-fn dig(side: &Side, skill: &Skill, crystal: i32) -> Vec<PlayerCommand> {
-    let wanted = crystal_diggers(side, skill, crystal);
-    let mut digging = side
-        .workers()
-        .filter(|unit| unit.task == Task::Digs(ResourceKind::Crystal))
-        .count();
-    let homes = side
-        .buildings
+/// The buildings that take ore.
+fn drop_offs(side: &Side) -> Vec<Vec3> {
+    side.buildings
         .iter()
         .filter(|building| {
             !building.is_site
@@ -104,7 +100,27 @@ fn dig(side: &Side, skill: &Skill, crystal: i32) -> Vec<PlayerCommand> {
                 })
         })
         .map(|building| building.place)
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// How far ore has to be carried from a place, if this side digs there at all.
+fn haul(side: &Side, homes: &[Vec3], place: Vec3) -> Option<f32> {
+    let way = homes
+        .iter()
+        .map(|home| xz_distance(*home, place))
+        .min_by(f32::total_cmp)?;
+    let is_far = way > DIG_REACH_M;
+    (way <= FAR_DIG_REACH_M && !(is_far && belongs_to_enemy(side, place))).then_some(way)
+}
+
+/// Sends idle workers to the deposits, and changes one over when the balance is wrong.
+fn dig(side: &Side, skill: &Skill, crystal: i32) -> Vec<PlayerCommand> {
+    let wanted = crystal_diggers(side, skill, crystal);
+    let mut digging = side
+        .workers()
+        .filter(|unit| unit.task == Task::Digs(ResourceKind::Crystal))
+        .count();
+    let homes = drop_offs(side);
     let mut crowd = side
         .deposits
         .iter()
@@ -117,14 +133,7 @@ fn dig(side: &Side, skill: &Skill, crystal: i32) -> Vec<PlayerCommand> {
             .enumerate()
             .filter(|(_, deposit)| kind.is_none_or(|kind| kind == deposit.kind))
             .filter_map(|(i, deposit)| {
-                let way = homes
-                    .iter()
-                    .map(|home| xz_distance(*home, deposit.place))
-                    .min_by(f32::total_cmp)
-                    .filter(|way| *way <= reach)?;
-                if way > DIG_REACH_M && belongs_to_enemy(side, deposit.place) {
-                    return None;
-                }
+                let way = haul(side, &homes, deposit.place).filter(|way| *way <= reach)?;
                 let walk = xz_distance(from, deposit.place) * 0.3;
                 Some((i, way + walk + crowd[i] as f32 * 4.0))
             })
@@ -247,6 +256,42 @@ fn train_worker(
     })
 }
 
+/// Without income a side turns what it can spare into ore: for a new worker, or for a last army when
+/// there is nothing left to dig. When that one has fallen, all the rest goes: it gives up.
+fn sell_off(side: &Side, senses: &Senses, purse: &Purse) -> Option<PlayerCommand> {
+    let homes = drop_offs(side);
+    let can_dig = side
+        .deposits
+        .iter()
+        .any(|deposit| haul(side, &homes, deposit.place).is_some());
+    let has_worker = side.workers().next().is_some()
+        || (senses.queue.0.iter()).any(|job| job.team == side.team && job.product == "Worker");
+    let enough = if side.has("VehicleFactory") { 700 } else { 150 };
+    if purse.0.ore >= enough || (can_dig && has_worker) {
+        return None;
+    }
+    let gives_up = !can_dig && army::strength(side) < HOPELESS;
+    // What it needs most goes last.
+    let need = |building: &OwnBuilding| match building.def.id {
+        "Barracks" | "VehicleFactory" if side.count(building.def.id) > 1 => 0,
+        "Refinery" if !can_dig => 0,
+        "Barracks" => 4,
+        "VehicleFactory" => 3,
+        "PowerReactor" | "AdvancedReactorPlant" => 2,
+        "CommandCenter" | "Refinery" => 1,
+        _ => 0,
+    };
+    let building = side
+        .buildings
+        .iter()
+        .filter(|building| !building.is_site && (gives_up || need(building) == 0))
+        .min_by_key(|building| (need(building), -building.def.cost.ore))?;
+    Some(PlayerCommand::Buildings {
+        buildings: vec![building.entity],
+        action: BuildingAction::Sell,
+    })
+}
+
 fn producers_of(side: &Side, product: &str) -> Vec<Entity> {
     let Some(faction) = faction_def(side.faction) else {
         return Vec::new();
@@ -353,10 +398,14 @@ fn next_building(
     economy: &TeamEconomy,
 ) -> Option<&'static registry::EntityDef> {
     let faction = faction_def(side.faction)?;
+    let gets_crystal = side
+        .workers()
+        .any(|worker| worker.task == Task::Digs(ResourceKind::Crystal));
     let next = goals(side, skill, mind, economy.ore)
         .into_iter()
         .filter(|(id, count)| side.count(id) < *count && faction.can_construct(id))
         .filter_map(|(id, _)| registry::entity(id))
+        .filter(|def| gets_crystal || economy.crystal >= def.cost.crystal)
         .find(|def| side.can_have(def));
     let in_work = side
         .buildings
@@ -434,10 +483,14 @@ fn refinery_site(side: &Side, def: &'static registry::EntityDef, senses: &Senses
         .map(|other| other.place)
         .collect::<Vec<_>>();
     let middle = field.iter().copied().sum::<Vec3>() / field.len() as f32;
-    let towards_home = (side.home - middle).normalize_or_zero();
-    senses
-        .sites
-        .find(side.team, def, middle + towards_home * 3.0, GATE_YAW)
+    let way = (side.home - middle).with_y(0.0);
+    let place = if way.length() < HOME_FIELD_M {
+        // The command center takes this ore too. The refinery stands beside the way there.
+        side.home + Vec3::new(-way.z, 0.0, way.x).normalize_or_zero() * 8.5
+    } else {
+        middle + way.normalize() * 3.0
+    };
+    senses.sites.find(side.team, def, place, GATE_YAW)
 }
 
 /// How an army should be made up, by price. Units against aircraft are wanted when there are any.
@@ -519,7 +572,7 @@ fn train(
     let Some(faction) = faction_def(side.faction) else {
         return Vec::new();
     };
-    if !skill.all_in && army::strength(side) > skill.next_wave(mind.waves) * 2.0 {
+    if skill.holds_back(mind.waves) && army::strength(side) > skill.next_wave(mind.waves) * 2.0 {
         return Vec::new();
     }
     let enemies = side
@@ -590,9 +643,14 @@ fn train(
                 .map(|(_, value)| value);
             wish / wishes - have.sum::<f32>() / total
         };
+        // Ore always comes in, crystal does not.
+        let has_crystal = |def: &registry::EntityDef| {
+            faction_unit_cost(Some(side.faction), def.cost).crystal <= purse.0.crystal
+        };
         let best = available
             .iter()
             .filter(|(def, wish)| *wish > 0.0 && products.contains(&def.id))
+            .filter(|(def, _)| has_crystal(def))
             .map(|(def, wish)| (*def, lacking(def, *wish)))
             .max_by(|a, b| a.1.total_cmp(&b.1));
         let Some((def, lack)) = best else {
