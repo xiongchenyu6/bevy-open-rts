@@ -4,6 +4,7 @@
 use super::*;
 
 mod acts;
+mod banner;
 mod card;
 mod chosen;
 mod facts;
@@ -85,7 +86,11 @@ enum Region {
     Card,
     /// What the next click is for.
     Mode,
+    /// What everybody has to see at once.
+    Banner,
 }
+
+type RegionItem<'a, M> = (Entity, &'a Region, Option<&'a Shown<M>>);
 
 #[derive(Component)]
 struct HudRoot;
@@ -181,6 +186,14 @@ fn raise_hud(
             }))
             .with_children(|top| {
                 top.spawn((Region::Stores, Node::default(), CoversBattlefield));
+            });
+            let below_stores = if screen.is_phone { 44.0 } else { 58.0 };
+            hud.spawn(middle(Node {
+                top: px(below_stores),
+                ..default()
+            }))
+            .with_children(|top| {
+                top.spawn((Region::Banner, Node::default()));
             });
             // On a phone the stores reach over the map, so this begins below them.
             let (aside, above) = if screen.is_phone {
@@ -279,6 +292,7 @@ impl Plugin for HudPlugin {
                             facts::show_stores,
                             facts::show_goals,
                             facts::show_alerts,
+                            banner::show,
                             guide::show,
                         ),
                         (

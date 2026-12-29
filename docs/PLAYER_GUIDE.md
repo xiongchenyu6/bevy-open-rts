@@ -12,8 +12,8 @@ Saved games, progress and options are kept in your own user folder. The game its
 ## Your first battle
 
 Choose **Skirmish** and press **Start**. In your first battle a small card at the top left takes you through the
-beginning, one task after the other: look around, build a power plant, a refinery and barracks, train soldiers, and
-march. What you have to press has a golden ring around it. The options bring the card back when you want it again.
+beginning, one task after the other, from looking around to an army of sixteen that can win. What you have to press
+has a golden ring around it. The options bring the card back when you want it again.
 
 Then choose **Campaign** for six missions that follow each other, or **Skirmish** for a battle to your taste: the
 map, the players and their armies and teams, how good the computer players are, and with how much you begin.
@@ -21,41 +21,53 @@ map, the players and their armies and teams, how good the computer players are, 
 ## What matters
 
 - **Ore and crystal** pay for everything. Workers bring them to the headquarters or to a refinery. They find the
-  next piece by themselves. More workers and short ways make you rich.
-- **Power.** Without enough of it training takes longer and the heavy defences and the radar go out. Watch the
+  next piece by themselves. More workers and short trips make you rich.
+- **Power.** Without enough of it training takes longer and the heavy defenses and the radar go out. Watch the
   lightning sign at the top.
-- **Everything has an answer.** Rockets stop tanks and aircraft, machine guns and fire stop soldiers, tanks stop
+- **Everything has an answer.** Rockets stop tanks and aircraft, machine guns and fire stop infantry, tanks stop
   light vehicles, howitzers and bombs break buildings. Rest the pointer on a unit's button to see what it is good
-  for.
+  for. After heavy losses the game names who caused them, and an answer.
+- **Clear lines of fire.** Your own vehicles and buildings block your shots, and an enemy in front catches what was
+  meant for the one behind. Units look for a place around their target by themselves; give them room for it.
+- **Together.** With Attack-move an army gathers on its way, so that nobody arrives alone. Who cannot shoot at the
+  enemy it meets, like the anti-aircraft tank at a tank, waits behind the others.
 - **The land.** Nothing on the ground crosses cliffs, rocks, woods or water. Ramps are the only ways up. Cliffs and
   boulders also stop straight shots and hide what is behind them, and from below you do not see who stands above.
   Howitzers fire over them when somebody sees the target. Aircraft see and pass over everything.
 - **Neutral buildings.** The cheap riflemen of every army can take an oil derrick, a hospital or a bunker for your
-  side. Select them and give the order on the building.
-- **Defeat** comes when you have neither a headquarters nor a worker who could build a new one. With the goal
-  "Headquarters" the building alone decides. What a mission asks for is written at the top left.
+  side, also from an enemy who holds it. Select them and give the order on the building. What a player has built
+  cannot be taken, only destroyed.
+- **The end.** With the goal "Annihilation" a side is beaten when the last building of its own falls; captured
+  neutral buildings do not count. With "Headquarters" the command center alone decides. What a beaten side has left
+  blows up. A side without a command center is shown to its enemies. Computer players surrender when they have
+  nothing left to hope for, and in an online match you can do the same. What a mission asks for is written at the top
+  left.
 
 ## With mouse and keyboard
 
+The options list all of this under **Controls**.
+
 | | |
 | --- | --- |
-| Left button | select; drag for a frame; twice for all of a kind |
-| Right button | go, attack, gather, repair, take: whatever fits what you point at |
-| Edge of the screen, arrow keys | move the view |
-| Wheel | closer and further away |
-| `[` `]` | turn the view |
+| Left button | select; drag for a box; twice for all units of a type on the screen |
+| Right button | move, attack, gather, repair, capture: whatever fits what you point at |
+| `Alt` + right button | follow the target without attacking it |
+| Edge of the screen, arrow keys | move the camera |
+| Wheel | zoom |
+| `[` `]`, middle button | rotate the camera, or the building in hand |
 | `Q W E R`, `A S D F`, `Z X C V` | the buttons of the command card, at the same places |
-| `F1` / `F2` | next worker / the whole army |
-| `Ctrl`+`1`…`9` / `1`…`9` | make a group / select it, twice to look at it |
-| `Tab` | next kind within what is selected |
-| `Shift` | add to what is selected, or to the orders |
-| `Space` | to the last thing that happened |
-| `F10`, `Pause` | stop the clock and go on giving orders |
+| `F1` / `F2` | next idle worker / the whole army |
+| `Ctrl`+`1`…`9` / `1`…`9` | make a group / select it, twice to jump to it |
+| `Tab` | next unit type in the selection |
+| `Shift` | add to the selection, queue orders, train five at once, keep placing buildings |
+| `Space` | jump to the last alert |
+| `F10`, `Pause` | pause and go on giving orders |
 | `Ctrl`+`S` / `Ctrl`+`L` | save / load |
+| `PgUp` / `PgDn` | rewind the battle by half a minute / forward again |
 | `Esc` | one step back, at last the menu |
 
 ## With fingers
 
 Touch to select, and touch the ground, an enemy or ore to give an order. One finger moves the view, two bring it
-closer. Hold and then drag for a frame. Hold a button to read what it does without pressing it. A building is
+closer. Hold and then drag for a box. Hold a button to read what it does without pressing it. A building is
 placed in two steps: move its outline, then confirm.

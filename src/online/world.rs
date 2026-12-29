@@ -314,7 +314,7 @@ mod tests {
     }
 
     fn news(team: usize) -> Event {
-        Event::News(News::new(Team::Player(team), Happening::UnitLost))
+        Event::News(News::new(Team::Player(team), Happening::UnitLost(None)))
     }
 
     #[test]

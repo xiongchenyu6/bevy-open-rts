@@ -19,7 +19,7 @@ fn advice(index: usize) -> &'static str {
     let all = [
         t(
             "停在矿脉旁的工程车不会赚钱。按 F1 找到空闲的工程车。",
-            "A worker that stands around earns nothing. F1 finds the next idle one.",
+            "Idle workers earn nothing. Press F1 to find the next one.",
         ),
         t(
             "火箭步兵克制坦克,步枪兵克制步兵。",
@@ -27,23 +27,27 @@ fn advice(index: usize) -> &'static str {
         ),
         t(
             "攻击移动会让部队边走边打。",
-            "With attack-move your army fights everything that it meets on its way.",
+            "Attack-move makes your army engage everything it meets on the way.",
         ),
         t(
             "电力不足时,雷达与重型炮塔会停止工作。",
-            "With too little power, radar and heavy guns stop working.",
+            "When power runs short, radar and heavy guns stop working.",
         ),
         t(
             "占领油井可以获得持续收入。",
-            "A captured oil derrick pays you for the rest of the battle.",
+            "A captured oil derrick pays you ore for as long as you hold it.",
         ),
         t(
             "悬崖和巨石会挡住视线与直射火力。",
-            "Cliffs and boulders stop shots and hide what is behind them.",
+            "Cliffs and boulders block shots and hide whatever is behind them.",
+        ),
+        t(
+            "己方车辆与建筑会挡住炮火,坦克要展开成弧形。",
+            "Your own vehicles and buildings block your shots. Spread your tanks around the target.",
         ),
         t(
             "榴弹炮可以越过悬崖射击,只要有人看得见目标。",
-            "Howitzers fire over a cliff if somebody else sees the target.",
+            "Howitzers can fire over cliffs as long as another unit sees the target.",
         ),
         t(
             "受损的车辆可以在维修台恢复。",

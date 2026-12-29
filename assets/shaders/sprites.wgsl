@@ -88,9 +88,10 @@ fn film(frame: f32, corner: vec2<f32>) -> vec3<f32> {
     return t * t;
 }
 
-// Colours of glowing gas.
+// Colours of glowing gas. The hottest is yellow: white would wash out everything around it.
 fn fire(heat: f32) -> vec3<f32> {
-    let h = max(heat, 0.0);
+    let hot = max(heat, 0.0);
+    let h = hot / (1.0 + 0.45 * hot);
     return vec3(3.4 * h, 1.55 * h * h, 0.42 * h * h * h) + vec3(0.25, 0.02, 0.0) * min(h * 6.0, 1.0) * h;
 }
 

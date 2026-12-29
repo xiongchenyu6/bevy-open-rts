@@ -61,11 +61,38 @@ pub(crate) struct MatchState {
     pub(crate) result_reason: &'static str,
     /// Seconds since the match began.
     pub(crate) clock: f32,
-    /// Which teams are still in it.
-    pub(crate) alive: Vec<bool>,
+    /// What has become of each team.
+    pub(crate) fates: Vec<Fate>,
+    /// Teams in the match that have no command center. Their enemies see all their buildings.
+    pub(crate) exposed: Vec<bool>,
+    /// Set as soon as the match is decided.
+    pub(crate) ending: Option<Ending>,
     /// One for each team.
     pub(crate) tallies: Vec<Tally>,
 }
+
+/// What has become of a team.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Fate {
+    #[default]
+    Fights,
+    /// It has lost what [`VictoryCondition`] says that a side has to keep.
+    Beaten,
+    Surrendered,
+    /// The player of an online match is gone.
+    Left,
+}
+
+/// The last scene of a match that is decided: the battle goes on for a moment, and everybody sees
+/// how it ends before the table comes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Ending {
+    pub(crate) phase: MatchPhase,
+    pub(crate) reason: &'static str,
+    left: f32,
+}
+
+pub(crate) const LAST_SCENE_SECONDS: f32 = 5.0;
 
 /// What a player has done in a match, for the table at its end.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +119,47 @@ impl MatchState {
 
     pub(crate) fn is_running(&self) -> bool {
         matches!(self.phase, MatchPhase::Running)
+    }
+
+    /// How it has ended or is about to end.
+    pub(crate) fn outcome(&self) -> MatchPhase {
+        self.ending.map_or(self.phase, |ending| ending.phase)
+    }
+
+    /// Whether a team is still in the match. Neutral things always are.
+    pub(crate) fn is_in(&self, team: Team) -> bool {
+        self.fate(team) == Fate::Fights
+    }
+
+    pub(crate) fn fate(&self, team: Team) -> Fate {
+        let index = team.economy_index();
+        let fate = index.and_then(|index| self.fates.get(index));
+        fate.copied().unwrap_or_default()
+    }
+
+    /// Takes a team out of the match. What has happened to it first stays true.
+    pub(crate) fn go_out(&mut self, team: Team, fate: Fate) {
+        let Some(index) = team.economy_index().filter(|_| self.is_in(team)) else {
+            return;
+        };
+        if self.fates.len() <= index {
+            self.fates.resize(index + 1, Fate::Fights);
+        }
+        self.fates[index] = fate;
+    }
+
+    /// The match is decided. The first decision counts.
+    pub(crate) fn decide(&mut self, phase: MatchPhase, reason: &'static str) {
+        self.ending.get_or_insert(Ending {
+            phase,
+            reason,
+            left: LAST_SCENE_SECONDS,
+        });
+    }
+
+    pub(crate) fn is_exposed(&self, team: Team) -> bool {
+        let index = team.economy_index();
+        index.is_some_and(|index| self.exposed.get(index) == Some(&true))
     }
 
     pub(crate) fn finish_if_not_set(&mut self, reason: MatchPhase, reason_text: &'static str) {
@@ -131,7 +199,9 @@ impl Default for MatchState {
             phase: MatchPhase::Running,
             result_reason: "",
             clock: 0.0,
-            alive: Vec::new(),
+            fates: Vec::new(),
+            exposed: Vec::new(),
+            ending: None,
             tallies: Vec::new(),
         }
     }
@@ -212,11 +282,14 @@ pub(crate) fn update_match_clock(mut match_state: ResMut<MatchState>, time: Res<
     }
 }
 
-/// Ends the match when one side has nothing left to go on with.
+/// Takes sides out of the match, and ends it when nobody is left to fight against.
 ///
-/// Alone against computers it ends for the player as soon as their side is out. With other people
-/// it goes on until no two enemies are left.
+/// There is one rule, and [`VictoryCondition::explanation`] tells it to the players. Alone against
+/// computers it is over for the player as soon as their side is out. With other people it goes on
+/// until no two enemies are left.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn evaluate_match_end(
+    time: Res<Time>,
     mut match_state: ResMut<MatchState>,
     mut match_flow: ResMut<MatchFlow>,
     relations: Res<TeamRelations>,
@@ -225,96 +298,151 @@ pub(crate) fn evaluate_match_end(
     settings: Res<MatchSetupSettings>,
     mission: Option<Res<ActiveMission>>,
     structures: Query<(&Structure, &Team, &Health)>,
-    units: Query<(&Unit, &Team, &Health)>,
 ) {
-    let structures = structures
-        .iter()
-        .filter(|(.., health)| health.current > 0.0);
-    let units = units.iter().filter(|(.., health)| health.current > 0.0);
-    let headquarters = structures
-        .clone()
-        .filter(|(structure, ..)| structure.id == "CommandCenter")
-        .map(|(_, team, _)| *team);
-    // Workers can build a new command center as long as anything stands, unless it is all about
-    // the first one. Nobody has to look for the last truck.
-    let has_building = |team: Team| structures.clone().any(|(_, owner, _)| *owner == team);
-    let workers = units
-        .clone()
-        .filter(|(unit, ..)| unit.id == "Worker")
-        .filter(|_| settings.victory_condition == VictoryCondition::Annihilation)
-        .map(|(_, team, _)| *team)
-        .filter(|team| has_building(*team));
-    let mut alive = vec![false; settings.active_teams.len()];
-    for index in headquarters.chain(workers).filter_map(Team::economy_index) {
-        if let Some(alive) = alive.get_mut(index) {
-            *alive = true;
+    if let Some(ending) = &mut match_state.ending {
+        ending.left -= time.delta_secs();
+        if ending.left <= 0.0 {
+            let Ending { phase, reason, .. } = *ending;
+            finalize_match(&mut match_state, &mut match_flow, phase, reason);
         }
+        return;
     }
-    let teams = alive.iter().enumerate().filter(|(_, alive)| **alive);
-    let teams = teams
-        .map(|(index, _)| Team::Player(index))
-        .collect::<Vec<_>>();
-    match_state.alive = alive;
-
     let player = controlled_player_team(visible_player.as_deref());
-    let mission = mission.as_ref().and_then(|mission| mission.def());
-    let is_side_alive = |player: Team| teams.iter().any(|team| relations.are_allied(player, *team));
+    // Where the player has to hold out, the enemy keeps coming whatever happens to the base.
+    let is_about_time = mission.is_some_and(|mission| mission.is_about_time());
+    let keeps_coming =
+        |team| is_about_time && player.is_some_and(|player| relations.are_enemies(player, team));
+    let count = settings.active_teams.len();
+    match_state.fates.resize(count, Fate::Fights);
+    match_state.exposed.resize(count, false);
+    for team in player_teams(count) {
+        let own = || {
+            structures
+                .iter()
+                .filter(move |(_, owner, health)| **owner == team && health.current > 0.0)
+                .map(|(structure, ..)| structure.id)
+        };
+        let has_headquarters = own().any(|id| id == "CommandCenter");
+        let goes_on = match settings.victory_condition {
+            VictoryCondition::Annihilation => own().any(is_base_building),
+            VictoryCondition::Headquarters => has_headquarters,
+        };
+        if !goes_on && !keeps_coming(team) {
+            match_state.go_out(team, Fate::Beaten);
+        }
+        match_state.exposed[team.index()] = match_state.is_in(team) && !has_headquarters;
+    }
+    let teams = player_teams(count)
+        .filter(|team| match_state.is_in(*team))
+        .collect::<Vec<_>>();
+
+    let is_side_in = |player: Team| teams.iter().any(|team| relations.are_allied(player, *team));
+    let has_enemies = |player: Team| {
+        teams
+            .iter()
+            .any(|team| relations.are_enemies(player, *team))
+    };
     let phase = match player {
         Some(player) if !is_online_match(session.as_deref()) => {
-            let is_enemy_alive = match mission.map(|mission| mission.victory) {
-                // Only the clock ends it.
-                Some(MissionVictory::SurviveFor(_)) => true,
-                Some(MissionVictory::DestroyAllEnemies) => {
-                    let fighters = units.filter(|(unit, ..)| unit.id != "Worker");
-                    let everybody = structures
-                        .map(|item| item.1)
-                        .chain(fighters.map(|item| item.1));
-                    everybody
-                        .into_iter()
-                        .any(|team| relations.are_enemies(player, *team))
-                }
-                _ => teams
-                    .iter()
-                    .any(|team| relations.are_enemies(player, *team)),
-            };
-            match (is_side_alive(player), is_enemy_alive) {
+            match (is_side_in(player), has_enemies(player)) {
                 (false, _) => MatchPhase::HumanDefeat,
                 (true, false) => MatchPhase::HumanVictory,
                 (true, true) => return,
             }
         }
-        _ => {
-            let fight_on = teams.iter().any(|team| {
-                teams
-                    .iter()
-                    .any(|other| relations.are_enemies(*team, *other))
-            });
-            match player {
-                _ if fight_on => return,
-                None => MatchPhase::MatchFinished,
-                Some(player) if is_side_alive(player) => MatchPhase::HumanVictory,
-                Some(_) => MatchPhase::HumanDefeat,
-            }
-        }
+        _ => match player {
+            _ if teams.iter().any(|team| has_enemies(*team)) => return,
+            None => MatchPhase::MatchFinished,
+            Some(player) if is_side_in(player) => MatchPhase::HumanVictory,
+            Some(_) => MatchPhase::HumanDefeat,
+        },
     };
-    let reason = match phase {
-        MatchPhase::HumanVictory => victory_reason(mission),
-        MatchPhase::HumanDefeat => t("你的基地已被摧毁", "Your base has been destroyed"),
+    let fates = |is_asked: &dyn Fn(Team) -> bool| {
+        let fates = player_teams(count).filter(|team| is_asked(*team));
+        fates.map(|team| match_state.fate(team)).collect::<Vec<_>>()
+    };
+    let reason = match (phase, player) {
+        (MatchPhase::HumanVictory, Some(player)) => {
+            let enemies = fates(&|team| relations.are_enemies(player, team));
+            victory_reason(settings.victory_condition, &enemies)
+        }
+        (MatchPhase::HumanDefeat, Some(player)) => {
+            defeat_reason(settings.victory_condition, match_state.fate(player))
+        }
         _ => t("战斗结束", "The battle is over"),
     };
-    finalize_match(&mut match_state, &mut match_flow, phase, reason);
+    match_state.decide(phase, reason);
 }
 
-fn victory_reason(mission: Option<&MissionDef>) -> &'static str {
-    match mission.map(|mission| mission.victory) {
-        Some(MissionVictory::DestroyAllEnemies) => {
-            t("敌军已被全部消灭", "All enemy forces have been destroyed")
-        }
-        Some(_) => t(
+/// Buildings that a side has raised itself. Captured ones do not keep it in the match.
+pub(crate) fn is_base_building(id: Id) -> bool {
+    registry::entity(id).is_some_and(|def| def.cost.ore > 0)
+}
+
+fn victory_reason(condition: VictoryCondition, enemies: &[Fate]) -> &'static str {
+    if enemies.contains(&Fate::Surrendered) {
+        return t("敌人已投降", "The enemy has surrendered");
+    }
+    if enemies.contains(&Fate::Left) {
+        return t("对手已离开", "Your opponent has left");
+    }
+    match condition {
+        VictoryCondition::Annihilation => t(
+            "敌方所有建筑已被摧毁",
+            "Every enemy building has been destroyed",
+        ),
+        VictoryCondition::Headquarters => t(
             "敌方指挥中心已被摧毁",
             "The enemy command center has been destroyed",
         ),
-        None => t("所有敌人已被击败", "All your enemies have been defeated"),
+    }
+}
+
+fn defeat_reason(condition: VictoryCondition, own: Fate) -> &'static str {
+    match (own, condition) {
+        (Fate::Surrendered, _) => t("你已投降", "You have surrendered"),
+        (_, VictoryCondition::Headquarters) => t(
+            "你的指挥中心已被摧毁",
+            "Your command center has been destroyed",
+        ),
+        _ => t("你的基地已被摧毁", "Your base has been destroyed"),
+    }
+}
+
+/// Belongs to a side that is out of the match and blows up in so many seconds.
+#[derive(Component)]
+pub(crate) struct Doomed(f32);
+
+/// The last of these explosions comes so many seconds after the first.
+const DOOM_SECONDS: f32 = 2.8;
+
+/// Whoever is out of the match leaves nothing behind.
+pub(crate) fn blow_up_the_beaten(
+    mut commands: Commands,
+    time: Res<Time>,
+    match_state: Res<MatchState>,
+    mut queue: ResMut<BuildQueue>,
+    mut bodies: Query<(Entity, &Team, &StableId, &mut Health, Option<&mut Doomed>)>,
+) {
+    if match_state.fates.iter().all(|fate| *fate == Fate::Fights) {
+        return;
+    }
+    queue.0.retain(|job| match_state.is_in(job.team));
+    for (entity, team, id, mut health, doomed) in &mut bodies {
+        if match_state.is_in(*team) {
+            continue;
+        }
+        let Some(mut doomed) = doomed else {
+            let share = hash01(id.0 as i32, 7, 0xd0);
+            commands
+                .entity(entity)
+                .try_insert(Doomed(0.3 + share * DOOM_SECONDS));
+            continue;
+        };
+        doomed.0 -= time.delta_secs();
+        if doomed.0 <= 0.0 {
+            health.current = 0.0;
+        }
     }
 }
 
@@ -391,23 +519,73 @@ mod tests {
     use super::*;
     use crate::testing::*;
 
+    fn raze(battle: &mut Battle, building: Entity) {
+        let world = battle.app.world_mut();
+        world.get_mut::<Health>(building).unwrap().current = 0.0;
+        battle.run(0.2);
+    }
+
+    fn outcome(battle: &Battle) -> MatchPhase {
+        battle.resource::<MatchState>().outcome()
+    }
+
     #[test]
-    fn who_has_only_trucks_left_has_lost() {
-        let factions = [SkirmishFaction::Alliance, SkirmishFaction::Demon];
-        let mut battle = Battle::on_open_ground(factions);
-        battle.unit("Worker", THEM, at(30.0, 30.0));
+    fn a_side_is_out_when_its_last_building_falls_and_not_before() {
+        let mut battle =
+            Battle::on_open_ground([SkirmishFaction::Alliance, SkirmishFaction::Demon]);
+        let truck = battle.unit("Worker", THEM, at(30.0, 30.0));
+        let tank = battle.unit("Tank", THEM, at(36.0, 30.0));
         let barracks = battle.building("Barracks", THEM, at(30.0, 40.0));
+        battle.building("TechOilDerrick", THEM, at(20.0, 40.0));
         let home = battle.all(THEM, "CommandCenter")[0];
-        let raze = |battle: &mut Battle, building: Entity| {
-            let world = battle.app.world_mut();
-            world.get_mut::<Health>(building).unwrap().current = 0.0;
-            battle.run(0.5);
-        };
         raze(&mut battle, home);
-        let is_running = battle.resource::<MatchState>().is_running();
-        assert!(is_running, "the worker can build a new command center");
+        assert_eq!(
+            outcome(&battle),
+            MatchPhase::Running,
+            "barracks still stand"
+        );
         raze(&mut battle, barracks);
-        let phase = battle.resource::<MatchState>().phase;
-        assert_eq!(phase, MatchPhase::HumanVictory);
+        assert_eq!(outcome(&battle), MatchPhase::HumanVictory);
+        assert!(
+            battle.resource::<MatchState>().is_running(),
+            "the last scene"
+        );
+        assert!(battle.is_alive(tank));
+        battle.run(LAST_SCENE_SECONDS);
+        assert!(!battle.resource::<MatchState>().is_running());
+        assert!(!battle.is_alive(tank) && !battle.is_alive(truck));
+        assert_eq!(battle.all(THEM, "TechOilDerrick").len(), 0);
+        let reason = battle.resource::<MatchState>().result_reason;
+        assert_eq!(reason, "Every enemy building has been destroyed");
+    }
+
+    #[test]
+    fn whoever_has_lost_the_command_center_is_seen_by_everybody() {
+        let mut battle =
+            Battle::on_open_ground([SkirmishFaction::Alliance, SkirmishFaction::Demon]);
+        let barracks = battle.building("Barracks", THEM, at(30.0, -40.0));
+        let tank = battle.unit("Tank", THEM, at(20.0, -40.0));
+        let is_seen =
+            |battle: &Battle, thing: Entity| battle.get::<VisibilityState>(thing).unwrap().visible;
+        battle.run(0.2);
+        assert!(!is_seen(&battle, barracks));
+        let home = battle.all(THEM, "CommandCenter")[0];
+        raze(&mut battle, home);
+        assert!(is_seen(&battle, barracks) && !is_seen(&battle, tank));
+    }
+
+    #[test]
+    fn whoever_surrenders_loses_everything() {
+        let mut battle =
+            Battle::on_open_ground([SkirmishFaction::Alliance, SkirmishFaction::Demon]);
+        battle.unit("Tank", THEM, at(20.0, -40.0));
+        battle.tell(THEM, PlayerCommand::Surrender);
+        assert_eq!(outcome(&battle), MatchPhase::HumanVictory);
+        battle.run(LAST_SCENE_SECONDS + 0.2);
+        let state = battle.resource::<MatchState>();
+        assert_eq!(state.result_reason, "The enemy has surrendered");
+        assert!(
+            battle.all(THEM, "CommandCenter").is_empty() && battle.all(THEM, "Tank").is_empty()
+        );
     }
 }

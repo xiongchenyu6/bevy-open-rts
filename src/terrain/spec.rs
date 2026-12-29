@@ -13,6 +13,9 @@ pub(crate) const WATER_LEVEL: f32 = -0.28;
 pub(crate) const WADE_HEIGHT: f32 = -0.62;
 const BED_HEIGHT: f32 = -1.7;
 const FORD_HEIGHT: f32 = -0.42;
+/// How far before a corner of its drawing a road or a shore begins to turn.
+const ROAD_BEND_M: f32 = 3.2;
+const SHORE_BEND_M: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) enum Biome {
@@ -78,25 +81,35 @@ impl Shape {
         }
     }
 
-    /// A path that turns in bends instead of corners.
-    fn bent(&self) -> Shape {
-        const BEND_M: f32 = 3.2;
-        let Shape::Path(points, half_width) = self else {
-            return self.clone();
-        };
-        let mut bent = vec![points[0]];
-        for corner in points.windows(3) {
-            let (from, at, to) = (corner[0], corner[1], corner[2]);
-            let size = (at.distance(from).min(at.distance(to)) * 0.45).min(BEND_M);
+    /// The same shape with bends instead of corners, each of them at most `size` long on both
+    /// sides of the corner.
+    fn bent(&self, size: f32) -> Shape {
+        let bend = |from: Vec2, at: Vec2, to: Vec2| {
+            let size = (at.distance(from).min(at.distance(to)) * 0.45).min(size);
             let start = at + (from - at).normalize_or_zero() * size;
             let end = at + (to - at).normalize_or_zero() * size;
-            bent.extend((0..=4).map(|i| {
-                let t = i as f32 / 4.0;
+            (0..=6).map(move |i| {
+                let t = i as f32 / 6.0;
                 start.lerp(at, t).lerp(at.lerp(end, t), t)
-            }));
+            })
+        };
+        match self {
+            Shape::Disc(..) => self.clone(),
+            Shape::Path(points, half_width) => {
+                let mut bent = vec![points[0]];
+                bent.extend(points.windows(3).flat_map(|it| bend(it[0], it[1], it[2])));
+                bent.push(points[points.len() - 1]);
+                Shape::Path(bent, *half_width)
+            }
+            Shape::Poly(points) => {
+                let count = points.len();
+                let corner = |i: usize| {
+                    let (from, to) = (points[(i + count - 1) % count], points[(i + 1) % count]);
+                    bend(from, points[i], to)
+                };
+                Shape::Poly((0..count).flat_map(corner).collect())
+            }
         }
-        bent.push(points[points.len() - 1]);
-        Shape::Path(bent, *half_width)
     }
 
     fn turned(&self, m: Mat2) -> Shape {
@@ -248,11 +261,14 @@ impl TerrainSpec {
                 .flat_map(|m| shapes.iter().map(|s| s.turned(*m)))
                 .collect()
         };
-        self.water = all(&self.water);
+        let bent = |shapes: &[Shape], size: f32| -> Vec<Shape> {
+            shapes.iter().map(|shape| shape.bent(size)).collect()
+        };
+        self.water = all(&bent(&self.water, SHORE_BEND_M));
         self.fords = all(&self.fords);
         self.rocks = all(&self.rocks);
         self.woods = all(&self.woods);
-        self.roads = all(&self.roads.iter().map(Shape::bent).collect::<Vec<_>>());
+        self.roads = all(&bent(&self.roads, ROAD_BEND_M));
         self.relics = copies
             .iter()
             .flat_map(|m| {

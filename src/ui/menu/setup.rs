@@ -40,7 +40,7 @@ pub(super) fn show(
             let mut start = Bar::new(MenuAct::StartSkirmish, Glyph::Skirmish, t("开战", "Start"));
             if !can_start {
                 start = start.hint(Hint::new(t("开战", "Start")).problem(Some(
-                    t("至少需要两个阵营的玩家", "At least two sides are needed").to_string(),
+                    t("至少需要两个阵营的玩家", "You need at least two teams").to_string(),
                 )));
             }
             start
@@ -62,6 +62,29 @@ pub(super) fn show(
 }
 
 impl Table {
+    /// Height of the line of a seat, and the gap to the next one.
+    fn line(&self) -> (f32, f32) {
+        match (self.paper.is_phone, self.lobby.seats.len()) {
+            (true, _) => (31.0, 3.0),
+            (_, 5..) => (36.0, 4.0),
+            _ => (46.0, 6.0),
+        }
+    }
+
+    /// Whether the factions fit below the seats as cards.
+    fn has_cards(&self) -> bool {
+        let paper = &self.paper;
+        let (height, gap) = self.line();
+        let lines = self.lobby.seats.len() as f32 * (height + gap);
+        let rules = paper.button * if paper.is_phone { 1.6 } else { 1.0 };
+        let (card, pads) = if paper.is_phone {
+            (104.0, 28.0)
+        } else {
+            (190.0, 64.0)
+        };
+        paper.body().y - lines - rules - pads >= card
+    }
+
     pub(super) fn draw(&self, page: &mut ChildSpawnerCommands) {
         let paper = &self.paper;
         let room = paper.body();
@@ -88,6 +111,9 @@ impl Table {
             };
             section(sides, paper, "", node, |side| {
                 self.draw_seats(side);
+                if self.has_cards() {
+                    self.draw_cards(side);
+                }
                 side.spawn(Node {
                     flex_grow: 1.0,
                     ..default()
@@ -134,7 +160,7 @@ impl Table {
             line.spawn(middle).with_children(|names| {
                 let name = localized_map_name(map);
                 names.spawn(words(name, Letters::Strong(paper.text * 1.1), ink::TEXT));
-                let about = format!("{} {}", map.players, t("个出生点", "starts"));
+                let about = format!("{} {}", map.players, t("名玩家", "players"));
                 names.spawn(words(about, Letters::Plain(paper.text * 0.82), ink::MUTED));
             });
             if self.is_host {
@@ -181,9 +207,7 @@ impl Table {
     }
 
     fn draw_seats(&self, side: &mut ChildSpawnerCommands) {
-        let paper = &self.paper;
-        let height = if paper.is_phone { 31.0 } else { 46.0 };
-        let gap = if paper.is_phone { 3.0 } else { 6.0 };
+        let (height, gap) = self.line();
         let list = Node {
             width: percent(100),
             flex_wrap: FlexWrap::Wrap,
@@ -201,6 +225,69 @@ impl Table {
     /// Many seats stand in two columns on a phone.
     fn is_narrow(&self) -> bool {
         self.paper.is_phone && self.lobby.seats.len() > 5
+    }
+
+    /// The factions for the player here: how each of them fights, and three of its units.
+    fn draw_cards(&self, side: &mut ChildSpawnerCommands) {
+        let paper = &self.paper;
+        let (gap, pad, picture) = if paper.is_phone {
+            (5.0, 6.0, 30.0)
+        } else {
+            (12.0, 14.0, 62.0)
+        };
+        let line = Node {
+            width: percent(100),
+            align_items: AlignItems::Stretch,
+            margin: UiRect::top(px(gap * 0.5)),
+            ..row(gap)
+        };
+        side.spawn(line).with_children(|line| {
+            for faction in SkirmishFaction::ALL {
+                let act = MenuAct::Setup(LobbyCommand::Faction {
+                    seat: self.own_seat,
+                    faction,
+                });
+                let is_chosen = self.lobby.seats[self.own_seat].faction == faction;
+                let node = Node {
+                    flex_grow: 1.0,
+                    flex_basis: px(0),
+                    min_width: px(0),
+                    padding: UiRect::all(px(pad)),
+                    ..column(pad * 0.6)
+                };
+                let plate = Plate::new(PlateKind::Button)
+                    .lit(is_chosen)
+                    .light(accent(Some(faction)));
+                line.spawn((node, plate, Control::new(act)))
+                    .with_children(|card| {
+                        card.spawn(row(pad * 0.6)).with_children(|head| {
+                            let size = paper.text * 1.5;
+                            head.spawn(glyph_of(emblem(faction), size, accent(Some(faction))));
+                            let letters = Letters::Title(paper.text * 1.15);
+                            head.spawn(words(faction.label(), letters, ink::TEXT));
+                        });
+                        let letters = Letters::Plain(paper.text * 0.88);
+                        card.spawn(words(character(faction), letters, ink::MUTED));
+                        card.spawn(Node {
+                            flex_grow: 1.0,
+                            ..default()
+                        });
+                        card.spawn(row(pad * 0.4)).with_children(|units| {
+                            for id in faces(faction) {
+                                let Some(look) = registry::appearance(id, Some(faction)) else {
+                                    continue;
+                                };
+                                let node = Node {
+                                    width: px(picture),
+                                    height: px(picture),
+                                    ..default()
+                                };
+                                units.spawn((node, Cameo(look.model)));
+                            }
+                        });
+                    });
+            }
+        });
     }
 
     fn draw_seat(&self, list: &mut ChildSpawnerCommands, index: usize, height: f32) {
@@ -243,8 +330,7 @@ impl Table {
                 } else {
                     Color::srgba(1.0, 1.0, 1.0, 0.06)
                 };
-                let hint =
-                    Hint::new(t("颜色", "Colour")).text(t("点击更换。", "Click for another one."));
+                let hint = Hint::new(t("颜色", "Color")).text(t("点击更换。", "Click to change."));
                 let control = Control::new(act).on(may_change && plays).hint(hint);
                 line.spawn((node, BackgroundColor(shown), control))
                     .with_children(|badge| {
@@ -260,7 +346,21 @@ impl Table {
                 if !plays {
                     return;
                 }
-                for faction in SkirmishFaction::ALL {
+                if is_own && self.has_cards() {
+                    // The cards below choose it.
+                    let size = (small * 0.52).round();
+                    let letters = Letters::Strong(size);
+                    line.spawn(glyph_of(
+                        emblem(seat.faction),
+                        small * 0.7,
+                        accent(Some(seat.faction)),
+                    ));
+                    line.spawn(words(seat.faction.label(), letters, ink::TEXT));
+                }
+                let offered = SkirmishFaction::ALL
+                    .into_iter()
+                    .filter(|_| !(is_own && self.has_cards()));
+                for faction in offered {
                     let act = MenuAct::Setup(LobbyCommand::Faction {
                         seat: index,
                         faction,
@@ -349,6 +449,10 @@ impl Table {
             line.spawn(node).with_children(content);
             return;
         }
+        if !self.is_narrow() {
+            self.draw_opponents(line, index, (height * 0.86).round());
+            return;
+        }
         let act = MenuAct::Setup(self.lobby.next_occupant(index, self.room.is_some()));
         let hint = Hint::new(t("对手", "Opponent")).text(t(
             "点击切换电脑难度或关闭此位置。",
@@ -360,6 +464,41 @@ impl Table {
             Control::new(act).hint(hint),
         ))
         .with_children(content);
+    }
+
+    /// Everybody who can sit on a seat: the computer players from weak to strong, a person from
+    /// somewhere else, or nobody.
+    fn draw_opponents(&self, line: &mut ChildSpawnerCommands, seat: usize, height: f32) {
+        let now = &self.lobby.seats[seat].occupant;
+        let computers = AiDifficulty::ALL.into_iter().map(|difficulty| Value {
+            text: difficulty.label().to_string(),
+            act: MenuAct::Setup(LobbyCommand::Computer {
+                seat,
+                difficulty: Some(difficulty),
+            }),
+            is_chosen: *now == Occupant::Ai(difficulty),
+            hint: None,
+        });
+        let person = self.room.is_some().then(|| Value {
+            text: t("等待玩家", "Open").to_string(),
+            act: MenuAct::Setup(LobbyCommand::Open { seat }),
+            is_chosen: *now == Occupant::Open,
+            hint: None,
+        });
+        // A match needs two, so the only other seat stays taken.
+        let nobody = (self.lobby.seats.len() > 2 || self.room.is_some()).then(|| Value {
+            text: t("关闭", "Closed").to_string(),
+            act: MenuAct::Setup(LobbyCommand::Computer {
+                seat,
+                difficulty: None,
+            }),
+            is_chosen: *now == Occupant::Closed,
+            hint: None,
+        });
+        if !self.paper.is_phone {
+            line.spawn(glyph_of(Glyph::Computer, height * 0.62, ink::MUTED));
+        }
+        choice(line, height, computers.chain(person).chain(nobody), true);
     }
 
     fn draw_rules(&self, side: &mut ChildSpawnerCommands) {
@@ -374,24 +513,28 @@ impl Table {
             rules.spawn(row(8.0)).with_children(|line| {
                 line.spawn(glyph_of(Glyph::Ore, height * 0.66, ink::GOLD));
                 let values = STARTING_RESOURCES.iter().enumerate().map(|(i, resources)| {
-                    let act = MenuAct::Setup(LobbyCommand::StartingResources(i));
-                    (
-                        resources.label().to_string(),
-                        act,
-                        i == self.lobby.starting_resources,
-                    )
+                    let hint = Hint::new(t("初始资源", "Starting resources"))
+                        .fact(Glyph::Ore, resources.ore.to_string(), ink::GOLD)
+                        .fact(Glyph::Crystal, resources.crystal.to_string(), ink::CRYSTAL);
+                    Value {
+                        text: resources.label().to_string(),
+                        act: MenuAct::Setup(LobbyCommand::StartingResources(i)),
+                        is_chosen: i == self.lobby.starting_resources,
+                        hint: Some(hint),
+                    }
                 });
                 choice(line, height, values, self.is_host);
             });
             rules.spawn(row(8.0)).with_children(|line| {
                 line.spawn(glyph_of(Glyph::Objective, height * 0.66, ink::GOLD));
                 let values = VictoryCondition::ALL.into_iter().map(|condition| {
-                    let act = MenuAct::Setup(LobbyCommand::Victory(condition));
-                    (
-                        condition.label().to_string(),
-                        act,
-                        condition == self.lobby.victory,
-                    )
+                    let hint = Hint::new(condition.goal()).text(condition.explanation());
+                    Value {
+                        text: condition.label().to_string(),
+                        act: MenuAct::Setup(LobbyCommand::Victory(condition)),
+                        is_chosen: condition == self.lobby.victory,
+                        hint: Some(hint),
+                    }
                 });
                 choice(line, height, values, self.is_host);
             });
@@ -406,17 +549,26 @@ impl Table {
 pub(super) fn character(faction: SkirmishFaction) -> &'static str {
     match faction {
         SkirmishFaction::Alliance => t(
-            "火炮威力更大、射程更远。建筑会自行修复。",
-            "Its guns hit harder and reach further. Its buildings repair themselves.",
+            "火力更猛，射程更远。建筑会自行修复。",
+            "Guns hit harder and reach further. Buildings repair themselves.",
         ),
         SkirmishFaction::Demon => t(
             "重装甲与火焰。部队便宜且会自愈。",
-            "Heavy armour and fire. Its units are cheap and heal themselves.",
+            "Heavy armor and fire. Cheap units that heal themselves.",
         ),
         SkirmishFaction::Chaos => t(
             "速度与能量。所有单位都有护盾。",
-            "Speed and energy. All its units carry shields.",
+            "Speed and energy weapons. Every unit carries a shield.",
         ),
+    }
+}
+
+/// Three units that show what a faction is like.
+fn faces(faction: SkirmishFaction) -> [registry::Id; 3] {
+    match faction {
+        SkirmishFaction::Alliance => ["Tank", "RailgunTank", "Helicopter"],
+        SkirmishFaction::Demon => ["GrenadierTrooper", "HeavySiegeWalker", "BomberVTOL"],
+        SkirmishFaction::Chaos => ["TeslaCrawlerMk2", "LanceBeamTank", "RocketGunship"],
     }
 }
 

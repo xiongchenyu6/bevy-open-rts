@@ -12,23 +12,210 @@ fn battle() -> Battle {
 struct Seen {
     fired: Vec<(f32, Fired)>,
     struck: Vec<(f32, Struck)>,
+    /// Shots that went through a vehicle or a building of the own side.
+    crossed: usize,
 }
 
 /// Notes when shots are fired and when they hit.
 fn watch(battle: &mut Battle) {
+    type Body<'a> = (
+        &'a StableId,
+        &'a Team,
+        &'a Transform,
+        &'a Footprint,
+        Has<Structure>,
+    );
     battle.app.init_resource::<Seen>().add_systems(
         Last,
         |time: Res<Time>,
          mut fired: MessageReader<Fired>,
          mut struck: MessageReader<Struck>,
+         bodies: Query<Body>,
          mut seen: ResMut<Seen>| {
             let now = time.elapsed_secs();
-            seen.fired
-                .extend(fired.read().map(|shot| (now, shot.clone())));
-            seen.struck
-                .extend(struck.read().map(|hit| (now, hit.clone())));
+            for shot in fired.read() {
+                seen.fired.push((now, *shot));
+                let shooter = bodies.iter().find(|body| *body.0 == shot.shooter);
+                let Some((_, team, from, ..)) = shooter.filter(|_| !shot.kind.is_lobbed()) else {
+                    continue;
+                };
+                let is_crossed = bodies.iter().any(|(id, other, place, body, _)| {
+                    *id != shot.shooter
+                        && other == team
+                        && !body.is_person()
+                        && body.plot(place).entry(from.translation, shot.to).is_some()
+                });
+                seen.crossed += usize::from(is_crossed);
+            }
+            seen.struck.extend(struck.read().map(|hit| (now, *hit)));
         },
     );
+}
+
+/// The least room between two of these units.
+fn least_room(battle: &Battle, units: &[Entity]) -> f32 {
+    let plots = units
+        .iter()
+        .map(|unit| {
+            let body = battle.get::<Footprint>(*unit).unwrap();
+            body.plot(battle.get::<Transform>(*unit).unwrap())
+        })
+        .collect::<Vec<_>>();
+    let rooms = plots.iter().enumerate();
+    rooms
+        .flat_map(|(i, a)| plots[i + 1..].iter().map(|b| a.room_to(b)))
+        .fold(f32::INFINITY, f32::min)
+}
+
+/// Something to shoot at that takes a lot and does nothing.
+fn bastion(battle: &mut Battle, place: Vec3) -> Entity {
+    let bastion = battle.building("Barracks", THEM, place);
+    *battle.app.world_mut().get_mut::<Health>(bastion).unwrap() = Health::new(1e6);
+    bastion
+}
+
+#[test]
+fn a_tank_behind_another_one_looks_for_a_clear_line() {
+    let mut battle = battle();
+    watch(&mut battle);
+    let target = bastion(&mut battle, at(8.4, 0.0));
+    let tanks = [0.0, -3.8].map(|x| battle.unit("Tank", US, at(x, 0.0)));
+    for tank in tanks {
+        battle.order(tank, UnitQueuedOrder::Attack(target));
+    }
+    battle.run(12.0);
+    let ids = tanks.map(|tank| *battle.get::<StableId>(tank).unwrap());
+    let seen = battle.resource::<Seen>();
+    let shots_of = |id| {
+        seen.fired
+            .iter()
+            .filter(|(_, shot)| shot.shooter == id)
+            .count()
+    };
+    let shots = ids.map(shots_of);
+    assert!(shots.iter().all(|shots| *shots >= 3), "{shots:?} shots");
+    assert_eq!(seen.crossed, 0);
+}
+
+#[test]
+fn a_crowd_of_tanks_stands_around_its_target() {
+    let mut battle = battle();
+    watch(&mut battle);
+    let target = bastion(&mut battle, at(12.0, 0.0));
+    let tanks = (0..16)
+        .map(|i| {
+            let place = at(-10.0 + (i / 4) as f32 * 3.8, -5.0 + (i % 4) as f32 * 3.2);
+            battle.unit("Tank", US, place)
+        })
+        .collect::<Vec<_>>();
+    for tank in &tanks {
+        battle.order(*tank, UnitQueuedOrder::Attack(target));
+    }
+    battle.run(25.0);
+    let ids = tanks
+        .iter()
+        .map(|tank| *battle.get::<StableId>(*tank).unwrap());
+    let ids = ids.collect::<Vec<_>>();
+    let seen = battle.resource::<Seen>();
+    let fires = |id: &&StableId| {
+        let mut late = seen.fired.iter().filter(|(when, _)| *when > 20.0);
+        late.any(|(_, shot)| shot.shooter == **id)
+    };
+    let firing = ids.iter().filter(fires).count();
+    assert!(firing >= 14, "only {firing} of 16 fire");
+    assert_eq!(seen.crossed, 0, "of {} shots", seen.fired.len());
+    let room = least_room(&battle, &tanks);
+    assert!(room > 0.5, "{room} m between two tanks");
+}
+
+#[test]
+fn soldiers_beside_tanks_keep_apart_while_they_shoot() {
+    let mut battle = battle();
+    watch(&mut battle);
+    let target = bastion(&mut battle, at(10.0, 0.0));
+    let mut units = Vec::new();
+    for i in 0..15 {
+        let place = at(-9.0 + (i / 5) as f32 * 1.3, -3.0 + (i % 5) as f32 * 1.3);
+        units.push(battle.unit("LightRifleInfantry", US, place));
+    }
+    for i in 0..4 {
+        units.push(battle.unit("Tank", US, at(-14.0, -5.0 + i as f32 * 3.2)));
+    }
+    for unit in &units {
+        battle.order(*unit, UnitQueuedOrder::Attack(target));
+    }
+    battle.run(20.0);
+    let room = least_room(&battle, &units);
+    assert!(room > 0.15, "{room} m between two of them");
+    assert_eq!(battle.resource::<Seen>().crossed, 0);
+}
+
+#[test]
+fn a_bomber_flies_passes_over_its_target() {
+    let mut battle = battle();
+    watch(&mut battle);
+    let target = bastion(&mut battle, at(8.0, 0.0));
+    let bomber = battle.unit("BomberVTOL", US, at(-8.0, 0.0));
+    battle.order(bomber, UnitQueuedOrder::Attack(target));
+    battle.run(6.0);
+    let mut slowest = f32::MAX;
+    for _ in 0..(18.0 / FRAME) as usize {
+        battle.app.update();
+        let motion = battle.get::<Motion>(bomber).unwrap();
+        slowest = slowest.min(motion.velocity.length());
+    }
+    assert!(slowest > 2.0, "it hangs in the air at {slowest} m/s");
+    let salvos = battle.resource::<Seen>().fired.len() / 4;
+    assert!(salvos >= 3, "{salvos} salvos in 24 seconds");
+    let away = xz_distance(battle.place(bomber), at(8.0, 0.0));
+    assert!(away < 16.0, "it has flown {away} m away");
+}
+
+#[test]
+fn a_plane_without_orders_circles_where_it_is() {
+    let mut battle = battle();
+    let start = at(3.0, 2.0);
+    let plane = battle.unit("InterceptorVTOL", US, start);
+    for _ in 0..(20.0 / FRAME) as usize {
+        battle.app.update();
+        assert!(xz_distance(battle.place(plane), start) < 14.0);
+    }
+    assert!(battle.get::<Motion>(plane).unwrap().velocity.length() > 3.0);
+}
+
+#[test]
+fn who_stands_in_front_catches_the_shell() {
+    let mut battle = battle();
+    let tank = battle.unit("Tank", US, at(0.0, 0.0));
+    let [front, back] = [4.2, 7.6].map(|x| {
+        let tank = battle.unit("Tank", THEM, at(x, 0.0));
+        battle.app.world_mut().entity_mut(tank).remove::<Weapon>();
+        tank
+    });
+    let full = battle.health(back);
+    battle.order(tank, UnitQueuedOrder::Attack(back));
+    battle.run(6.0);
+    assert!(battle.health(front) < full);
+    assert_eq!(battle.health(back), full);
+}
+
+#[test]
+fn idle_units_step_aside_until_everybody_has_room() {
+    let mut battle = battle();
+    let mut units = (0..12)
+        .map(|i| {
+            let place = at((i % 4) as f32 * 0.45, (i / 4) as f32 * 0.45);
+            battle.unit("LightRifleInfantry", US, place)
+        })
+        .collect::<Vec<_>>();
+    units.push(battle.unit("Tank", US, at(1.0, 1.5)));
+    battle.run(10.0);
+    let room = least_room(&battle, &units);
+    assert!(room > 0.15, "{room} m between two of them");
+    let spread = units.iter().map(|unit| battle.place(*unit).length());
+    assert!(spread.fold(0.0, f32::max) < 7.0, "they stay together");
+    let is_calm = |unit: &Entity| battle.get::<MoveOrder>(*unit).is_none();
+    assert!(units.iter().all(is_calm), "they come to rest");
 }
 
 #[test]
@@ -281,7 +468,11 @@ fn the_dead_are_told_once_and_counted() {
         .until(20.0, |world| world.get::<Health>(soldier).is_none())
         .expect("it falls");
     battle.run(1.0);
-    assert_eq!(battle.heard(THEM, Happening::UnitLost), 1);
+    let killer = Some(Killer {
+        id: "Tank",
+        team: US,
+    });
+    assert_eq!(battle.heard(THEM, Happening::UnitLost(killer)), 1);
     let tallies = &battle.resource::<MatchState>().tallies;
     assert_eq!((tallies[0].units_destroyed, tallies[1].units_lost), (1, 1));
 }

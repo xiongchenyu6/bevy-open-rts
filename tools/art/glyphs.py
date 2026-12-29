@@ -647,6 +647,21 @@ def star_(p):
     p.area(star(50, 54, 52, 22, 5))
 
 
+def eye(p):
+    lid = [(4 + 92 * i / 24, 50 - 34 * math.sin(math.pi * i / 24)) for i in range(25)]
+    p.area(lid + [(x, 100 - y) for x, y in lid[::-1]])
+    p.disc(50, 50, 24, 0)
+    p.disc(50, 50, 14)
+
+
+def keys(p):
+    p.box(2, 20, 98, 80, 8)
+    for y, xs in ((34, (14, 32, 50, 68, 86)), (50, (14, 32, 50, 68, 86)), (66, (14, 86))):
+        for x in xs:
+            p.box(x - 5, y - 5, x + 5, y + 5, 2, 0)
+    p.box(27, 61, 73, 71, 2, 0)
+
+
 def mirrored(points):
     return [(100 - x, y) for x, y in points]
 

@@ -199,8 +199,7 @@ pub(crate) fn skirmish_team_relations_from_team_ids(
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum VictoryCondition {
-    /// A side lives as long as it has a command center, or a worker who could build one and any
-    /// building.
+    /// A side lives as long as one of its buildings stands.
     #[default]
     Annihilation,
     /// Whoever has no command center any more is out.
@@ -214,6 +213,29 @@ impl VictoryCondition {
         match self {
             Self::Annihilation => t("歼灭", "Annihilation"),
             Self::Headquarters => t("斩首", "Headquarters"),
+        }
+    }
+
+    /// What to do, in one line.
+    pub(crate) fn goal(self) -> &'static str {
+        match self {
+            Self::Annihilation => t("摧毁所有敌方建筑", "Destroy every enemy building"),
+            Self::Headquarters => t("摧毁敌方指挥中心", "Destroy the enemy command center"),
+        }
+    }
+
+    /// The rule as the players read it.
+    pub(crate) fn explanation(self) -> &'static str {
+        match self {
+            Self::Annihilation => t(
+                "摧毁敌方所有建筑。失去指挥中心的一方，其余建筑会显示在对手的地图上。无力再战的电脑会投降。",
+                "Destroy every enemy building. Once a side loses its command center, the rest of its \
+                 base is revealed on your map. Computer players surrender when they cannot win.",
+            ),
+            Self::Headquarters => t(
+                "摧毁敌方指挥中心，其余一切随之毁灭。",
+                "Destroy the enemy command center. Everything else falls with it.",
+            ),
         }
     }
 }
@@ -245,10 +267,10 @@ impl StartingResources {
 
     pub(crate) fn label(self) -> &'static str {
         match self.ore {
-            ..4000 => t("匮乏", "Scarce"),
+            ..4000 => t("匮乏", "Low"),
             4000..8000 => t("标准", "Standard"),
-            8000..15000 => t("充足", "Plenty"),
-            _ => t("富饶", "Rich"),
+            8000..15000 => t("充足", "High"),
+            _ => t("富饶", "Very high"),
         }
     }
 }

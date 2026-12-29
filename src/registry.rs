@@ -161,6 +161,8 @@ pub struct EntityDef {
     pub requirements: &'static [&'static str],
     pub can_crush: bool,
     pub can_be_crushed: bool,
+    /// It has wings instead of rotors: it flies passes and circles, and never stands still.
+    pub has_wings: bool,
     pub resource_capacity: i32,
     /// Seconds to take over a building.
     pub capture_time: f32,
@@ -200,6 +202,7 @@ const NOTHING: EntityDef = EntityDef {
     requirements: &[],
     can_crush: false,
     can_be_crushed: false,
+    has_wings: false,
     resource_capacity: 0,
     capture_time: 0.0,
     repair_rate: 0.0,
@@ -217,12 +220,16 @@ const NOTHING: EntityDef = EntityDef {
 };
 
 /// Health, radius, speed.
+/// Radius of a soldier with a gun and some elbow room.
+const SOLDIER_M: f32 = 0.38;
+
 const fn soldier(id: &'static str, health: f32, speed: f32) -> EntityDef {
     EntityDef {
         id,
         armour: Armour::Infantry,
         health,
-        radius: 0.32,
+        radius: SOLDIER_M,
+        half_length: SOLDIER_M,
         speed,
         turn_rate: 9.0,
         can_be_crushed: true,
@@ -452,6 +459,7 @@ pub const ENTITY_DEFS: &[EntityDef] = &[
             2,
             0.15,
         ))),
+        has_wings: true,
         ..aircraft("InterceptorVTOL", 240.0, (1.35, 1.50), 7.0, 3.4)
     },
     // Demon.
@@ -529,7 +537,8 @@ pub const ENTITY_DEFS: &[EntityDef] = &[
             salvo(weapon(WeaponKind::Bomb, 1.6, 80.0, 4.2), 4, 0.22),
             1.9,
         )),
-        ..aircraft("BomberVTOL", 420.0, (1.60, 1.60), 3.8, 2.0)
+        has_wings: true,
+        ..aircraft("BomberVTOL", 420.0, (1.60, 1.60), 4.6, 2.2)
     },
     EntityDef {
         cost: price(2300, 600),
@@ -990,41 +999,44 @@ const fn row(
 }
 
 const WORKER: (&str, &str) = (
-    "Gathers ore and crystal, raises buildings.",
+    "Gathers ore and crystal and constructs buildings.",
     "采集矿石与水晶,建造建筑。",
 );
 const RIFLE: (&str, &str) = (
-    "Cheap infantry. Takes over neutral buildings.",
+    "Cheap infantry. Captures neutral buildings.",
     "廉价步兵,可占领中立建筑。",
 );
 const ROCKET: (&str, &str) = (
-    "Infantry with rockets against armour and aircraft.",
+    "Rocket infantry. Strong against armor and aircraft.",
     "反装甲、反空步兵。",
 );
 const TANK: (&str, &str) = (
-    "Main battle vehicle. Strong against vehicles.",
+    "Main battle tank. Strong against vehicles.",
     "主战车辆,克制载具。",
 );
 const HQ: (&str, &str) = (
-    "Heart of the base. Trains workers, takes in resources.",
+    "Heart of the base. Trains workers and receives resources.",
     "基地核心,训练工程车并接收资源。",
 );
 const POWER: (&str, &str) = ("Supplies the base with power.", "为基地供电。");
 const REFINERY: (&str, &str) = (
-    "Takes in ore and crystal close to the field.",
+    "Receives ore and crystal close to the fields.",
     "就近接收矿石与水晶。",
 );
 const BARRACKS: (&str, &str) = ("Trains infantry.", "训练步兵。");
 const FACTORY: (&str, &str) = ("Builds vehicles.", "生产载具。");
 const AIRPAD: (&str, &str) = ("Builds aircraft.", "生产飞行器。");
 const RADAR_ROLE: (&str, &str) = (
-    "Turns on the radar and opens advanced units.",
+    "Enables radar and unlocks advanced units.",
     "启用雷达,解锁进阶单位。",
 );
-const LAB_ROLE: (&str, &str) = ("Opens the strongest units.", "解锁最强单位。");
-const TURRET: (&str, &str) = ("Gun against ground targets.", "对地炮塔。");
-const AA_TURRET: (&str, &str) = ("Missiles against aircraft.", "对空导弹塔。");
-const AA: (&str, &str) = ("Shoots down aircraft. Cannot hit the ground.", "只能对空。");
+const LAB_ROLE: (&str, &str) = ("Unlocks the strongest units.", "解锁最强单位。");
+const TURRET: (&str, &str) = ("Gun turret. Hits ground targets only.", "对地炮塔。");
+const AA_TURRET: (&str, &str) = ("Missile turret. Hits aircraft only.", "对空导弹塔。");
+const AA: (&str, &str) = (
+    "Shoots down aircraft. Can't hit ground targets.",
+    "只能对空。",
+);
 
 const APPEARANCES: &[Row] = &[
     row(
@@ -1077,7 +1089,7 @@ const APPEARANCES: &[Row] = &[
         Some(Alliance),
         "al_repair",
         ("Mender", "修补车"),
-        ("Repairs vehicles around it.", "维修周围载具。"),
+        ("Repairs nearby vehicles.", "维修周围载具。"),
     ),
     row(
         "SiegeArtilleryVehicle",
@@ -1085,7 +1097,7 @@ const APPEARANCES: &[Row] = &[
         "al_artillery",
         ("Longbow", "长弓火炮"),
         (
-            "Shells buildings from far away. Helpless at close range.",
+            "Shells buildings from long range. Helpless up close.",
             "远程轰击建筑,近战无力。",
         ),
     ),
@@ -1095,7 +1107,7 @@ const APPEARANCES: &[Row] = &[
         "al_railgun",
         ("Rail Lancer", "磁轨枪骑"),
         (
-            "Its beam goes through the thickest armour.",
+            "Its beam cuts through the thickest armor.",
             "光束贯穿重甲。",
         ),
     ),
@@ -1105,7 +1117,7 @@ const APPEARANCES: &[Row] = &[
         "al_heli",
         ("Kestrel", "红隼直升机"),
         (
-            "Gunship with rockets against vehicles and aircraft.",
+            "Rocket gunship. Strong against vehicles and aircraft.",
             "火箭武装直升机。",
         ),
     ),
@@ -1115,7 +1127,7 @@ const APPEARANCES: &[Row] = &[
         "al_fighter",
         ("Falcon", "猎鹰战机"),
         (
-            "Fastest aircraft. Hunts other aircraft.",
+            "The fastest aircraft. Hunts other aircraft.",
             "最快的制空战机。",
         ),
     ),
@@ -1194,17 +1206,14 @@ const APPEARANCES: &[Row] = &[
         Some(Alliance),
         "al_repairpad",
         ("Repair Pad", "维修平台"),
-        ("Repairs vehicles that stand on it.", "维修停靠的载具。"),
+        ("Repairs vehicles parked on it.", "维修停靠的载具。"),
     ),
     row(
         "LanceBeamDefenseTower",
         Some(Alliance),
         "al_beam",
         ("Arclight Tower", "弧光塔"),
-        (
-            "Beam tower against everything, ground and air.",
-            "对地对空光束塔。",
-        ),
+        ("Beam tower. Hits both ground and air.", "对地对空光束塔。"),
     ),
     row(
         "Worker",
@@ -1267,7 +1276,7 @@ const APPEARANCES: &[Row] = &[
         "de_drill",
         ("Borer", "钻地者"),
         (
-            "Drills through buildings. Has to reach them first.",
+            "Drills through buildings, but has to reach them first.",
             "钻毁建筑,但须贴近。",
         ),
     ),
@@ -1276,7 +1285,10 @@ const APPEARANCES: &[Row] = &[
         Some(Demon),
         "de_hammer",
         ("Sledge", "重锤"),
-        ("Heavy mortar with a wide blast.", "大范围重型迫击炮。"),
+        (
+            "Heavy mortar with a wide blast radius.",
+            "大范围重型迫击炮。",
+        ),
     ),
     row(
         "HeavySiegeWalker",
@@ -1284,7 +1296,7 @@ const APPEARANCES: &[Row] = &[
         "de_walker",
         ("Colossus", "巨像"),
         (
-            "Walking fortress. Slow, and hard to stop.",
+            "A walking fortress. Slow, but hard to stop.",
             "行走堡垒,缓慢而难以阻挡。",
         ),
     ),
@@ -1293,7 +1305,7 @@ const APPEARANCES: &[Row] = &[
         Some(Demon),
         "de_bomber",
         ("Thunderhead", "雷暴轰炸机"),
-        ("Drops bombs on what is below it.", "投弹轰炸下方目标。"),
+        ("Carpet-bombs whatever is below.", "投弹轰炸下方目标。"),
     ),
     row(
         "SiegeAirship",
@@ -1378,7 +1390,7 @@ const APPEARANCES: &[Row] = &[
         "de_cannon",
         ("Anvil Cannon", "铁砧巨炮"),
         (
-            "Fortress gun with a long reach. Ground targets only.",
+            "Long-range fortress gun. Ground targets only.",
             "远射程要塞炮,仅对地。",
         ),
     ),
@@ -1388,7 +1400,7 @@ const APPEARANCES: &[Row] = &[
         "de_furnace",
         ("Hellforge", "地狱熔炉"),
         (
-            "As much power as three boiler houses.",
+            "Supplies as much power as three boiler houses.",
             "供电约等于三座锅炉房。",
         ),
     ),
@@ -1443,7 +1455,7 @@ const APPEARANCES: &[Row] = &[
         "ch_tesla",
         ("Arc Scarab", "电弧圣甲虫"),
         (
-            "Lightning that jumps between targets standing close.",
+            "Lightning that jumps between clustered targets.",
             "闪电在密集目标间跳跃。",
         ),
     ),
@@ -1453,7 +1465,7 @@ const APPEARANCES: &[Row] = &[
         "ch_shield",
         ("Veil Ring", "帷幕之环"),
         (
-            "Weakens every hit on friends around it.",
+            "Softens every hit on nearby allies.",
             "削弱周围友军所受伤害。",
         ),
     ),
@@ -1463,7 +1475,7 @@ const APPEARANCES: &[Row] = &[
         "ch_artillery",
         ("Stiltcaster", "高跷炮手"),
         (
-            "Artillery on legs with the longest reach.",
+            "Walking artillery with the longest range of all.",
             "射程最远的步行火炮。",
         ),
     ),
@@ -1472,7 +1484,10 @@ const APPEARANCES: &[Row] = &[
         Some(Chaos),
         "ch_lance",
         ("Lancemaw", "枪喉"),
-        ("Heavy beam against ground and air.", "对地对空的重型光束。"),
+        (
+            "Heavy beam. Hits both ground and air.",
+            "对地对空的重型光束。",
+        ),
     ),
     row(
         "Drone",
@@ -1490,7 +1505,7 @@ const APPEARANCES: &[Row] = &[
         "ch_gunship",
         ("Manta", "蝠鲼"),
         (
-            "Heavy flyer against ground and air.",
+            "Heavy flyer. Hits both ground and air.",
             "对地对空的重型飞行器。",
         ),
     ),
@@ -1570,7 +1585,7 @@ const APPEARANCES: &[Row] = &[
         "ch_coil",
         ("Arc Thorn", "电弧荆棘"),
         (
-            "Lightning tower against groups on the ground.",
+            "Lightning tower. Strong against groups on the ground.",
             "对地群体闪电塔。",
         ),
     ),
@@ -1580,7 +1595,7 @@ const APPEARANCES: &[Row] = &[
         "ch_prism",
         ("Oculus", "凝视之眼"),
         (
-            "Strongest tower, with the longest reach.",
+            "The strongest tower, with the longest range.",
             "最强、射程最远的防御塔。",
         ),
     ),
@@ -1590,7 +1605,7 @@ const APPEARANCES: &[Row] = &[
         "ne_derrick",
         ("Oil Derrick", "油井"),
         (
-            "Pays its owner ore, now and all the time.",
+            "Pays its owner ore, at once and over time.",
             "持续为占领者提供矿石。",
         ),
     ),
@@ -1599,28 +1614,31 @@ const APPEARANCES: &[Row] = &[
         None,
         "ne_hospital",
         ("Field Hospital", "野战医院"),
-        ("Heals its owner's infantry nearby.", "治疗附近己方步兵。"),
+        ("Heals its owner's nearby infantry.", "治疗附近己方步兵。"),
     ),
     row(
         "TechRepairDepot",
         None,
         "ne_depot",
         ("Repair Yard", "修理厂"),
-        ("Repairs its owner's vehicles nearby.", "维修附近己方载具。"),
+        ("Repairs its owner's nearby vehicles.", "维修附近己方载具。"),
     ),
     row(
         "TechBunker",
         None,
         "ne_bunker",
         ("Bunker", "碉堡"),
-        ("Infantry inside can fire out.", "步兵可进驻并向外射击。"),
+        (
+            "Infantry inside can fire at enemies.",
+            "步兵可进驻并向外射击。",
+        ),
     ),
     row(
         "TechAirport",
         None,
         "ne_airport",
         ("Airfield", "机场"),
-        ("Its owner can drop paratroopers.", "占领者可空投伞兵。"),
+        ("Lets its owner drop paratroopers.", "占领者可空投伞兵。"),
     ),
 ];
 

@@ -158,7 +158,7 @@ pub(crate) fn process_build_queue(
         Without<UnderConstruction>,
     >,
     leaving: Query<&Transform, With<LeavingGate>>,
-    standing: Query<(&Transform, &Footprint, &MovementDomain), (With<Unit>, Without<MoveOrder>)>,
+    units: Query<(&Transform, &Footprint, &MovementDomain, Option<&MoveOrder>), With<Unit>>,
     targets: OrderTargets,
     resources: Query<ResourceItem<'_>>,
 ) {
@@ -222,10 +222,16 @@ pub(crate) fn process_build_queue(
         if !flies {
             commands.entity(unit).try_insert(LeavingGate { to: out });
         }
-        let taken = standing
+        // Also places that somebody is still on the way to.
+        let taken = units
             .iter()
-            .filter(|(.., domain)| **domain == MovementDomain::from_registry(def.domain))
-            .map(|(transform, body, _)| body.plot(transform))
+            .filter(|(.., domain, _)| **domain == MovementDomain::from_registry(def.domain))
+            .map(|(transform, body, _, order)| {
+                let plot = body.plot(transform);
+                let goal = order.filter(|order| order.within <= 0.0);
+                let at = goal.map_or(plot.at, |order| order.target.at);
+                Plot { at, ..plot }
+            })
             .collect::<Vec<_>>();
         let order = first_order(def, job.team, out, rally, &targets).unwrap_or_else(|| {
             let ore = (def.resource_capacity > 0)

@@ -286,7 +286,7 @@ fn welcome(
     let is_back = session.phase == OnlinePhase::InMatch && session.running.is_some();
     let is_same_player = session.player.is_none_or(|before| before == player);
     if !is_same_player || (is_back && running.is_some() && session.running != running) {
-        session.say(t("无法回到原来的对局", "Cannot return to the same match"));
+        session.say(t("无法回到原来的对局", "Couldn't rejoin the match"));
         return;
     }
     session.player = Some(player);
@@ -315,7 +315,7 @@ fn begin(
         .player
         .and_then(|player| running.settings_for(player));
     let Some(settings) = settings else {
-        session.say(t("无法开始对局", "The match cannot begin"));
+        session.say(t("无法开始对局", "The match can't start"));
         return;
     };
     *setup = settings;
@@ -360,7 +360,7 @@ pub(super) fn start_match(
     if !lobby.can_start() {
         session.say(t(
             "需要至少两名准备好的玩家，且分属两方",
-            "Two people have to be ready, on two sides",
+            "At least two players on opposing teams must be ready",
         ));
         return;
     }

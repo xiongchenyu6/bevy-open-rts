@@ -326,6 +326,7 @@ pub(crate) fn update_visibility(
     mut commands: Commands,
     visible_player: Res<VisiblePlayer>,
     relations: Res<TeamRelations>,
+    match_state: Res<MatchState>,
     field: Res<TerrainField>,
     mut bodies: ParamSet<(
         Query<(EyeItem, &VisibilityState)>,
@@ -357,6 +358,7 @@ pub(crate) fn update_visibility(
         let point = middle_of(transform.translation, is_building);
         let is_seen = all_players_visible
             || relations.are_allied(visible_team, *team)
+            || (is_building && match_state.is_exposed(*team))
             || eyes.iter().any(|eye| eye.sees(point, is_in_air, &field));
         let was_seen = std::mem::replace(&mut state.visible, is_seen);
         if is_seen {

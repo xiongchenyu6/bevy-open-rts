@@ -421,11 +421,11 @@ impl Rejection {
         match self {
             Self::OtherVersion => t(
                 "房主的游戏版本不同",
-                "The host has another version of the game",
+                "The host is running a different version of the game",
             ),
             Self::Full => t("房间已满", "The room is full"),
-            Self::Running => t("对局已经开始", "The match has already begun"),
-            Self::GaveUp => t("你已退出这场对局", "You are out of this match"),
+            Self::Running => t("对局已经开始", "The match has already started"),
+            Self::GaveUp => t("你已退出这场对局", "You are no longer in this match"),
         }
     }
 }

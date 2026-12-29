@@ -185,6 +185,22 @@ impl Battle {
         self.run(FRAME);
     }
 
+    /// Sends an army on an attack-move, like a player who points at the ground.
+    pub(crate) fn march(&mut self, army: &[Entity], goal: Vec3) {
+        let team = *self.get::<Team>(army[0]).expect("it is alive");
+        let members = army.iter().map(|unit| {
+            let (place, unit) = (self.get(*unit).unwrap(), self.get(*unit).unwrap());
+            FormationMember::from_unit(place, unit)
+        });
+        let members = members.collect::<Vec<_>>();
+        let (grid, bounds) = (self.resource::<NavGrid>(), *self.resource::<MapBounds>());
+        let places = formation_places(&members, goal, grid, bounds);
+        let orders = army.iter().zip(places);
+        let orders = orders.map(|(unit, place)| (*unit, UnitQueuedOrder::AttackMove(place)));
+        let (orders, queue) = (orders.collect(), false);
+        self.tell(team, PlayerCommand::Orders { orders, queue });
+    }
+
     pub(crate) fn order(&mut self, unit: Entity, order: UnitQueuedOrder) {
         self.order_with(unit, order, false);
     }

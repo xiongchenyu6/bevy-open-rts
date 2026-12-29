@@ -18,8 +18,11 @@ use particles::*;
 
 /// Point lights that flashes share.
 const LAMPS: usize = 10;
-/// Marks on the ground at one time. The oldest give way.
+/// Marks on the ground at one time. The oldest give way, those that stay for the whole match last.
 const MAX_MARKS: usize = 3400;
+const FOR_EVER: f32 = f32::INFINITY;
+/// Shots leave smaller ones that wear off.
+const SCORCH_SECONDS: f32 = 50.0;
 const MAX_PARTICLES: usize = 3800;
 
 /// All effects at work.
@@ -70,7 +73,8 @@ impl Effects {
 
     fn mark(&mut self, mark: GroundMark) {
         if self.marks.len() >= MAX_MARKS {
-            self.marks.pop_front();
+            let passing = self.marks.iter().position(|mark| mark.lasts < FOR_EVER);
+            self.marks.remove(passing.unwrap_or(0));
         }
         self.marks.push_back(mark);
     }
@@ -86,7 +90,7 @@ impl Effects {
     }
 
     /// Burnt ground of this radius.
-    fn scorch(&mut self, field: &TerrainField, at: Vec3, radius: f32, strength: f32) {
+    fn scorch(&mut self, field: &TerrainField, at: Vec3, radius: f32, strength: f32, lasts: f32) {
         let ground = at.with_y(field.height_at(at));
         let yaw = self.dice.within(0.0, TAU);
         let (right, ahead) = on_ground(field.normal_at(at), yaw, Vec2::splat(radius));
@@ -100,7 +104,7 @@ impl Effects {
             colour: Vec3::new(0.034, 0.027, 0.021),
             strength,
             age: 0.0,
-            lasts: 50.0,
+            lasts,
         });
     }
 

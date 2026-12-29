@@ -254,6 +254,9 @@ lines! {
     EnemyPowerUsed: "enemy_power_used", 3, 6.0;
     NewObjective: "new_objective", 4, 1.0;
     PlayerDefeated: "player_defeated", 3, 1.0;
+    PlayerLeft: "player_left", 7, 1.0;
+    EnemySurrenders: "enemy_surrenders", 7, 1.0;
+    EnemyHeadquartersLost: "enemy_headquarters_lost", 4, 1.0;
     CannotBuildHere: "cannot_build_here", 2, 5.0;
     OreExhausted: "ore_exhausted", 2, 30.0;
     Victory: "victory", 6, 1.0;

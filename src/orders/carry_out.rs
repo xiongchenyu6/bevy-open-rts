@@ -64,12 +64,13 @@ pub(crate) fn update_capture_orders(
     )>,
 ) {
     for (entity, team, transform, body, unit, mut order, walk) in &mut capturers {
-        let target = structures
-            .get_mut(order.target)
-            .ok()
-            .filter(|(_, owner, _, _, health, _)| {
-                health.current > 0.0 && can_capture_structure_team(*team, **owner, &relations)
-            });
+        let target =
+            structures
+                .get_mut(order.target)
+                .ok()
+                .filter(|(structure, owner, _, _, health, _)| {
+                    health.current > 0.0 && can_capture(*team, structure, **owner, &relations)
+                });
         let Some((structure, mut owner, place, target_body, _, garrison)) = target else {
             commands
                 .entity(entity)
@@ -251,7 +252,7 @@ type MarcherItem<'a> = (
     Entity,
     &'a Transform,
     &'a Team,
-    &'a MovementDomain,
+    &'a Unit,
     Option<&'a Weapon>,
     &'a VisionRadius,
     Option<&'a AttackMoveOrder>,
@@ -276,15 +277,10 @@ pub(crate) fn update_attack_move_and_patrol_orders(
         return;
     }
     let targets = lookout.look();
-    for (entity, transform, team, domain, weapon, sight, march, patrol, walk) in &mut units {
+    for (entity, transform, team, unit, weapon, sight, march, patrol, walk) in &mut units {
         let here = transform.translation;
         let enemy = weapon.and_then(|weapon| {
-            let gunner = Gunner {
-                team: *team,
-                at: here,
-                weapon,
-                is_in_air: *domain == MovementDomain::Air,
-            };
+            let gunner = Gunner::new(entity, *team, here, weapon, Some(unit));
             targets.pick(&gunner, sight.0.max(weapon.range))
         });
         if let Some(enemy) = enemy {

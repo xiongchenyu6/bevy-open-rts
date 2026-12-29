@@ -1,6 +1,6 @@
 //! What is left when something falls: burning hulls, turrets that fly off, buildings that come
-//! down. Wrecks are only a picture. They sink into the ground after a while, and at once when
-//! somebody drives over them.
+//! down. Wrecks are only a picture. Vehicles push hulls out of their way. After a while they sink
+//! into the ground; of buildings flat rubble stays until the end of the match.
 
 use super::*;
 
@@ -12,6 +12,14 @@ const BODY_SECONDS: f32 = 8.0;
 const SINKING_SECONDS: f32 = 2.6;
 /// A building comes down in this time.
 const COLLAPSE_SECONDS: f32 = 1.3;
+/// A burnt hull lies this much lower than it stood, so that shots pass above it.
+const SAG_M: f32 = 0.22;
+/// The heap of a building sinks by this much and stays.
+const RUBBLE_DEPTH_M: f32 = 0.16;
+/// Vehicles push hulls so fast, and keep so much room for their gun in front and at the sides.
+const SHOVE_SPEED: f32 = 4.0;
+const GUN_ROOM_M: f32 = 1.0;
+const SIDE_ROOM_M: f32 = 0.15;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Remains {
@@ -29,6 +37,7 @@ pub(crate) struct Wreck {
     /// Radius of a disc of about its size.
     pub(crate) size: f32,
     pub(crate) height: f32,
+    body: Footprint,
     remains: Remains,
     flight: Option<Flight>,
 }
@@ -114,6 +123,9 @@ pub(super) fn wreck_figures(
             lasts: HULL_SECONDS + own(2) * 3.0,
             size: fallen.size,
             height,
+            body: actor
+                .def
+                .map_or(Footprint::disc(fallen.size), Footprint::of),
             remains: Remains::Hull,
             flight: None,
         };
@@ -147,6 +159,7 @@ pub(super) fn wreck_figures(
                                 explodes: false,
                             }),
                             lasts: wreck.lasts - 2.0,
+                            body: Footprint::disc(fallen.size * 0.5),
                             ..wreck
                         },
                         MatchScopedEntity,
@@ -177,11 +190,26 @@ pub(super) fn wreck_figures(
     }
 }
 
+/// Which way a vehicle pushes a hull: ahead and to the side.
+fn shove(vehicle: &Plot, hull: &Plot) -> Option<Vec2> {
+    let (room, way) = vehicle.parting(hull);
+    let is_in_front = vehicle.ahead.dot(way) > 0.5;
+    let wanted = if is_in_front { GUN_ROOM_M } else { SIDE_ROOM_M };
+    if room >= wanted {
+        return None;
+    }
+    let side = vehicle.ahead.perp();
+    let offset = (hull.at - vehicle.at).xz();
+    let aside = side * if side.dot(offset) < 0.0 { -0.8 } else { 0.8 };
+    Some((way + if is_in_front { aside } else { Vec2::ZERO }) * (wanted - room))
+}
+
 /// Lets wrecks fly, burn out and sink.
 pub(super) fn age_wrecks(
     mut commands: Commands,
     time: Res<Time>,
     field: Res<TerrainField>,
+    grid: Res<NavGrid>,
     mut bursts: MessageWriter<Burst>,
     drivers: Query<(&Transform, &Footprint, &MovementDomain), With<Unit>>,
     mut wrecks: Query<(Entity, &mut Wreck, &mut Figure, &mut Transform), Without<Unit>>,
@@ -228,24 +256,41 @@ pub(super) fn age_wrecks(
             }
             continue;
         }
-        let is_run_over = wreck.remains != Remains::Ruin
-            && wreck.age < wreck.lasts
-            && drivers.iter().any(|(place, body, domain)| {
-                *domain == MovementDomain::Terrain
-                    && body.plot(place).gap(transform.translation) < wreck.size * 0.6
-            });
-        if is_run_over {
+        let mut drivers = drivers
+            .iter()
+            .filter(|(_, body, domain)| **domain == MovementDomain::Terrain && !body.is_person())
+            .map(|(place, body, _)| body.plot(place))
+            .filter(|driver| xz_distance(driver.at, transform.translation) < 6.0);
+        let is_done = match wreck.remains {
+            Remains::Hull => {
+                let plot = wreck.body.plot(&transform);
+                let push = drivers
+                    .filter_map(|driver| shove(&driver, &plot))
+                    .sum::<Vec2>();
+                let step = push.clamp_length_max(SHOVE_SPEED * dt);
+                let place = plot.at + Vec3::new(step.x, 0.0, step.y);
+                let fits = grid.fits(place, wreck.body.half_width());
+                if fits {
+                    transform.translation = place;
+                }
+                !fits && step != Vec2::ZERO
+            }
+            Remains::Body => {
+                drivers.any(|driver| driver.gap(transform.translation) < wreck.size * 0.6)
+            }
+            Remains::Ruin => false,
+        };
+        if is_done && wreck.age < wreck.lasts {
             wreck.lasts = wreck.age;
         }
-        let sinking = (wreck.age - wreck.lasts) / SINKING_SECONDS;
-        if sinking > 0.0 {
-            let depth = match wreck.remains {
-                Remains::Hull => wreck.height + 0.2,
-                Remains::Ruin | Remains::Body => 0.5,
-            };
-            transform.translation.y -= depth * dt / SINKING_SECONDS;
-        }
-        if sinking > 1.0 {
+        let sinking = ((wreck.age - wreck.lasts) / SINKING_SECONDS).max(0.0);
+        let depth = match wreck.remains {
+            Remains::Hull => (wreck.age * 2.0).min(1.0) * SAG_M + sinking * (wreck.height + 0.2),
+            Remains::Body => sinking * 0.5,
+            Remains::Ruin => sinking.min(1.0) * RUBBLE_DEPTH_M,
+        };
+        transform.translation.y = field.height_at(transform.translation) - depth;
+        if sinking > 1.0 && wreck.remains != Remains::Ruin {
             commands.entity(entity).try_despawn();
         }
     }

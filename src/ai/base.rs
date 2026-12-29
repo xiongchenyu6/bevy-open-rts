@@ -16,6 +16,11 @@ const PLANS: usize = 3;
 const FIELD_M: f32 = 11.0;
 /// The middle of the field at home is no further from the command center.
 const HOME_FIELD_M: f32 = 14.0;
+/// Workers run from an armed enemy that is closer than this, and so far.
+const FEAR_M: f32 = 9.0;
+const FLIGHT_M: f32 = 16.0;
+/// They do not go to work where one is this close.
+const DANGER_M: f32 = 13.0;
 
 /// Money that is not spoken for yet in this round.
 struct Purse(registry::Cost);
@@ -45,6 +50,7 @@ pub(super) fn decide(
         crystal: economy.crystal,
     });
     let mut told = Vec::new();
+    told.extend(flee(side, senses));
     told.extend(dig(side, skill, economy.crystal));
     told.extend(man_sites(side));
     told.extend(train_worker(side, skill, senses, &mut purse));
@@ -96,6 +102,34 @@ fn crystal_diggers(side: &Side, skill: &Skill, crystal: i32) -> usize {
     }
 }
 
+/// Workers in front of a gun drive away from it.
+fn flee(side: &Side, senses: &Senses) -> Option<PlayerCommand> {
+    let orders = side
+        .workers()
+        .filter(|worker| worker.task != Task::Moves)
+        .filter_map(|worker| {
+            let place = worker.place();
+            let enemy = side.danger(place, FEAR_M)?;
+            let away = (place - enemy).with_y(0.0).normalize_or(-side.front());
+            // Those who stand with their back to the wall get past it on the side of the base.
+            let goal = place + away * FLIGHT_M;
+            let goal = senses.bounds.clamp_ground_point(goal, 3.0);
+            let goal = if xz_distance(goal, place) < FLIGHT_M * 0.4 {
+                side.home - side.front() * 6.0
+            } else {
+                goal
+            };
+            let room = Footprint::of(worker.def).half_width();
+            let goal = senses.grid.free_place(place, Plot::disc(goal, room), &[]);
+            Some((worker.entity, UnitQueuedOrder::Move(goal)))
+        })
+        .collect::<Vec<_>>();
+    (!orders.is_empty()).then_some(PlayerCommand::Orders {
+        orders,
+        queue: false,
+    })
+}
+
 /// The buildings that take ore.
 fn drop_offs(side: &Side) -> Vec<Vec3> {
     side.buildings
@@ -139,6 +173,7 @@ fn dig(side: &Side, skill: &Skill, crystal: i32) -> Vec<PlayerCommand> {
             .iter()
             .enumerate()
             .filter(|(_, deposit)| kind.is_none_or(|kind| kind == deposit.kind))
+            .filter(|(_, deposit)| side.danger(deposit.place, DANGER_M).is_none())
             .filter_map(|(i, deposit)| {
                 let way = haul(side, &homes, deposit.place).filter(|way| *way <= reach)?;
                 let walk = xz_distance(from, deposit.place) * 0.3;
@@ -203,6 +238,9 @@ fn man_sites(side: &Side) -> Vec<PlayerCommand> {
     let mut called = Vec::new();
     let mut orders = Vec::new();
     for site in side.buildings.iter().filter(|building| building.is_site) {
+        if side.danger(site.place, DANGER_M).is_some() {
+            continue;
+        }
         if side
             .workers()
             .any(|worker| worker.task == Task::Builds(site.entity))
@@ -263,38 +301,64 @@ fn train_worker(
     })
 }
 
-/// Without income a side turns what it can spare into ore: for a new worker, or for a last army when
-/// there is nothing left to dig. When that one has fallen, all the rest goes: it gives up.
-fn sell_off(side: &Side, senses: &Senses, purse: &Purse) -> Option<PlayerCommand> {
+/// Whether there is ore that its workers can reach.
+fn can_dig(side: &Side) -> bool {
     let homes = drop_offs(side);
-    // Nothing can be bought for crystal alone.
-    let can_dig = side
-        .deposits
+    side.deposits
         .iter()
         .filter(|deposit| deposit.kind == ResourceKind::Ore)
-        .any(|deposit| haul(side, &homes, deposit.place).is_some());
-    let has_worker = side.workers().next().is_some()
-        || (senses.queue.0.iter()).any(|job| job.team == side.team && job.product == "Worker");
+        .any(|deposit| haul(side, &homes, deposit.place).is_some())
+}
+
+/// Whether it has a worker or is about to get one.
+fn has_worker(side: &Side, senses: &Senses) -> bool {
+    let mut jobs = senses.queue.0.iter();
+    side.workers().next().is_some()
+        || jobs.any(|job| job.team == side.team && job.product == "Worker")
+}
+
+/// Whether a side has money for more units, or a way to come by some.
+pub(super) fn can_grow(side: &Side, senses: &Senses) -> bool {
+    let ore = senses.economies.get(side.team).ore;
+    let has_worker = has_worker(side, senses) || ore >= price_of("Worker");
+    ore as f32 >= HOPELESS || (has_worker && can_dig(side))
+}
+
+fn price_of(id: &str) -> i32 {
+    registry::entity(id).map_or(0, |def| def.cost.ore)
+}
+
+/// Whether a side has nothing left to win with: no army worth the name, and no command center or
+/// no way to come by any money.
+pub(super) fn is_hopeless(side: &Side, senses: &Senses) -> bool {
+    let ore = senses.economies.get(side.team).ore;
+    let can_build = has_worker(side, senses) && ore >= price_of("CommandCenter");
+    let has_home = side.count("CommandCenter") > 0 || can_build;
+    let is_beaten = army::strength(side) < HOPELESS && !(has_home && can_grow(side, senses));
+    is_beaten && senses.may_surrender()
+}
+
+/// Without income a side turns what it can spare into ore: for a new worker, or for a last army when
+/// there is nothing left to dig.
+fn sell_off(side: &Side, senses: &Senses, purse: &Purse) -> Option<PlayerCommand> {
+    // Nothing can be bought for crystal alone.
+    let can_dig = can_dig(side);
     let enough = if side.has("VehicleFactory") { 700 } else { 150 };
-    if purse.0.ore >= enough || (can_dig && has_worker) {
+    if purse.0.ore >= enough || (can_dig && has_worker(side, senses)) {
         return None;
     }
-    let gives_up = !can_dig && army::strength(side) < HOPELESS;
-    // What it needs most goes last.
-    let need = |building: &OwnBuilding| match building.def.id {
-        "Barracks" | "VehicleFactory" if side.count(building.def.id) > 1 => 0,
-        "Refinery" if !can_dig => 0,
-        "Barracks" => 4,
-        "VehicleFactory" => 3,
-        "PowerReactor" | "AdvancedReactorPlant" => 2,
-        "CommandCenter" | "Refinery" => 1,
-        _ => 0,
+    let is_spare = |building: &&OwnBuilding| match building.def.id {
+        "Barracks" | "VehicleFactory" => side.count(building.def.id) > 1,
+        "Refinery" => !can_dig,
+        "CommandCenter" | "PowerReactor" | "AdvancedReactorPlant" => false,
+        _ => true,
     };
     let building = side
         .buildings
         .iter()
-        .filter(|building| !building.is_site && (gives_up || need(building) == 0))
-        .min_by_key(|building| (need(building), -building.def.cost.ore))?;
+        .filter(|building| !building.is_site)
+        .filter(is_spare)
+        .max_by_key(|building| building.def.cost.ore)?;
     Some(PlayerCommand::Buildings {
         buildings: vec![building.entity],
         action: BuildingAction::Sell,
@@ -357,6 +421,11 @@ fn goals(side: &Side, skill: &Skill, mind: &Mind, ore: i32) -> Vec<(&'static str
         sighting.def.domain == registry::MoveDomain::Air || sighting.def.id == "AircraftFactory"
     });
     let guns = skill.guns.min((minutes * 0.6) as usize);
+    let tech = if side.clock < skill.tech_from {
+        0
+    } else {
+        skill.tech
+    };
     let mut goals = vec![
         ("CommandCenter", 1),
         ("PowerReactor", 1),
@@ -370,16 +439,16 @@ fn goals(side: &Side, skill: &Skill, mind: &Mind, ore: i32) -> Vec<(&'static str
     if fears_aircraft {
         goals.push(("AntiAirTurret", 1 + guns / 3));
     }
-    if skill.tech >= 1 {
+    if tech >= 1 {
         goals.push(("RadarUplink", 1));
     }
     if skill.refineries >= 2 && minutes > 2.5 {
         goals.push(("Refinery", 2));
     }
-    if skill.tech >= 2 {
+    if tech >= 2 {
         goals.push(("TechLab", 1));
     }
-    if skill.tech >= 1 {
+    if tech >= 1 {
         goals.push(("AircraftFactory", 1));
     }
     if guns >= 3 {
@@ -595,7 +664,10 @@ fn train(
     let Some(faction) = faction_def(side.faction) else {
         return Vec::new();
     };
-    if skill.holds_back(mind.waves) && army::strength(side) > skill.next_wave(mind.waves) * 2.0 {
+    if skill.holds_back(mind.waves)
+        && army::strength(side) > skill.next_wave(mind.waves) * 1.5
+        && army::size(side) >= skill.band
+    {
         return Vec::new();
     }
     let enemies = side

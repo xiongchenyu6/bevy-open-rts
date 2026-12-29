@@ -114,6 +114,23 @@ fn a_company_leaves_through_the_gate_and_gathers_without_overlap() {
 }
 
 #[test]
+fn a_squad_does_not_wait_in_a_lump() {
+    let (mut battle, barracks) = with("Barracks");
+    for _ in 0..2 {
+        train(&mut battle, barracks, "LightRifleInfantry", 5);
+        battle.run(40.0);
+    }
+    let squad = battle.all(US, "LightRifleInfantry");
+    assert_eq!(squad.len(), 10);
+    for (i, a) in squad.iter().enumerate() {
+        for b in &squad[i + 1..] {
+            let apart = xz_distance(battle.place(*a), battle.place(*b));
+            assert!(apart > 0.95, "two of them stand {apart} m apart");
+        }
+    }
+}
+
+#[test]
 fn an_aircraft_ends_up_in_the_air() {
     let (mut battle, field) = with("AircraftFactory");
     train(&mut battle, field, "Helicopter", 1);

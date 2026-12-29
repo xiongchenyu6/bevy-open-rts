@@ -54,6 +54,7 @@ pub(crate) struct Battlefield {
     pub(crate) jobs: Vec<Job>,
     pub(crate) cooldowns: SupportCooldowns,
     pub(crate) tallies: Vec<Tally>,
+    pub(crate) fates: Vec<Fate>,
 }
 
 /// One thing on the map and what is going on with it.
@@ -170,6 +171,7 @@ pub(crate) fn take_battlefield(world: &mut World) -> Battlefield {
     Battlefield {
         clock: state.clock,
         tallies: state.tallies.clone(),
+        fates: state.fates.clone(),
         jobs: jobs.collect(),
         things,
         economies: world.resource::<Economies>().players.clone(),
@@ -397,6 +399,7 @@ pub(crate) fn put_battlefield(
     let mut state = world.resource_mut::<MatchState>();
     state.clock = field.clock;
     state.tallies = field.tallies.clone();
+    state.fates = field.fates.clone();
     let last = field
         .things
         .iter()

@@ -26,7 +26,7 @@ const OUTNUMBERED: f32 = 2.0;
 /// Units that have been sent out together.
 #[derive(Clone, Debug)]
 pub(super) struct Attack {
-    units: Vec<Entity>,
+    pub(super) units: Vec<Entity>,
     pub(super) strength: f32,
     target: Vec3,
     /// Where they wait for each other.
@@ -75,13 +75,18 @@ pub(super) fn decide(
         return told;
     }
     let calm_since = *mind.calm_since.get_or_insert(side.clock);
-    let waited = side.clock - (calm_since + skill.rest).max(skill.peace);
+    let mut waited = side.clock - (calm_since + skill.rest).max(skill.peace);
+    if waited >= 0.0 && !base::can_grow(side, senses) {
+        // Nobody will join them any more.
+        waited += LONGEST_WAIT * 2.0;
+    }
     if waited >= 0.0
         && worth(&reserve) >= skill.enough(mind.waves, waited)
+        && reserve.len() >= skill.enough_units(waited)
         && threat(side).is_none()
     {
         let units = if skill.holds_back(mind.waves) {
-            worth_as_much(reserve, skill.next_wave(mind.waves))
+            worth_as_much(reserve, skill.next_wave(mind.waves), skill.band)
         } else {
             reserve
         };
@@ -94,15 +99,18 @@ fn worth(units: &[&OwnUnit]) -> f32 {
     units.iter().map(|unit| price(unit.def)).sum()
 }
 
-/// The first units that are worth so much together.
-fn worth_as_much<'a>(units: Vec<&'a OwnUnit>, wanted: f32) -> Vec<&'a OwnUnit> {
+/// The first units that are worth so much together, and at least `band` of them.
+fn worth_as_much<'a>(units: Vec<&'a OwnUnit>, wanted: f32, band: usize) -> Vec<&'a OwnUnit> {
     let mut sum = 0.0;
-    let is_missing = |unit: &&OwnUnit| {
-        let is_missing = sum < wanted;
+    let mut chosen = Vec::new();
+    for unit in units {
+        if sum >= wanted && chosen.len() >= band {
+            break;
+        }
         sum += price(unit.def);
-        is_missing
-    };
-    units.into_iter().take_while(is_missing).collect()
+        chosen.push(unit);
+    }
+    chosen
 }
 
 /// Whether a unit belongs to the army.
@@ -110,6 +118,10 @@ fn fights(unit: &OwnUnit) -> bool {
     let def = unit.def;
     def.speed > 0.0
         && (def.weapon.is_some() || def.aura_radius > 0.0 || def.support_shield_radius > 0.0)
+}
+
+pub(super) fn size(side: &Side) -> usize {
+    side.units.iter().filter(|unit| fights(unit)).count()
 }
 
 /// What the army is worth.
@@ -152,7 +164,7 @@ pub(super) fn threat(side: &Side) -> Option<Vec3> {
         .map(|enemy| enemy.place)
 }
 
-/// Sends units in formation. Those without a gun follow in the last rows.
+/// Sends units in formation. Those without a gun stand in the last rows.
 fn march(units: &[&OwnUnit], to: Vec3, senses: &Senses) -> Option<PlayerCommand> {
     if units.is_empty() {
         return None;
@@ -165,14 +177,7 @@ fn march(units: &[&OwnUnit], to: Vec3, senses: &Senses) -> Option<PlayerCommand>
     let orders = units
         .iter()
         .zip(places)
-        .map(|(unit, place)| {
-            let order = if unit.def.weapon.is_some() {
-                UnitQueuedOrder::AttackMove(place)
-            } else {
-                UnitQueuedOrder::Move(place)
-            };
-            (unit.entity, order)
-        })
+        .map(|(unit, place)| (unit.entity, UnitQueuedOrder::AttackMove(place)))
         .collect();
     Some(PlayerCommand::Orders {
         orders,
@@ -201,7 +206,8 @@ fn gather(side: &Side, reserve: &[&OwnUnit], senses: &Senses) -> Option<PlayerCo
     march(&late, place, senses)
 }
 
-/// Everybody at home goes for the intruder. An attack that is still close comes back.
+/// Everybody at home goes for the intruder. When they are too weak for that, the attack comes back,
+/// unless it is already at its target.
 fn defend(
     side: &Side,
     mind: &mut Mind,
@@ -210,16 +216,19 @@ fn defend(
     senses: &Senses,
 ) -> Option<PlayerCommand> {
     let mut called = reserve.to_vec();
+    let is_base = xz_distance(threat, side.home) < BASE_M + ALARM_M;
     if worth(reserve) < intruders(side, threat)
         && let Some(attack) = &mind.attack
-        && attack.staging.is_some()
+        && (attack.staging.is_some() || is_base)
     {
-        called.extend(
-            side.units
-                .iter()
-                .filter(|unit| attack.units.contains(&unit.entity)),
-        );
-        mind.attack = None;
+        let members = side.units.iter();
+        let members = members.filter(|unit| attack.units.contains(&unit.entity));
+        let members = members.collect::<Vec<_>>();
+        let is_there = |unit: &&&OwnUnit| xz_distance(unit.place(), attack.target) < STAGING_M;
+        if members.iter().filter(is_there).count() * 2 < members.len() {
+            called.extend(members);
+            mind.attack = None;
+        }
     }
     called.retain(|unit| match unit.task {
         Task::Fights | Task::Busy => false,
@@ -327,7 +336,7 @@ fn lead_attack(
         .map(|enemy| price(enemy.def))
         .sum::<f32>();
     let is_beaten = left < attack.strength * BEATEN || against > left * OUTNUMBERED;
-    if skill.retreats && is_beaten {
+    if skill.retreats && is_beaten && base::can_grow(side, senses) {
         let home = gathering_place(side, senses);
         let orders = units
             .iter()
@@ -403,7 +412,7 @@ fn lead_attack(
     command
 }
 
-/// One fast unit on the ground looks after the fields and the enemy. Aircraft would begin the war.
+/// One fast unit on the ground looks after the fields and the enemy. It does not stay to fight.
 fn scout(side: &Side, mind: &mut Mind, senses: &Senses) -> Option<PlayerCommand> {
     let scout = mind
         .scout
@@ -417,7 +426,7 @@ fn scout(side: &Side, mind: &mut Mind, senses: &Senses) -> Option<PlayerCommand>
             })
         });
     mind.scout = scout.map(|scout| scout.entity);
-    let scout = scout.filter(|scout| scout.task == Task::Idle)?;
+    let scout = scout.filter(|scout| matches!(scout.task, Task::Idle | Task::Fights))?;
     if let Some(found) = side
         .crates
         .iter()

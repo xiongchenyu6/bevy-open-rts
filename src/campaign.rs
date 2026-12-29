@@ -10,12 +10,20 @@ type Words = (&'static str, &'static str);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum MissionVictory {
-    /// Destroy every unit and every building of the enemy.
-    DestroyAllEnemies,
+    Annihilation,
+    Headquarters,
     /// Hold out for so many seconds.
     SurviveFor(f32),
-    /// Destroy every command center of the enemy.
-    Headquarters,
+}
+
+impl MissionVictory {
+    /// The rule of the match below the mission.
+    fn condition(self) -> VictoryCondition {
+        match self {
+            Self::Headquarters => VictoryCondition::Headquarters,
+            Self::Annihilation | Self::SurviveFor(_) => VictoryCondition::Annihilation,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -114,14 +122,8 @@ impl MissionDef {
     /// What to do, in one line.
     pub(crate) fn objective(&self) -> &'static str {
         match self.victory {
-            MissionVictory::DestroyAllEnemies => t(
-                "消灭所有敌军部队与建筑",
-                "Destroy every enemy unit and building",
-            ),
             MissionVictory::SurviveFor(_) => t("守住基地", "Hold your base"),
-            MissionVictory::Headquarters => {
-                t("摧毁敌方指挥中心", "Destroy the enemy Command Center")
-            }
+            victory => victory.condition().goal(),
         }
     }
 }
@@ -132,8 +134,8 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
         name: ("站稳脚跟", "Hold the Line"),
         briefing: (
             "敌军将分波穿过峡谷进攻。建立防线，坚守基地 6 分钟，等待援军。",
-            "Enemy waves will come through the canyon. Build your defences and hold the base for \
-             six minutes until help arrives.",
+            "The enemy will come through the canyon in waves. Dig in and hold the base for six \
+             minutes until relief arrives.",
         ),
         map_id: "canyon_pass",
         spawn_slots: [0, 1],
@@ -146,7 +148,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
             say(
                 5.0,
                 "指挥部：敌军正在集结，构筑防线！",
-                "Command: they are massing. Dig in!",
+                "Command: they're massing out there. Dig in!",
             ),
             wave(
                 90.0,
@@ -170,7 +172,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
             say(
                 310.0,
                 "指挥部：装甲部队正在逼近！",
-                "Command: armour is on its way!",
+                "Command: enemy armor inbound!",
             ),
             wave(
                 320.0,
@@ -186,7 +188,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
         name: ("摧毁前哨", "Strike the Outpost"),
         briefing: (
             "摧毁敌方指挥中心即告胜利。敌军守备薄弱，趁其立足未稳出击。",
-            "Destroy the enemy command center. They are still weak: strike before they are not.",
+            "Destroy the enemy command center. Its garrison is still thin, so strike before they dig in.",
         ),
         map_id: "crossfire",
         spawn_slots: [0, 1],
@@ -199,12 +201,12 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
             say(
                 5.0,
                 "指挥部：侦察显示敌方指挥中心防御薄弱，速战速决！",
-                "Command: their base is lightly guarded. Strike fast!",
+                "Command: their base is lightly defended. Hit them fast!",
             ),
             say(
                 148.0,
                 "指挥部：两辆坦克已抵达。",
-                "Command: two tanks have joined you.",
+                "Command: two tanks have arrived to support you.",
             ),
             help(150.0, &[("Tank", 2)], (-27.0, -27.0)),
         ],
@@ -214,9 +216,9 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
         id: "canyon_siege",
         name: ("峡谷合围", "Canyon Siege"),
         briefing: (
-            "突破环形谷地中的包围。控制中央矿区，消灭所有敌方部队和建筑。",
-            "Break the siege of Ring Valley. Take the mines in the middle and destroy every enemy \
-             unit and building.",
+            "突破环形谷地中的包围。控制中央矿区，摧毁所有敌方建筑。",
+            "Break the siege of Ring Valley. Seize the ore fields in the center, then destroy every \
+             enemy building.",
         ),
         map_id: "ring_valley",
         spawn_slots: [0, 1],
@@ -224,17 +226,17 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
         enemy_faction: SkirmishFaction::Demon,
         enemy_difficulty: AiDifficulty::Normal,
         starting_resources: StartingResources::new(6000, 600),
-        victory: MissionVictory::DestroyAllEnemies,
+        victory: MissionVictory::Annihilation,
         triggers: &[
             say(
                 5.0,
                 "指挥部：控制中央矿区者控制战局。",
-                "Command: whoever holds the middle holds the valley.",
+                "Command: whoever holds the center holds the valley.",
             ),
             say(
                 240.0,
                 "指挥部：增援已抵达西侧入口！",
-                "Command: reinforcements at the west entrance!",
+                "Command: reinforcements have arrived at the west entrance!",
             ),
             help(241.0, &[("Tank", 3), ("RocketInfantry", 4)], (-42.0, -12.0)),
         ],
@@ -245,8 +247,8 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
         name: ("高地堡垒", "Highland Bastion"),
         briefing: (
             "敌军将分波强攻高地。据守 7 分钟，补给会在中途抵达。",
-            "Enemy waves will storm the highland. Hold it for seven minutes. Supplies are on \
-             their way.",
+            "The enemy will storm the highlands in waves. Hold out for seven minutes. A supply \
+             drop is on its way.",
         ),
         map_id: "highland_bastion",
         spawn_slots: [0, 1],
@@ -259,7 +261,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
             say(
                 5.0,
                 "指挥部：河上只有三处浅滩，把守住它们！",
-                "Command: the river has three fords. Guard them!",
+                "Command: the river can only be crossed at three fords. Guard them!",
             ),
             wave(
                 80.0,
@@ -276,7 +278,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
             say(
                 200.0,
                 "指挥部：补给已送达。",
-                "Command: your supplies are in.",
+                "Command: supplies delivered.",
             ),
             supplies(200.0, 2000, 400),
             wave(
@@ -298,9 +300,9 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
         id: "twin_front",
         name: ("两线鏖战", "Twin Front"),
         briefing: (
-            "敌军主力盘踞对角，两翼另有伏兵。消灭战场上的所有敌军。",
-            "Their main force holds the far corner, and more of them hide on both flanks. \
-             Destroy them all.",
+            "敌军主力盘踞对角，两翼另有伏兵。摧毁所有敌方建筑。",
+            "Their main force holds the far corner, with more troops hidden on both flanks. \
+             Destroy every enemy building.",
         ),
         map_id: "four_corners",
         spawn_slots: [0, 2],
@@ -308,7 +310,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
         enemy_faction: SkirmishFaction::Chaos,
         enemy_difficulty: AiDifficulty::Normal,
         starting_resources: StartingResources::new(6000, 800),
-        victory: MissionVictory::DestroyAllEnemies,
+        victory: MissionVictory::Annihilation,
         triggers: &[
             say(5.0, "指挥部：提防两翼突袭！", "Command: watch both flanks!"),
             wave(
@@ -320,7 +322,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
             say(
                 225.0,
                 "指挥部：东北角装甲集群正在逼近！",
-                "Command: armour is closing in from the north-east!",
+                "Command: enemy armor closing in from the northeast!",
             ),
             wave(
                 230.0,
@@ -331,7 +333,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
             say(
                 330.0,
                 "指挥部：友军装甲连抵达战场，转守为攻！",
-                "Command: your armour has arrived. Go on the offensive!",
+                "Command: friendly armor has arrived. Go on the offensive!",
             ),
             help(331.0, &[("Tank", 4), ("RocketInfantry", 4)], (-32.0, -27.0)),
         ],
@@ -342,8 +344,8 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
         name: ("雷霆斩首", "Thunderbolt"),
         briefing: (
             "补给线被切断。以现有储备直取敌方指挥中心，后勤纵队正在赶来。",
-            "Your supply line is cut. Take their command center with what you have. A supply \
-             column is trying to reach you.",
+            "Your supply line has been cut. Take out their command center with what you have. A \
+             supply column is fighting its way through to you.",
         ),
         map_id: "tech_divide",
         spawn_slots: [0, 1],
@@ -356,7 +358,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
             say(
                 5.0,
                 "指挥部：储备见底，摧毁敌指挥中心即告胜利。",
-                "Command: our stores are dry. Only their command center counts.",
+                "Command: we're running on fumes. Take out their command center and this is over.",
             ),
             say(
                 120.0,
@@ -367,7 +369,7 @@ pub(crate) const CAMPAIGN_MISSIONS: &[MissionDef] = &[
             say(
                 300.0,
                 "指挥部：最后一批装甲增援已就位，发起总攻！",
-                "Command: the last of our armour is here. All-out attack!",
+                "Command: the last of our armor is in position. All-out attack!",
             ),
             help(
                 301.0,
@@ -386,6 +388,12 @@ pub(crate) struct ActiveMission(pub(crate) Option<usize>);
 impl ActiveMission {
     pub(crate) fn def(&self) -> Option<&'static MissionDef> {
         self.0.and_then(mission_by_index)
+    }
+
+    /// Whether only the clock ends this battle.
+    pub(crate) fn is_about_time(&self) -> bool {
+        let mission = self.def();
+        mission.is_some_and(|mission| matches!(mission.victory, MissionVictory::SurviveFor(_)))
     }
 }
 
@@ -422,10 +430,7 @@ pub(crate) fn match_settings_for_mission(mission: &MissionDef) -> MatchSetupSett
         ai_difficulties: skirmish_ai_difficulties_from_controllers(&controllers),
         team_relations: skirmish_team_relations_from_team_ids(&active_teams, &[0, 1]),
         startup_loadout: StartupLoadoutMode::Headquarters,
-        victory_condition: match mission.victory {
-            MissionVictory::Headquarters => VictoryCondition::Headquarters,
-            _ => VictoryCondition::Annihilation,
-        },
+        victory_condition: mission.victory.condition(),
         active_teams,
         player_factions: vec![mission.player_faction, mission.enemy_faction],
         player_color_slots: vec![0, 1],
@@ -492,7 +497,7 @@ pub(crate) fn run_mission_triggers(
                     battle_log.say(Tone::Good, text, Some(place));
                     cues.write(Cue::Sound(Sound::Ready));
                 } else {
-                    let text = t("敌军来袭", "An enemy wave is coming");
+                    let text = t("敌军来袭", "Enemy wave incoming");
                     battle_log.say(Tone::Alarm, text, Some(place));
                     cues.write(Cue::Sound(Sound::Alert));
                 }
@@ -512,24 +517,20 @@ pub(crate) fn run_mission_triggers(
 pub(crate) fn check_mission_victory(
     active: Res<ActiveMission>,
     mut match_state: ResMut<MatchState>,
-    mut match_flow: ResMut<MatchFlow>,
 ) {
-    if match_state.is_running() && mission_survive_remaining(&active, &match_state) == Some(0.0) {
-        finalize_match(
-            &mut match_state,
-            &mut match_flow,
-            MatchPhase::HumanVictory,
-            t("坚守成功", "You held the line"),
-        );
+    let mission = active.def().filter(|_| match_state.is_running());
+    let left = mission.and_then(|mission| mission_survive_remaining(mission, &match_state));
+    if left == Some(0.0) {
+        match_state.decide(MatchPhase::HumanVictory, t("坚守成功", "You held the line"));
     }
 }
 
 /// Seconds that the player still has to hold out.
 pub(crate) fn mission_survive_remaining(
-    active: &ActiveMission,
+    mission: &MissionDef,
     match_state: &MatchState,
 ) -> Option<f32> {
-    match active.def()?.victory {
+    match mission.victory {
         MissionVictory::SurviveFor(seconds) => Some((seconds - match_state.clock).max(0.0)),
         _ => None,
     }
@@ -551,8 +552,8 @@ mod tests {
         battle.run(0.2);
     }
 
-    fn phase(battle: &Battle) -> MatchPhase {
-        battle.resource::<MatchState>().phase
+    fn outcome(battle: &Battle) -> MatchPhase {
+        battle.resource::<MatchState>().outcome()
     }
 
     fn remove(battle: &mut Battle, team: Team, is_gone: impl Fn(Option<&Unit>) -> bool) {
@@ -657,9 +658,9 @@ mod tests {
         let mut battle = start(0);
         remove(&mut battle, THEM, |_| true);
         set_clock(&mut battle, 359.0);
-        assert_eq!(phase(&battle), MatchPhase::Running);
+        assert_eq!(outcome(&battle), MatchPhase::Running);
         set_clock(&mut battle, 360.0);
-        assert_eq!(phase(&battle), MatchPhase::HumanVictory);
+        assert_eq!(outcome(&battle), MatchPhase::HumanVictory);
     }
 
     #[test]
@@ -668,7 +669,7 @@ mod tests {
             let mut battle = start(index);
             remove(&mut battle, US, |_| true);
             assert_eq!(
-                phase(&battle),
+                outcome(&battle),
                 MatchPhase::HumanDefeat,
                 "{}",
                 CAMPAIGN_MISSIONS[index].id
@@ -677,14 +678,15 @@ mod tests {
     }
 
     #[test]
-    fn where_everybody_has_to_fall_the_last_soldier_counts() {
+    fn where_everything_has_to_fall_the_last_building_counts() {
         let mut battle = start(2);
-        remove(&mut battle, THEM, |unit| {
-            unit.is_none_or(|unit| unit.id == "Worker")
-        });
-        assert_eq!(phase(&battle), MatchPhase::Running);
-        remove(&mut battle, THEM, |_| true);
-        assert_eq!(phase(&battle), MatchPhase::HumanVictory);
+        battle.building("Barracks", THEM, at(0.0, 0.0));
+        let home = battle.all(THEM, "CommandCenter")[0];
+        battle.app.world_mut().despawn(home);
+        battle.run(0.1);
+        assert_eq!(outcome(&battle), MatchPhase::Running);
+        remove(&mut battle, THEM, |unit| unit.is_none());
+        assert_eq!(outcome(&battle), MatchPhase::HumanVictory);
     }
 
     #[test]
@@ -693,6 +695,6 @@ mod tests {
         let home = battle.all(THEM, "CommandCenter")[0];
         battle.app.world_mut().despawn(home);
         battle.run(0.1);
-        assert_eq!(phase(&battle), MatchPhase::HumanVictory);
+        assert_eq!(outcome(&battle), MatchPhase::HumanVictory);
     }
 }

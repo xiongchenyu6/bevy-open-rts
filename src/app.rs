@@ -342,7 +342,9 @@ fn add_phases(app: &mut App) {
                 .chain(),
             (
                 chase_attack_targets,
+                step_aside,
                 plan_ways,
+                keep_together,
                 move_units,
                 crush_victims,
                 collect_supply_crates,
@@ -356,7 +358,11 @@ fn add_phases(app: &mut App) {
     .add_systems(
         Update,
         (
-            (bury_dead, apply_kill_credits)
+            (
+                blow_up_the_beaten.run_if(match_in_progress),
+                bury_dead,
+                apply_kill_credits,
+            )
                 .chain()
                 .run_if(online_match_is_authoritative),
             (evaluate_match_end, check_mission_victory)
@@ -364,7 +370,7 @@ fn add_phases(app: &mut App) {
                 .run_if(match_in_progress),
             record_campaign_completion,
             watch_power.run_if(match_in_progress),
-            (tell_news, tell_defeats),
+            (tell_news, tell_fates),
             age_battle_log,
             update_visibility,
             update_fog_of_war,

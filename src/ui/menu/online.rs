@@ -79,43 +79,42 @@ fn draw_room(parent: &mut ChildSpawnerCommands, table: &setup::Table) {
     let back = Some(MenuAct::Online(OnlineRequest::LeaveRoom).into());
     let room = table.room.clone().unwrap_or_default();
     let title = format!("{} {room}", t("房间", "Room"));
-    let start = |bar: &mut ChildSpawnerCommands| {
-        if table.is_host {
-            let can_start = table.lobby.can_start();
-            let hint = Hint::new(t("开战", "Start")).problem(
-                (!can_start)
-                    .then(|| t("等待所有玩家准备", "Waits until everybody is ready").to_string()),
-            );
-            Bar::new(
-                MenuAct::Online(OnlineRequest::StartMatch),
-                Glyph::Skirmish,
-                t("开战", "Start"),
-            )
-            .call()
-            .on(can_start)
-            .hint(hint)
-            .draw(bar, auto(), paper.button);
-            return;
-        }
-        let is_ready = table
-            .lobby
-            .seats
-            .get(table.own_seat)
-            .is_some_and(|seat| matches!(seat.occupant, Occupant::Human { ready: true, .. }));
-        let text = if is_ready {
-            t("取消准备", "Not ready")
-        } else {
-            t("准备", "Ready")
+    let start =
+        |bar: &mut ChildSpawnerCommands| {
+            if table.is_host {
+                let can_start = table.lobby.can_start();
+                let hint = Hint::new(t("开战", "Start")).problem((!can_start).then(|| {
+                    t("等待所有玩家准备", "Waiting for everyone to get ready").to_string()
+                }));
+                Bar::new(
+                    MenuAct::Online(OnlineRequest::StartMatch),
+                    Glyph::Skirmish,
+                    t("开战", "Start"),
+                )
+                .call()
+                .on(can_start)
+                .hint(hint)
+                .draw(bar, auto(), paper.button);
+                return;
+            }
+            let is_ready =
+                table.lobby.seats.get(table.own_seat).is_some_and(|seat| {
+                    matches!(seat.occupant, Occupant::Human { ready: true, .. })
+                });
+            let text = if is_ready {
+                t("取消准备", "Not ready")
+            } else {
+                t("准备", "Ready")
+            };
+            let act = MenuAct::Setup(LobbyCommand::Ready(!is_ready));
+            let bar_ready = Bar::new(act, Glyph::Check, text).lit(is_ready);
+            let bar_ready = if is_ready {
+                bar_ready
+            } else {
+                bar_ready.call()
+            };
+            bar_ready.draw(bar, auto(), paper.button);
         };
-        let act = MenuAct::Setup(LobbyCommand::Ready(!is_ready));
-        let bar_ready = Bar::new(act, Glyph::Check, text).lit(is_ready);
-        let bar_ready = if is_ready {
-            bar_ready
-        } else {
-            bar_ready.call()
-        };
-        bar_ready.draw(bar, auto(), paper.button);
-    };
     frame(parent, paper, &title, back, start, |page| table.draw(page));
 }
 
@@ -124,7 +123,7 @@ impl Search {
         let paper = &self.paper;
         let back = Some(MenuAct::Go(AppScreen::MainMenu).into());
         let name = |bar: &mut ChildSpawnerCommands| {
-            let hint = Hint::new(t("换一个名字", "Another name"));
+            let hint = Hint::new(t("换一个名字", "Change name"));
             Bar::new(MenuAct::Rename, Glyph::Person, &self.name)
                 .hint(hint)
                 .draw(bar, auto(), paper.button);
@@ -204,7 +203,7 @@ impl Search {
             Bar::new(
                 MenuAct::Online(OnlineRequest::CreateRoom),
                 Glyph::Plus,
-                t("创建房间", "Open a room"),
+                t("创建房间", "Create room"),
             )
             .call()
             .on(!self.is_busy)

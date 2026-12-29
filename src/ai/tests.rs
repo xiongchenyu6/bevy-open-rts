@@ -83,6 +83,74 @@ fn a_computer_player_attacks_somebody_who_does_nothing() {
 }
 
 #[test]
+fn a_hard_opponent_never_comes_with_a_handful() {
+    let controllers = [Human, Ai(AiDifficulty::Hard)];
+    for faction in [Alliance, Demon, Chaos] {
+        let mut battle = Battle::start(duel("dust_basin", [Alliance, faction], controllers));
+        let mut size = 0;
+        battle.until(500.0, |world| {
+            let director = world.resource::<AiDirector>();
+            size = director.attacks().nth(1).map_or(0, |(_, units)| units);
+            size > 0
+        });
+        assert!(size >= 12, "{faction:?} came with {size}");
+    }
+}
+
+#[test]
+fn an_attack_comes_home_when_the_base_is_in_danger() {
+    let controllers = [Human, Ai(AiDifficulty::Hard)];
+    let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));
+    let is_out = |world: &World| {
+        let director = world.resource::<AiDirector>();
+        director
+            .attacks()
+            .nth(1)
+            .is_some_and(|(_, units)| units > 0)
+    };
+    let start = battle.until(500.0, |world| is_out(world));
+    assert!(start.is_some(), "no attack");
+    let home = battle.all(THEM, "CommandCenter")[0];
+    let home = battle.place(home);
+    let behind = home + home.normalize() * 5.0;
+    for i in 0..12 {
+        battle.unit(
+            "Tank",
+            US,
+            behind + at((i % 4) as f32 * 2.6, (i / 4) as f32 * 3.0),
+        );
+    }
+    battle.run(3.0);
+    assert!(!is_out(battle.app.world()), "the attack goes on");
+}
+
+#[test]
+fn workers_run_from_a_tank() {
+    let controllers = [Human, Ai(AiDifficulty::Hard)];
+    let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));
+    battle.run(20.0);
+    let worker = battle.all(THEM, "Worker")[0];
+    let place = battle.place(worker);
+    let middle = -place.with_y(0.0).normalize();
+    let tank = battle.unit("Tank", US, place + middle * 5.0);
+    battle.run(4.0);
+    let way = xz_distance(battle.place(worker), battle.place(tank));
+    assert!(!battle.is_alive(worker) || way > 9.0, "{way} m");
+}
+
+#[test]
+fn a_scout_looks_and_does_not_fight() {
+    let controllers = [Human, Ai(AiDifficulty::Easy)];
+    let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));
+    let home = battle.all(US, "CommandCenter")[0];
+    battle.run(AiDifficulty::Easy.skill().peace);
+    let left = battle
+        .get::<Health>(home)
+        .map_or(0.0, |health| health.ratio());
+    assert!(left > 0.6, "{left} of the command center is left");
+}
+
+#[test]
 fn an_easy_opponent_attacks_with_no_more_than_planned() {
     let controllers = [Human, Ai(AiDifficulty::Easy)];
     let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));
@@ -101,6 +169,67 @@ fn an_easy_opponent_attacks_with_no_more_than_planned() {
     assert!(
         (planned..planned + 1500.0).contains(&strength),
         "{strength} instead of {planned}"
+    );
+}
+
+#[test]
+fn an_easy_opponent_fights_with_simple_means_in_the_first_eight_minutes() {
+    let controllers = [Human, Ai(AiDifficulty::Easy)];
+    let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));
+    battle.run(480.0);
+    assert!(battle.all(THEM, "AircraftFactory").is_empty());
+    assert!(battle.all(THEM, "RadarUplink").is_empty());
+}
+
+/// The army that the first steps ask for, and one more unit every twenty seconds: that is enough
+/// against Easy.
+#[test]
+fn a_first_company_beats_an_easy_opponent() {
+    let controllers = [Human, Ai(AiDifficulty::Easy)];
+    let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));
+    let home = battle.all(US, "CommandCenter")[0];
+    let front = battle.place(home) * 0.65;
+    // It stands ready before the first attack comes.
+    battle.run(280.0);
+    let company = [
+        ("Tank", 4),
+        ("FlakHoverTank", 2),
+        ("RocketInfantry", 5),
+        ("LightRifleInfantry", 5),
+    ];
+    let company = company
+        .into_iter()
+        .flat_map(|(id, count)| std::iter::repeat_n(id, count));
+    let mut army = company
+        .enumerate()
+        .map(|(i, id)| {
+            let place = at((i % 4) as f32 * 3.0 - 4.5, (i / 4) as f32 * 3.0 - 4.5);
+            battle.unit(id, US, front + place)
+        })
+        .collect::<Vec<_>>();
+    let is_over = |world: &mut World| !world.resource::<MatchState>().is_running();
+    for i in 0..30 {
+        if battle.until(20.0, is_over).is_some() {
+            break;
+        }
+        let kind = ["Tank", "RocketInfantry", "LightRifleInfantry"][i % 3];
+        army.push(battle.unit(kind, US, front));
+        army.retain(|unit| battle.is_alive(*unit));
+        let world = battle.app.world_mut();
+        let mut buildings = world.query::<(&Structure, &Team, &Transform)>();
+        let theirs = buildings.iter(world).filter(|(_, team, _)| **team == THEM);
+        let goal = theirs.max_by_key(|(building, ..)| building.id == "CommandCenter");
+        let goal = goal.map(|(.., place)| place.translation);
+        if let Some(goal) = goal.filter(|_| i >= 7 && i % 3 == 1) {
+            battle.march(&army, goal);
+        }
+    }
+    let state = battle.resource::<MatchState>();
+    assert_eq!(
+        state.phase,
+        MatchPhase::HumanVictory,
+        "at {} s",
+        state.clock
     );
 }
 
@@ -176,8 +305,9 @@ fn who_has_nothing_left_to_fight_with_gives_up() {
     }
     let end = battle.until(900.0, |world| !world.resource::<MatchState>().is_running());
     assert!(end.is_some(), "it still hangs on after 15 minutes");
-    let phase = battle.resource::<MatchState>().phase;
-    assert_eq!(phase, MatchPhase::HumanVictory);
+    let state = battle.resource::<MatchState>();
+    assert_eq!(state.phase, MatchPhase::HumanVictory);
+    assert_eq!(state.fate(THEM), Fate::Surrendered);
 }
 
 #[test]

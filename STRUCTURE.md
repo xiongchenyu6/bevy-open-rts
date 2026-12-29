@@ -23,7 +23,7 @@ do computer players and, over the network, the guests of an online match.
 | `registry.rs` | every unit and building: numbers, price, needs, who has it, names |
 | `things.rs`, `spawn.rs`, `footprint.rs` | what stands on the battlefield, how it gets there, and how much room it takes |
 | `terrain.rs`, `terrain/spec.rs`, `maps/` | the battlefields. A map is a few shapes; heights, kinds of ground, the ways, the picture and the small map all come from them |
-| `nav.rs`, `movement.rs` | searching ways and moving along them without overlapping |
+| `nav.rs`, `movement.rs`, `movement/march.rs` | searching ways, moving along them without overlapping, marching together |
 | `orders.rs`, `orders/`, `commands.rs` | orders, waiting orders, and what a click means |
 | `combat.rs`, `combat/`, `support_powers.rs` | targets, guns, flying shots, damage, experience, repair, powers |
 | `economy.rs`, `economy/`, `production.rs`, `production/` | ore, crystal, power, crates, training, building sites and where they may be |

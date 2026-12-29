@@ -109,25 +109,30 @@ impl Effects {
     /// A ball of fire that turns into smoke, about `size` metres across at its largest.
     pub(super) fn fireball(&mut self, at: Vec3, ground: f32, size: f32, delay: f32) {
         let turn = self.dice.within(-0.3, 0.3);
-        let half = size * self.dice.within(0.9, 1.1);
-        let lasts = 1.0 + 0.45 * size.min(5.0);
+        let half = size * self.dice.within(0.8, 1.0);
+        let lasts = 0.9 + 0.35 * size.min(4.0);
         self.add(
             Particle::new(Speck::Film(films::BLAST), at + Vec3::Y * half * 0.35, lasts)
-                .sized(half * 0.75, half)
+                .sized(half * 0.7, half)
                 .turned(turn, 0.0)
-                .painted(SOOT * 2.4, 1.0)
+                .painted(SOOT * 1.3, 0.85)
                 .hot(2.6)
-                .fading(0.0, 0.35)
+                .fading(0.0, 0.6)
                 .over(ground)
                 .after(delay),
         );
         self.add(
-            Particle::new(Speck::Glow(1.0), at + Vec3::Y * 0.3, 0.16)
-                .sized(half * 0.9, half * 1.6)
-                .painted(FIRELIGHT, 3.5)
+            Particle::new(Speck::Glow(1.0), at + Vec3::Y * 0.3, 0.12)
+                .sized(half * 0.7, half * 1.2)
+                .painted(FIRELIGHT, 1.2)
                 .after(delay),
         );
-        self.flash(at, FIRELIGHT, 0.5 + 0.55 * size, 0.28 + 0.1 * size);
+        self.flash(
+            at,
+            FIRELIGHT,
+            (0.4 + 0.35 * size).min(1.2),
+            0.22 + 0.06 * size,
+        );
     }
 
     /// Earth thrown up by something that hit the ground.
@@ -136,12 +141,12 @@ impl Effects {
         self.add(
             Particle::new(
                 Speck::Film(films::DIRT),
-                at.with_y(ground + size * 0.7),
-                0.7 + 0.35 * size,
+                at.with_y(ground + size * 0.55),
+                0.5 + 0.3 * size,
             )
-            .sized(size * 0.8, size)
+            .sized(size * 0.6, size * 0.8)
             .turned(turn, 0.0)
-            .painted(dust, 0.6 + 0.4 * amount)
+            .painted(dust, 0.40 + 0.25 * amount)
             .fading(0.0, 0.5)
             .over(ground),
         );
@@ -169,7 +174,7 @@ impl Effects {
         );
         if on_ground {
             self.dirt(at, ground, size * 0.8, dust_of(field.spec().biome));
-            self.scorch(field, at, size * 0.8, 0.5);
+            self.scorch(field, at, size * 0.8, 0.5, SCORCH_SECONDS);
         }
         for _ in 0..(1.0 + size) as usize {
             let velocity = self.dice.jitter(0.5) + Vec3::Y * self.dice.within(0.5, 1.1);
@@ -178,10 +183,10 @@ impl Effects {
             self.puff(
                 place,
                 velocity,
-                vec2(0.25, 0.75) * size.sqrt(),
+                vec2(0.2, 0.55) * size.sqrt(),
                 lasts,
                 SOOT * 1.6,
-                0.55,
+                0.4,
             );
         }
     }
@@ -208,8 +213,8 @@ pub(super) fn burst(
                 effects.fireball(at + aside, ground, size * 1.2, 0.16);
                 effects.sparks(at, Vec3::Y, 16, 8.0, SPARK);
                 effects.chips(at, ground, 12, 6.5, 0.085, steel);
-                effects.scorch(&field, burst.at, size * 1.7, 0.62);
-                effects.wave(burst.at, ground, size * 3.0, dust, 0.35);
+                effects.scorch(&field, burst.at, size * 1.7, 0.62, FOR_EVER);
+                effects.wave(burst.at, ground, size * 3.0, dust, 0.16);
                 effects.shake = (effects.shake + 0.12 * near).min(1.0);
             }
             BurstKind::Aircraft => {
@@ -219,27 +224,28 @@ pub(super) fn burst(
             }
             BurstKind::Crash => {
                 effects.explosion(&field, burst.at, size * 1.9, true);
+                effects.scorch(&field, burst.at, size * 1.5, 0.5, FOR_EVER);
                 effects.chips(burst.at, ground, 10, 5.5, 0.08, steel);
                 effects.shake = (effects.shake + 0.12 * near).min(1.0);
             }
             BurstKind::Building => {
-                let count = (3.0 + size * 2.5) as usize;
+                let count = 3 + size.min(2.0) as usize;
                 for i in 0..count {
                     let far = effects.dice.unit().sqrt() * size * 0.8;
                     let place = burst.at + effects.dice.around() * far;
                     let high = effects.dice.within(0.2, 1.4) * size.min(2.0) * 0.6;
-                    let ball = effects.dice.within(0.8, 1.5) * size.sqrt() * 1.25;
-                    let delay = i as f32 * 0.11 + effects.dice.unit() * 0.06;
+                    let ball = effects.dice.within(0.8, 1.2) * size.sqrt();
+                    let delay = i as f32 * 0.17 + effects.dice.unit() * 0.08;
                     effects.fireball(place + Vec3::Y * high, ground, ball, delay);
                 }
                 effects.sparks(burst.at + Vec3::Y, Vec3::Y, 26, 10.0, SPARK);
                 let rubble = dust * 0.4 + steel * 0.5;
                 effects.chips(burst.at + Vec3::Y * 0.5, ground, 30, 7.5, 0.13, rubble);
-                effects.scorch(&field, burst.at, size * 1.5, 0.7);
-                effects.wave(burst.at, ground, size * 3.2, dust, 0.55);
+                effects.scorch(&field, burst.at, size * 1.5, 0.7, FOR_EVER);
+                effects.wave(burst.at, ground, size * 3.2, dust, 0.22);
                 // Dust that rolls away on all sides.
-                for i in 0..18 {
-                    let angle = i as f32 / 18.0 * TAU + effects.dice.unit() * 0.3;
+                for i in 0..12 {
+                    let angle = i as f32 / 12.0 * TAU + effects.dice.unit() * 0.4;
                     let away = Vec3::new(angle.cos(), 0.0, angle.sin());
                     let place = burst.at + away * size * 0.6 + Vec3::Y * 0.35;
                     let speed = effects.dice.within(1.8, 3.4);
@@ -247,10 +253,10 @@ pub(super) fn burst(
                     effects.puff(
                         place,
                         away * speed + Vec3::Y * 0.3,
-                        vec2(0.6, 1.7),
+                        vec2(0.4, 1.0),
                         lasts,
                         dust * 0.8,
-                        0.6,
+                        0.32,
                     );
                 }
                 effects.shake = (effects.shake + 0.35 * near).min(1.0);

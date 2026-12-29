@@ -156,10 +156,9 @@ impl OrderTargets<'_, '_> {
             return choices;
         };
         let is_built = structure_is_constructed(under_construction);
-        if structure.is_some() && is_built {
-            choices.capture_target =
-                can_capture_structure_team(team, *owner, &self.relations).then_some(entity);
-        }
+        choices.capture_target = structure
+            .filter(|structure| is_built && can_capture(team, structure, *owner, &self.relations))
+            .map(|_| entity);
         if self.relations.are_enemies(team, *owner) {
             choices.enemy_target = Some(entity);
         }
@@ -204,12 +203,16 @@ impl OrderTargets<'_, '_> {
     }
 }
 
-pub(crate) fn can_capture_structure_team(
+/// Soldiers take the buildings that were there before the battle, from nobody or from an enemy.
+/// What a player has built has to be destroyed.
+pub(crate) fn can_capture(
     capturer: Team,
+    structure: &Structure,
     owner: Team,
     relations: &TeamRelations,
 ) -> bool {
-    owner == Team::Neutral || relations.are_enemies(capturer, owner)
+    !is_base_building(structure.id)
+        && (owner == Team::Neutral || relations.are_enemies(capturer, owner))
 }
 
 pub(crate) fn can_repair_order_target(
@@ -293,7 +296,7 @@ pub(crate) fn desired_order_for_selected_unit(
     if let Some(target) = choices.follow_target {
         return Some(UnitQueuedOrder::Follow(target));
     }
-    Some(if context.attack_move && is_armed(unit) {
+    Some(if context.attack_move {
         UnitQueuedOrder::AttackMove(context.destination)
     } else if context.patrol {
         UnitQueuedOrder::Patrol {

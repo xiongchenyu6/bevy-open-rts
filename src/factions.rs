@@ -49,6 +49,24 @@ impl RecentDamage {
     }
 }
 
+/// The unit with which a faction answers something best.
+pub(crate) fn answer_to(armour: registry::Armour, faction: SkirmishFaction) -> Option<Id> {
+    use registry::Armour::{Air, Heavy, Infantry, Light, Structure};
+    let production = faction_def(faction)?.production.iter();
+    let units = production.flat_map(|building| building.products);
+    let units = units.filter_map(|id| registry::entity(id));
+    let mut armed = units.filter_map(|def| Some((def, def.weapon?)));
+    let found = match armour {
+        Infantry => return Some("LightRifleInfantry"),
+        Light | Heavy => return Some("RocketInfantry"),
+        Air => armed.find(|(def, weapon)| {
+            def.domain == registry::MoveDomain::Terrain && !weapon.can_attack_ground
+        }),
+        Structure => armed.max_by(|a, b| a.1.range.total_cmp(&b.1.range)),
+    };
+    found.map(|(def, _)| def.id)
+}
+
 impl FactionShield {
     /// The full shield of a Chaos unit with this much health.
     pub(crate) fn full(health: f32) -> Self {

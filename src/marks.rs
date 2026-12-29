@@ -8,6 +8,8 @@ use crate::*;
 const OWN: Vec3 = Vec3::new(0.28, 1.0, 0.45);
 const FRIEND: Vec3 = Vec3::new(0.95, 0.82, 0.25);
 const ENEMY: Vec3 = Vec3::new(1.0, 0.13, 0.07);
+const CLEAR_OWN: Vec3 = Vec3::new(0.35, 0.75, 1.0);
+const CLEAR_ENEMY: Vec3 = Vec3::new(1.0, 0.42, 0.0);
 const NOBODY: Vec3 = Vec3::new(0.85, 0.85, 0.80);
 const WORK: Vec3 = Vec3::new(1.0, 0.72, 0.18);
 const REACH: Vec3 = Vec3::new(0.75, 0.88, 1.0);
@@ -15,7 +17,9 @@ const REACH: Vec3 = Vec3::new(0.75, 0.88, 1.0);
 const PATHS: usize = 24;
 /// Seconds that the paths of an order stay.
 const PATH_SECONDS: f32 = 1.6;
-const MARK_SECONDS: f32 = 0.5;
+const MARK_SECONDS: f32 = 1.0;
+/// The ring of an order closes so often in that time.
+const PULSES: f32 = 2.0;
 
 /// Draws on the ground and above everything.
 #[derive(SystemParam)]
@@ -83,23 +87,27 @@ impl Chalk<'_> {
 }
 
 fn colour_of(team: Team, player: Team, relations: &TeamRelations) -> Vec3 {
+    let is_clear = has_clear_colors();
     if team == player {
-        OWN
+        if is_clear { CLEAR_OWN } else { OWN }
     } else if team == Team::Neutral {
         NOBODY
     } else if relations.are_allied(team, player) {
         FRIEND
+    } else if is_clear {
+        CLEAR_ENEMY
     } else {
         ENEMY
     }
 }
 
 fn health_colour(share: f32) -> Vec3 {
-    let (red, yellow, green) = (
-        Vec3::new(0.85, 0.05, 0.02),
-        Vec3::new(0.95, 0.62, 0.05),
-        Vec3::new(0.12, 0.78, 0.16),
-    );
+    let yellow = Vec3::new(0.95, 0.62, 0.05);
+    let (red, green) = if has_clear_colors() {
+        (Vec3::new(0.70, 0.20, 0.0), Vec3::new(0.25, 0.62, 1.0))
+    } else {
+        (Vec3::new(0.85, 0.05, 0.02), Vec3::new(0.12, 0.78, 0.16))
+    };
     if share > 0.5 {
         yellow.lerp(green, ((share - 0.5) * 3.0).min(1.0))
     } else {
@@ -121,6 +129,9 @@ type MarkedItem<'a> = (
     Has<RecentDamage>,
     &'a StableId,
 );
+
+/// Whoever has less health than this shows it all the time.
+const WEAK_BELOW: f32 = 0.5;
 
 /// Rings around what is selected or under the mouse, and bars over everybody who matters now.
 fn mark_things(
@@ -149,6 +160,8 @@ fn mark_things(
             id,
         ) = item;
         let is_hovered = hovered.0 == Some(entity);
+        let is_weak = health.is_some_and(|health| health.ratio() < WEAK_BELOW);
+        let is_hurt = is_hurt || (is_weak && site.is_none());
         if !sight.visible || !(is_selected || is_hovered || is_hurt || site.is_some()) {
             continue;
         }
@@ -202,6 +215,39 @@ fn mark_things(
     }
 }
 
+/// How far soldiers have got with taking a building.
+fn mark_captures(
+    visible: Res<VisiblePlayer>,
+    relations: Res<TeamRelations>,
+    cast: Res<Cast>,
+    models: Res<Assets<Model>>,
+    figures: Query<&Figure>,
+    capturers: Query<(&CaptureOrder, &Unit, &Team)>,
+    buildings: Query<(&Transform, &Footprint, &StableId, &VisibilityState)>,
+    mut chalk: Chalk,
+) {
+    for (order, unit, team) in &capturers {
+        let Ok((place, body, id, sight)) = buildings.get(order.target) else {
+            continue;
+        };
+        if order.elapsed <= 0.0 || !sight.visible {
+            continue;
+        }
+        let share = (order.elapsed / capture_time_for_unit(unit)).min(1.0);
+        let colour = colour_of(*team, visible.team, &relations);
+        // The ring closes in on the building until it belongs to them.
+        let margin = 0.2 + 1.2 * (1.0 - share);
+        chalk.outline(&body.plot(place), margin, 0.14, colour.extend(0.9));
+        let model = cast.figure(*id).and_then(|figure| figures.get(figure).ok());
+        let height = model
+            .and_then(|figure| models.get(&figure.model))
+            .map_or(1.0, |model| model.height);
+        let half = vec2((body.size() * 0.85).clamp(0.6, 1.7), 0.10);
+        let above = place.translation + Vec3::Y * (height + 0.75);
+        chalk.bar(above, half, share, colour);
+    }
+}
+
 /// Marks of the last orders.
 #[derive(Resource, Default)]
 struct OrderMarks {
@@ -248,9 +294,11 @@ fn mark_orders(
             OrderMark::Work => WORK,
         };
         let t = age / MARK_SECONDS;
-        let strength = 1.0 - t * t;
-        chalk.ring(order.at, 0.95 - 0.60 * t, 0.075, colour.extend(strength));
-        chalk.ring(order.at, 0.22, 0.10, colour.extend(strength * 0.9));
+        let strength = 1.0 - t * t * t;
+        let pulse = (t * PULSES).fract();
+        let ring = colour.extend(strength * (0.35 + 0.65 * pulse));
+        chalk.ring(order.at, 1.55 - 1.05 * pulse, 0.12, ring);
+        chalk.ring(order.at, 0.30, 0.16, colour.extend(strength));
     }
     let flow = time.elapsed_secs() * 1.4;
     let shows_all = keyboard.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
@@ -273,6 +321,9 @@ fn mark_orders(
             for place in order_path(to, march, patrol, queue) {
                 chalk.path(from, place, colour.extend(strength), flow);
                 from = place;
+            }
+            if xz_distance(from, place.translation) > 1.0 {
+                chalk.ring(from, 0.24, 0.08, colour.extend(strength));
             }
         }
     }
@@ -433,10 +484,6 @@ fn show_plan(
 
 /// Pictures for the menus show the battlefield without bars and rings.
 #[derive(Resource)]
-#[cfg_attr(
-    target_arch = "wasm32",
-    expect(dead_code, reason = "only `shot` asks for it")
-)]
 pub(crate) struct Unmarked;
 
 pub(crate) struct MarksPlugin;
@@ -445,7 +492,13 @@ impl Plugin for MarksPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<OrderMarks>().add_systems(
             Update,
-            (mark_reaches, mark_things, mark_orders, show_plan)
+            (
+                mark_reaches,
+                mark_things,
+                mark_captures,
+                mark_orders,
+                show_plan,
+            )
                 .chain()
                 .in_set(ViewPhase::Marks)
                 .run_if(not(resource_exists::<Unmarked>)),

@@ -35,6 +35,8 @@ pub struct DuelMoment {
 pub struct DuelResult {
     /// 0 or 1. None when the time was over.
     pub winner: Option<usize>,
+    /// The loser gave up before its last building fell.
+    pub is_surrender: bool,
     pub seconds: f32,
     /// Seconds of the first loss of a unit or building by enemy fire.
     pub first_blood: Option<f32>,
@@ -44,6 +46,8 @@ pub struct DuelResult {
     pub ore_gathered: [i32; 2],
     /// How many of each kind were trained.
     pub trained: [std::collections::BTreeMap<String, u32>; 2],
+    /// Units in each attack.
+    pub attacks: [Vec<usize>; 2],
     pub moments: Vec<DuelMoment>,
 }
 
@@ -164,6 +168,12 @@ pub fn run_duel(
             result.first_blood = Some(clock);
         }
         let is_over = !state.is_running() || clock >= limit;
+        let director = app.world().resource::<AiDirector>();
+        for (sizes, (waves, units)) in result.attacks.iter_mut().zip(director.attacks()) {
+            if waves as usize > sizes.len() {
+                sizes.push(units);
+            }
+        }
         if is_over || clock >= result.moments.len() as f32 * 60.0 {
             let moment = moment(&mut app);
             result.moments.push(moment);
@@ -175,7 +185,8 @@ pub fn run_duel(
     let state = app.world().resource::<MatchState>();
     result.seconds = state.clock;
     if !state.is_running() {
-        result.winner = state.alive.iter().position(|alive| *alive);
+        result.winner = (0..2).find(|index| state.is_in(Team::Player(*index)));
+        result.is_surrender = state.fates.contains(&Fate::Surrendered);
     }
     for (i, tally) in state.tallies.iter().enumerate().take(2) {
         result.units_made[i] = tally.units_made;

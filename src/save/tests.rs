@@ -84,8 +84,9 @@ fn a_damaged_save_says_so_and_another_version_too() {
         read_save(&text[..text.len() / 2]),
         Err("The saved game is damaged".to_string())
     );
-    let old = text.replacen("version:5", "version:4", 1);
-    let answer = Err("The save is from another version of the game".to_string());
+    let old = text.replacen(&format!("version:{SAVE_VERSION}"), "version:1", 1);
+    assert_ne!(old, text);
+    let answer = Err("This save is from a different version of the game".to_string());
     assert_eq!(read_save(&old), answer);
 }
 

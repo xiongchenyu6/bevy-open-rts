@@ -13,6 +13,7 @@ pub(crate) enum Setting {
     ViewTilt,
     EdgeMoves,
     Shake,
+    ClearColors,
     InterfaceSize,
     Fullscreen,
     Chinese,
@@ -50,6 +51,7 @@ impl Setting {
             ),
             Self::EdgeMoves => switch(preferences.camera_edge_pan),
             Self::Shake => switch(preferences.screen_shake),
+            Self::ClearColors => switch(preferences.clear_colors),
             Self::Fullscreen => switch(preferences.fullscreen),
             Self::Chinese => switch(preferences.language == Language::Zh),
             Self::FirstSteps => switch(preferences.first_steps),
@@ -76,6 +78,7 @@ impl Setting {
             }
             Self::EdgeMoves => preferences.camera_edge_pan = is_on,
             Self::Shake => preferences.screen_shake = is_on,
+            Self::ClearColors => preferences.clear_colors = is_on,
             Self::Fullscreen => preferences.fullscreen = is_on,
             Self::FirstSteps => preferences.first_steps = is_on,
             Self::Chinese => {
@@ -94,6 +97,7 @@ impl Setting {
             Self::ViewTilt => Glyph::Camera,
             Self::EdgeMoves => Glyph::Frame,
             Self::Shake => Glyph::Shake,
+            Self::ClearColors => Glyph::Eye,
             Self::InterfaceSize => Glyph::Size,
             Self::Fullscreen => Glyph::Display,
             Self::Chinese => Glyph::Language,
@@ -103,18 +107,19 @@ impl Setting {
 
     fn name(self) -> &'static str {
         match self {
-            Self::Loudness => t("总音量", "Loudness"),
+            Self::Loudness => t("总音量", "Master volume"),
             Self::Music => t("音乐", "Music"),
             Self::Effects => t("音效", "Effects"),
             Self::Voices => t("语音", "Voices"),
-            Self::ViewSpeed => t("镜头速度", "Speed of the view"),
-            Self::ViewTilt => t("镜头角度", "Angle of the view"),
-            Self::EdgeMoves => t("屏幕边缘移动镜头", "Edge of the screen moves the view"),
-            Self::Shake => t("爆炸震动", "Explosions shake the view"),
-            Self::InterfaceSize => t("界面大小", "Size of the interface"),
+            Self::ViewSpeed => t("镜头速度", "Camera speed"),
+            Self::ViewTilt => t("镜头角度", "Camera angle"),
+            Self::EdgeMoves => t("屏幕边缘移动镜头", "Scroll at screen edges"),
+            Self::Shake => t("爆炸震动", "Camera shake"),
+            Self::ClearColors => t("色盲模式", "Color-blind mode"),
+            Self::InterfaceSize => t("界面大小", "Interface size"),
             Self::Fullscreen => t("全屏", "Full screen"),
             Self::Chinese => t("语言", "Language"),
-            Self::FirstSteps => t("新手引导", "First steps in the next battle"),
+            Self::FirstSteps => t("新手引导", "Tutorial in the next battle"),
         }
     }
 
@@ -126,22 +131,239 @@ impl Setting {
     }
 }
 
+/// A headline, and below it what is pressed and what that does.
+type KeyColumn = (&'static str, Vec<(&'static str, &'static str)>);
+
+fn mouse_and_keys() -> Vec<KeyColumn> {
+    vec![
+        (
+            t("镜头与选择", "Camera and selection"),
+            vec![
+                (t("方向键", "Arrows"), t("移动镜头", "Move the camera")),
+                (t("滚轮", "Wheel"), t("缩放镜头", "Zoom")),
+                (
+                    "[  ]",
+                    t(
+                        "旋转镜头,也可按住中键拖动",
+                        "Rotate the camera, or drag with the middle button",
+                    ),
+                ),
+                (
+                    t("空格", "Space"),
+                    t("跳转到最近的警报", "Jump to the last alert"),
+                ),
+                (t("拖动", "Drag"), t("框选单位", "Select units in a box")),
+                (
+                    t("双击", "Double-click"),
+                    t(
+                        "选择屏幕上的同类单位",
+                        "Select all units of a type on screen",
+                    ),
+                ),
+                (
+                    "Tab",
+                    t("切换所选的单位种类", "Next unit type in the selection"),
+                ),
+                ("Ctrl 1-9", t("设定编队", "Create a control group")),
+                (
+                    "1-9",
+                    t(
+                        "选择编队,连按两次跳转",
+                        "Select the group, twice to jump to it",
+                    ),
+                ),
+                ("F1", t("下一辆空闲工程车", "Next idle worker")),
+                ("F2", t("全部战斗单位", "Whole army")),
+            ],
+        ),
+        (
+            t("命令", "Orders"),
+            vec![
+                (
+                    t("右键", "Right-click"),
+                    t(
+                        "移动、攻击、采集、维修、占领",
+                        "Move, attack, gather, repair, capture",
+                    ),
+                ),
+                (
+                    "Shift",
+                    t("排在已有命令之后", "Queue the order behind the others"),
+                ),
+                (
+                    t("Alt 右键", "Alt right-click"),
+                    t("跟随目标而不攻击", "Follow the target without attacking"),
+                ),
+                ("Q", t("攻击移动", "Attack-move")),
+                ("W", t("停止", "Stop")),
+                ("E", t("坚守", "Hold position")),
+                ("R", t("巡逻", "Patrol")),
+                ("A", t("散开", "Scatter")),
+                (
+                    "Q-V",
+                    t(
+                        "命令面板的按键与键盘位置一致",
+                        "Command card: each button sits where its key is",
+                    ),
+                ),
+                ("Esc", t("取消,或打开菜单", "Cancel, or open the menu")),
+            ],
+        ),
+        (
+            t("基地与战斗", "Base and battle"),
+            vec![
+                (
+                    "R",
+                    t("放置前旋转建筑", "Rotate a building before placing it"),
+                ),
+                (
+                    t("Shift 点击", "Shift click"),
+                    t(
+                        "一次训练五个,或连续放置建筑",
+                        "Train five at once, or keep placing buildings",
+                    ),
+                ),
+                (
+                    t("右键按钮", "Right-click"),
+                    t("取消最后一个训练", "On a unit button: cancel the last one"),
+                ),
+                (
+                    "F10",
+                    t("暂停并下达命令", "Pause the battle and give orders"),
+                ),
+                ("Ctrl S", t("保存", "Save")),
+                ("Ctrl L", t("读取存档", "Load")),
+                ("PgUp", t("倒回半分钟", "Rewind half a minute")),
+                ("PgDn", t("再次前进", "Go forward again")),
+            ],
+        ),
+    ]
+}
+
+fn fingers() -> Vec<KeyColumn> {
+    vec![
+        (
+            t("镜头与选择", "Camera and selection"),
+            vec![
+                (t("单指滑动", "Drag"), t("移动镜头", "Move the camera")),
+                (t("双指", "Two fingers"), t("缩放镜头", "Zoom")),
+                (t("点按", "Tap"), t("选择", "Select")),
+                (
+                    t("双击", "Double tap"),
+                    t("选择屏幕上的同类单位", "Select all of a type on screen"),
+                ),
+                (
+                    t("按住再滑动", "Hold, then drag"),
+                    t("框选单位", "Select units in a box"),
+                ),
+            ],
+        ),
+        (
+            t("命令", "Orders"),
+            vec![
+                (
+                    t("点按地面", "Tap the ground"),
+                    t("所选单位前往", "Send the selected units"),
+                ),
+                (t("点按敌人", "Tap an enemy"), t("攻击", "Attack it")),
+                (
+                    t("点按小地图", "Tap the minimap"),
+                    t("查看该处,或下达命令", "Look there, or aim an order there"),
+                ),
+                (
+                    t("按住按钮", "Hold a button"),
+                    t("显示说明", "Read what it does"),
+                ),
+            ],
+        ),
+    ]
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Sheet {
     paper: Paper,
     preferences: Preferences,
+    /// The list of keys instead of the settings.
+    shows_keys: bool,
 }
 
 impl Sheet {
-    pub(super) fn of(screen: &Screen, preferences: &Preferences) -> Self {
+    pub(super) fn of(screen: &Screen, preferences: &Preferences, shows_keys: bool) -> Self {
         Self {
             paper: Paper::of(screen),
             preferences: *preferences,
+            shows_keys,
         }
     }
 
+    /// The whole page with its way back.
+    pub(super) fn draw(&self, parent: &mut ChildSpawnerCommands, back: MenuAct) {
+        let paper = &self.paper;
+        let switch = |bar: &mut ChildSpawnerCommands| {
+            for (keys, glyph, text) in [
+                (false, Glyph::Options, t("设置", "Settings")),
+                (true, Glyph::Keys, t("操作", "Controls")),
+            ] {
+                Bar::new(MenuAct::Keys(keys), glyph, text)
+                    .lit(keys == self.shows_keys)
+                    .draw(bar, auto(), paper.button * 0.84);
+            }
+        };
+        let title = t("选项", "Options");
+        frame(parent, paper, title, Some(back.into()), switch, |page| {
+            if self.shows_keys {
+                self.draw_keys(page);
+            } else {
+                self.draw_settings(page);
+            }
+        });
+    }
+
+    fn draw_keys(&self, page: &mut ChildSpawnerCommands) {
+        let paper = &self.paper;
+        let columns = Node {
+            flex_grow: 1.0,
+            align_items: AlignItems::Stretch,
+            min_height: px(0),
+            ..row(paper.gap)
+        };
+        let lists = if paper.is_phone {
+            fingers()
+        } else {
+            mouse_and_keys()
+        };
+        page.spawn(columns).with_children(|columns| {
+            for (title, lines) in lists {
+                let node = Node {
+                    flex_grow: 1.0,
+                    flex_basis: px(0),
+                    ..default()
+                };
+                section(columns, paper, title, node, |list| {
+                    for (keys, text) in lines {
+                        let line = Node {
+                            min_height: px(paper.text * 1.75),
+                            ..row(paper.gap)
+                        };
+                        list.spawn(line).with_children(|line| {
+                            let node = Node {
+                                width: px(paper.text * 6.4),
+                                flex_shrink: 0.0,
+                                ..default()
+                            };
+                            let letters = Letters::Strong(paper.text);
+                            line.spawn(node).with_child(words(keys, letters, ink::GOLD));
+                            let letters = Letters::Plain(paper.text * 0.94);
+                            line.spawn(words(text, letters, ink::TEXT));
+                        });
+                    }
+                });
+            }
+        });
+    }
+
     /// All settings in two columns.
-    pub(super) fn draw(&self, page: &mut ChildSpawnerCommands) {
+    fn draw_settings(&self, page: &mut ChildSpawnerCommands) {
         let paper = &self.paper;
         let columns = Node {
             flex_grow: 1.0,
@@ -168,7 +390,7 @@ impl Sheet {
             section(
                 columns,
                 paper,
-                t("画面与操作", "View and controls"),
+                t("画面与操作", "Camera and controls"),
                 node(),
                 |list| {
                     let mut settings = vec![
@@ -176,6 +398,7 @@ impl Sheet {
                         Setting::ViewTilt,
                         Setting::InterfaceSize,
                         Setting::Shake,
+                        Setting::ClearColors,
                         Setting::FirstSteps,
                         Setting::Chinese,
                     ];
@@ -214,12 +437,11 @@ impl Sheet {
                 Setting::Chinese => ("English", "中文"),
                 _ => (t("关", "Off"), t("开", "On")),
             };
-            let values = [(off, 0.0), (on, 1.0)].map(|(text, value)| {
-                (
-                    text.to_string(),
-                    MenuAct::Set(setting, value),
-                    value == share,
-                )
+            let values = [(off, 0.0), (on, 1.0)].map(|(text, value)| Value {
+                text: text.to_string(),
+                act: MenuAct::Set(setting, value),
+                is_chosen: value == share,
+                hint: None,
             });
             choice(line, height * 0.84, values, true);
         });
@@ -269,22 +491,15 @@ pub(super) fn show(
     mut commands: Commands,
     screen: Res<Screen>,
     preferences: Res<Preferences>,
+    memory: Res<MenuMemory>,
     bodies: Query<BodyItem<Sheet>, With<PageBody>>,
 ) {
     let Ok((body, shown)) = bodies.single() else {
         return;
     };
-    let sheet = Sheet::of(&screen, &preferences);
+    let sheet = Sheet::of(&screen, &preferences, memory.shows_keys);
     redraw(&mut commands, body, shown, sheet, |parent, sheet| {
-        let back = Some(MenuAct::Go(AppScreen::MainMenu).into());
-        frame(
-            parent,
-            &sheet.paper,
-            t("选项", "Options"),
-            back,
-            |_| {},
-            |page| sheet.draw(page),
-        );
+        sheet.draw(parent, MenuAct::Go(AppScreen::MainMenu));
     });
 }
 
@@ -303,6 +518,7 @@ mod tests {
             Setting::ViewTilt,
             Setting::EdgeMoves,
             Setting::Shake,
+            Setting::ClearColors,
             Setting::InterfaceSize,
             Setting::Fullscreen,
             Setting::Chinese,

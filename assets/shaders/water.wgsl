@@ -1,7 +1,7 @@
 // Standing water, or lava on the ash maps. The vertex colour carries the depth of the bed.
 #import bevy_pbr::{
     forward_io::VertexOutput,
-    mesh_view_bindings::{globals, view},
+    mesh_view_bindings::{globals, lights, view},
     pbr_fragment::pbr_input_from_vertex_output,
 }
 #import "shaders/world.wgsl"::{hash21, light, veil, value_noise}
@@ -42,6 +42,15 @@ fn plates(p: vec2<f32>, t: f32) -> vec2<f32> {
         }
     }
     return vec2(sqrt(second) - sqrt(first), plate);
+}
+
+// Closed ice along the shore that breaks into floes further out: metres from the edge of the ice
+// at this place, negative on open water, and a number for the floe.
+fn ice_at(p: vec2<f32>, depth: f32, t: f32) -> vec2<f32> {
+    let warp = vec2(value_noise(p * 0.7), value_noise(p * 0.7 + 5.0));
+    let floe = plates(p * 0.36 + 0.35 * warp, t * 0.02);
+    let gap = 0.02 + 0.55 * smoothstep(0.45, 1.35, depth + 0.35 * (value_noise(p * 0.22) - 0.5));
+    return vec2((floe.x - gap) / 0.72, floe.y);
 }
 
 @fragment
@@ -89,15 +98,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     pbr.material.reflectance = vec3(0.4);
     var alpha = clamp(max(mix(0.25, 0.94, murk), foam) * smoothstep(0.0, 0.05, depth), 0.0, 1.0);
     if water.shallow.w > 0.5 {
-        // closed ice along the shore breaks into floes further out
-        let floe = plates(p.xz * 0.36 + 0.35 * vec2(value_noise(p.xz * 0.7), value_noise(p.xz * 0.7 + 5.0)), t * 0.02);
-        let gap = 0.02 + 0.55 * smoothstep(0.45, 1.35, depth + 0.35 * (value_noise(p.xz * 0.22) - 0.5));
-        let ice = smoothstep(gap, gap + 0.035, floe.x);
+        let floe = ice_at(p.xz, depth, t);
+        let ice = smoothstep(0.0, 0.05, floe.x);
+        // the floes stand a hand above the water: their sides towards the sun are bright, on the
+        // other side they throw a shadow
+        let sun = lights.directional_lights[0].direction_to_light.xz;
+        let ahead = sun / max(length(sun), 1e-3) * 0.16;
+        let sunward = smoothstep(0.0, 0.05, ice_at(p.xz + ahead, depth, t).x);
         let frost = value_noise(p.xz * 2.4) * 0.5 + value_noise(p.xz * 9.0) * 0.5;
-        let sheet = mix(vec3(0.30, 0.45, 0.54), vec3(0.66, 0.74, 0.80), clamp(frost * 0.75 + floe.y * 0.45, 0.0, 1.0));
-        pbr.material.base_color = vec4(mix(pbr.material.base_color.rgb, sheet, ice), 1.0);
-        pbr.material.perceptual_roughness = mix(pbr.material.perceptual_roughness, 0.42, ice);
-        pbr.N = normalize(mix(pbr.N, vec3(0.0, 1.0, 0.0), ice));
+        let snow = smoothstep(0.10, 0.60, floe.x + (frost - 0.5) * 0.35);
+        let old = mix(vec3(0.16, 0.33, 0.42), vec3(0.34, 0.50, 0.58), frost);
+        let sheet = mix(old, vec3(0.70, 0.77, 0.82) * (0.80 + 0.20 * floe.y), snow) * mix(1.45, 1.0, sunward);
+        let open = pbr.material.base_color.rgb * mix(1.0, 0.35, sunward);
+        pbr.material.base_color = vec4(mix(open, sheet, ice), 1.0);
+        pbr.material.perceptual_roughness = mix(pbr.material.perceptual_roughness, mix(0.25, 0.75, snow), ice);
+        let tilt = vec3((value_noise(p.xz * 1.7) - 0.5) * 0.12, 1.0, (value_noise(p.xz * 1.7 + 9.0) - 0.5) * 0.12);
+        pbr.N = normalize(mix(pbr.N, tilt, ice));
         alpha = max(alpha, ice * smoothstep(0.0, 0.05, depth));
     }
     return vec4(veil(light(pbr), p), alpha);

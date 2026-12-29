@@ -46,9 +46,11 @@ impl AiDifficulty {
                 growth: 1.25,
                 largest_wave: 4000.0,
                 rest: 120.0,
+                band: 3,
                 training_pause: 26.0,
                 guns: 1,
                 tech: 0,
+                tech_from: 0.0,
                 guard: 0.0,
                 powers: false,
                 goes_out: false,
@@ -65,9 +67,11 @@ impl AiDifficulty {
                 growth: 1.25,
                 largest_wave: 6500.0,
                 rest: 75.0,
-                training_pause: 13.0,
+                band: 4,
+                training_pause: 20.0,
                 guns: 2,
                 tech: 1,
+                tech_from: 480.0,
                 guard: 4.0,
                 powers: false,
                 goes_out: true,
@@ -84,10 +88,12 @@ impl AiDifficulty {
                 growth: 1.3,
                 largest_wave: 11_000.0,
                 rest: 35.0,
+                band: 10,
                 training_pause: 6.0,
                 guns: 4,
                 tech: 2,
-                guard: 5.0,
+                tech_from: 0.0,
+                guard: 9.0,
                 powers: true,
                 goes_out: true,
                 measured_waves: 0,
@@ -103,9 +109,11 @@ impl AiDifficulty {
                 growth: 1.35,
                 largest_wave: 20_000.0,
                 rest: 15.0,
+                band: 14,
                 training_pause: 0.0,
                 guns: 5,
                 tech: 2,
+                tech_from: 0.0,
                 guard: 9.0,
                 powers: true,
                 goes_out: true,
@@ -132,19 +140,23 @@ struct Skill {
     largest_wave: f32,
     /// Seconds between the end of an attack and the next one.
     rest: f32,
+    /// The fewest units that attack together.
+    band: usize,
     /// A building rests this long between two units.
     training_pause: f32,
     /// Defensive buildings.
     guns: usize,
-    /// 0: no radar, 1: radar, 2: laboratory.
+    /// 0: neither radar nor aircraft, 1: both, 2: the laboratory too.
     tech: u8,
+    /// None of that before this many seconds.
+    tech_from: f32,
     /// What the army is worth before the next building is saved for: ore for every second so far.
     guard: f32,
     powers: bool,
     /// It scouts and takes neutral buildings and crates.
     goes_out: bool,
     /// So many attacks cost no more than planned, and until then it stops training when it has
-    /// twice as much. Later ones take everything it has, so that a match comes to an end.
+    /// a little more than that. Later ones take everything it has, so that a match comes to an end.
     measured_waves: u32,
     /// It takes a beaten attack back.
     retreats: bool,
@@ -173,7 +185,19 @@ impl Skill {
         }
         (self.next_wave(waves) * (1.0 - waited / LONGEST_WAIT)).max(SMALLEST_WAVE)
     }
+
+    /// How many have to go together after that time.
+    fn enough_units(&self, waited: f32) -> usize {
+        match waited / LONGEST_WAIT {
+            ..1.0 => self.band,
+            1.0..2.0 => self.band.div_ceil(2),
+            _ => 1,
+        }
+    }
 }
+
+/// A side that cannot win any more surrenders after so many seconds.
+const LAST_HOPE_SECONDS: f32 = 8.0;
 
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AiDifficultySettings {
@@ -255,6 +279,7 @@ struct Mind {
     attack: Option<army::Attack>,
     /// When the last attack was over, or when it began to think.
     calm_since: Option<f32>,
+    hopeless_since: Option<f32>,
     /// How many places it has searched for the last buildings of an enemy.
     searched: usize,
     /// Buildings of enemies it has seen and not seen fall.
@@ -270,6 +295,17 @@ impl AiDirector {
     /// Attacks sent out by each team. All that a saved match has to know.
     pub(crate) fn waves(&self) -> Vec<u32> {
         self.minds.iter().map(|mind| mind.waves).collect()
+    }
+
+    /// For measuring: how many attacks each team has sent out, and how many units are left of the
+    /// last one.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn attacks(&self) -> impl Iterator<Item = (u32, usize)> {
+        self.minds.iter().map(|mind| {
+            let attack = mind.attack.as_ref();
+            let units = attack.map_or(0, |attack| attack.units.len());
+            (mind.waves, units)
+        })
     }
 
     pub(crate) fn with_waves(waves: &[u32]) -> Self {
@@ -296,7 +332,11 @@ pub(crate) fn ai_director(
     mut told: MessageWriter<TeamCommand>,
     senses: Senses,
 ) {
-    for team in senses.teams() {
+    for team in senses
+        .teams()
+        .into_iter()
+        .filter(|team| senses.is_in(*team))
+    {
         let index = team.index();
         while director.minds.len() <= index {
             // Not all of them in the same frame.
@@ -315,6 +355,13 @@ pub(crate) fn ai_director(
         mind.next_round = skill.pause;
         let side = senses.look(team, mind);
         if side.buildings.is_empty() && side.units.is_empty() {
+            continue;
+        }
+        if !base::is_hopeless(&side, &senses) {
+            mind.hopeless_since = None;
+        } else if side.clock - *mind.hopeless_since.get_or_insert(side.clock) > LAST_HOPE_SECONDS {
+            let command = PlayerCommand::Surrender;
+            told.write(TeamCommand { team, command });
             continue;
         }
         let mut orders = base::decide(&side, mind, skill, &senses);

@@ -130,7 +130,9 @@ fn place_of_tip(size: Vec2, control: Rect, panel: Option<Rect>, screen: Vec2) ->
     let corner = if above >= GAP {
         Vec2::new(middle.x, above)
     } else if panel.is_some() {
-        Vec2::new(around.min.x - GAP - size.x, middle.y)
+        let left = around.min.x - GAP - size.x;
+        let is_wide = left >= GAP || around.min.x > screen.x - around.max.x;
+        Vec2::new(if is_wide { left } else { around.max.x + GAP }, middle.y)
     } else {
         Vec2::new(middle.x, control.max.y + GAP)
     };

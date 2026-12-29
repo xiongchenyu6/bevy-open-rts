@@ -63,7 +63,8 @@ pub(super) fn show(
     let pause = if !menu.visible {
         Pause::Closed
     } else if memory.shows_options {
-        Pause::Options(options::Sheet::of(&screen, &preferences))
+        let keys = memory.shows_keys;
+        Pause::Options(options::Sheet::of(&screen, &preferences, keys))
     } else {
         Pause::Menu {
             paper: Paper::of(&screen),
@@ -79,19 +80,9 @@ pub(super) fn show(
         |parent, pause| match pause {
             Pause::Closed => {}
             Pause::Options(sheet) => {
-                parent.spawn(curtain(0.72)).with_children(|page| {
-                    let back = Some(MenuAct::Options(false).into());
-                    frame(
-                        page,
-                        &Paper::of(&screen),
-                        t("选项", "Options"),
-                        back,
-                        |_| {},
-                        |page| {
-                            sheet.draw(page);
-                        },
-                    );
-                });
+                parent
+                    .spawn(curtain(0.72))
+                    .with_children(|page| sheet.draw(page, MenuAct::Options(false)));
             }
             Pause::Menu {
                 paper,
@@ -128,14 +119,7 @@ fn draw_menu(page: &mut ChildSpawnerCommands, paper: &Paper, is_online: bool, ha
         };
         section.spawn(list).with_children(|list| {
             let mut button = |bar: Bar| bar.draw(list, px(width), paper.button);
-            button(
-                Bar::new(
-                    MenuAct::Resume,
-                    Glyph::Play,
-                    t("继续战斗", "Back to battle"),
-                )
-                .call(),
-            );
+            button(Bar::new(MenuAct::Resume, Glyph::Play, t("继续战斗", "Resume")).call());
             if !is_online {
                 let save = MenuAct::Save(SaveRequest::Save);
                 button(Bar::new(save, Glyph::Save, t("保存", "Save")).note("Ctrl S", ink::MUTED));
@@ -148,7 +132,7 @@ fn draw_menu(page: &mut ChildSpawnerCommands, paper: &Paper, is_online: bool, ha
                 button(Bar::new(
                     MenuAct::Restart,
                     Glyph::Restart,
-                    t("重新开始", "Start again"),
+                    t("重新开始", "Restart"),
                 ));
             }
             button(Bar::new(
@@ -156,10 +140,17 @@ fn draw_menu(page: &mut ChildSpawnerCommands, paper: &Paper, is_online: bool, ha
                 Glyph::Options,
                 t("选项", "Options"),
             ));
+            if is_online {
+                button(Bar::new(
+                    MenuAct::Surrender,
+                    Glyph::Rally,
+                    t("投降", "Surrender"),
+                ));
+            }
             button(Bar::new(
                 MenuAct::Leave,
                 Glyph::Quit,
-                t("离开战斗", "Leave the battle"),
+                t("离开战斗", "Leave battle"),
             ));
         });
     });

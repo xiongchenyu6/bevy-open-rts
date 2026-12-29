@@ -110,11 +110,11 @@ fn show_radar(
             RadarState::Online => return,
             RadarState::MissingRadar => t(
                 "没有雷达,地图上看不到敌人。请建造雷达站。",
-                "Without radar no enemies are on the map. Build a radar.",
+                "Enemies don't show on the map without radar. Build one.",
             ),
             RadarState::LowPower => t(
                 "电力不足,雷达停止工作。请建造发电站。",
-                "Too little power for the radar. Build a reactor.",
+                "Not enough power for the radar. Build a reactor.",
             ),
         };
         let hint = Hint::new(t("雷达离线", "Radar offline")).text(text);
@@ -192,6 +192,7 @@ struct Known<'w, 's> {
     fog: Res<'w, FogOfWar>,
     bounds: Res<'w, MapBounds>,
     log: Res<'w, BattleLog>,
+    battle: Res<'w, MatchState>,
     things: Query<'w, 's, MapThing<'static>>,
     structures: Query<
         'w,
@@ -280,7 +281,8 @@ fn draw_map(
         };
         let is_known = sight.is_none_or(|sight| sight.visible) || remembered;
         let is_foe = known.relations.are_enemies(known.visible.team, *team);
-        if !is_known || (is_foe && *team != Team::Neutral && !sees_enemies) {
+        let is_open = !is_unit && known.battle.is_exposed(*team);
+        if !is_known || (is_foe && *team != Team::Neutral && !sees_enemies && !is_open) {
             continue;
         }
         let half = if is_unit {

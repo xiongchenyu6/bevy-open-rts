@@ -91,6 +91,8 @@ pub(crate) enum Glyph {
     Left,
     Right,
     Star,
+    Eye,
+    Keys,
     // The factions.
     EmblemAlliance,
     EmblemDemon,

@@ -70,7 +70,7 @@ pub(super) fn client(session: &mut OnlineSession) -> Option<OpenBevyGameClient> 
     if let Err(error) = PlayerName::new(session.player_name.trim()) {
         session.say(format!(
             "{}: {error}",
-            t("玩家名无效", "This name does not work")
+            t("玩家名无效", "This name can't be used")
         ));
         return None;
     }
@@ -80,7 +80,7 @@ pub(super) fn client(session: &mut OnlineSession) -> Option<OpenBevyGameClient> 
         Err(error) => {
             session.say(format!(
                 "{}: {error}",
-                t("服务地址无效", "Bad service address")
+                t("服务地址无效", "Invalid server address")
             ));
             None
         }
@@ -102,7 +102,7 @@ pub(super) fn create(session: &mut OnlineSession, inbox: &Inbox) {
         return;
     };
     session.phase = OnlinePhase::Connecting;
-    session.say(t("正在创建房间…", "Opening a room…"));
+    session.say(t("正在创建房间…", "Creating a room…"));
     let about = BTreeMap::from([("host".to_string(), session.player_name.trim().to_string())]);
     ask(inbox, async move {
         let room = async {
@@ -122,7 +122,7 @@ pub(super) fn join(session: &mut OnlineSession, inbox: &Inbox, code: &str) {
         return;
     };
     let Ok(code) = RoomCode::new(code.trim().to_ascii_uppercase()) else {
-        session.say(t("房间码无效", "This is not a room code"));
+        session.say(t("房间码无效", "That isn't a valid room code"));
         return;
     };
     session.phase = OnlinePhase::Connecting;
@@ -160,7 +160,7 @@ pub(super) fn hear_answers(
                 session.say(if session.rooms.is_empty() {
                     t(
                         "没有公开房间，创建一个吧",
-                        "No open rooms. Open one yourself",
+                        "No open rooms. Create one yourself",
                     )
                 } else {
                     ""
@@ -209,7 +209,10 @@ fn open(
     session.host_room = Some(HostRoom::new(session.session_key.clone()));
     session.lobby = Some(Lobby::new(session.player_name.trim().to_string()));
     session.room = Some(room.room);
-    session.say(t("把房间码告诉朋友", "Give the room code to your friends"));
+    session.say(t(
+        "把房间码告诉朋友",
+        "Share the room code with your friends",
+    ));
     Ok(())
 }
 

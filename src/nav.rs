@@ -249,8 +249,23 @@ impl NavGrid {
         best.map(|(_, cell)| cell)
     }
 
-    /// The nearest place to the wanted one where a body fits, that it can reach from `from` and
-    /// that keeps clear of `taken` ones.
+    /// Whether a body fits at a place and gets there.
+    pub(crate) fn can_reach(&self, from: Vec3, to: Vec3, radius: f32) -> bool {
+        if self.room.is_empty() {
+            return true;
+        }
+        let class = size_class(radius);
+        let region = self.region_of(class, self.cell_of(to));
+        let is_on_it = |cell: Cell| self.region_of(class, cell) != 0;
+        region != 0
+            && self.room_at(to.xz()) >= radius
+            && self
+                .nearest_cell(self.cell_of(from), 12, is_on_it)
+                .is_some_and(|here| self.region_of(class, here) == region)
+    }
+
+    /// The nearest place to the wanted one where a body fits, that it can reach from `from`, and
+    /// where it has elbow room among the `taken` ones.
     pub(crate) fn free_place(&self, from: Vec3, wanted: Plot, taken: &[Plot]) -> Vec3 {
         let place = wanted.at;
         if self.room.is_empty() {
@@ -259,9 +274,10 @@ impl NavGrid {
         let radius = wanted.body.half_width();
         let class = size_class(radius);
         let clear = |at: Vec3| {
-            taken
-                .iter()
-                .all(|other| Plot { at, ..wanted }.room_to(other) >= -0.01)
+            taken.iter().all(|other| {
+                let room = Plot { at, ..wanted }.room_to(other);
+                room >= elbow_room(&wanted.body, &other.body) - 0.01
+            })
         };
         let here = self.nearest_cell(self.cell_of(from), 12, |cell| {
             self.region_of(class, cell) != 0

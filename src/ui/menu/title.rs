@@ -162,16 +162,13 @@ fn credits() -> [(&'static str, &'static str); 9] {
             t("语音", "Voices"),
             t(
                 "由语音模型 Kokoro-82M 朗读 (Apache 2.0)",
-                "Spoken by the speech model Kokoro-82M (Apache 2.0)",
+                "Synthesized with Kokoro-82M (Apache 2.0)",
             ),
         ),
+        (t("士兵动作", "Soldier animation"), "Mesh2Motion (CC0)"),
+        (t("地面与天空", "Terrain and sky"), "Poly Haven (CC0)"),
         (
-            t("士兵动作", "Movement of the soldiers"),
-            "Mesh2Motion (CC0)",
-        ),
-        (t("地面与天空", "Ground and sky"), "Poly Haven (CC0)"),
-        (
-            t("字体", "Letters"),
+            t("字体", "Fonts"),
             "Barlow, The Barlow Project Authors (SIL OFL) · WenQuanYi Micro Hei (Apache 2.0)",
         ),
         (

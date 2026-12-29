@@ -47,6 +47,7 @@ pub(super) struct OwnBuilding {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Sighting {
     pub(super) entity: Entity,
+    team: Team,
     pub(super) def: &'static registry::EntityDef,
     pub(super) place: Vec3,
     pub(super) is_building: bool,
@@ -110,6 +111,18 @@ impl Side {
             .filter(|unit| unit.def.resource_capacity > 0)
     }
 
+    /// The nearest armed enemy in sight of a place, if it is closer than `reach`.
+    pub(super) fn danger(&self, place: Vec3, reach: f32) -> Option<Vec3> {
+        let armed = self.seen.iter().filter(|enemy| {
+            let weapon = enemy.def.weapon;
+            weapon.is_some_and(|weapon| weapon.can_attack_ground)
+        });
+        armed
+            .map(|enemy| enemy.place)
+            .filter(|enemy| xz_distance(*enemy, place) < reach)
+            .min_by(|a, b| xz_distance(*a, place).total_cmp(&xz_distance(*b, place)))
+    }
+
     /// The direction in which the nearest enemy lives.
     pub(super) fn front(&self) -> Vec3 {
         let enemy = self.enemy_starts.first().copied().unwrap_or(Vec3::ZERO);
@@ -147,6 +160,7 @@ pub(crate) struct Senses<'w, 's> {
     clock: Res<'w, MatchState>,
     map: Res<'w, SelectedSkirmishMap>,
     setup: Res<'w, MatchSetupSettings>,
+    mission: Option<Res<'w, ActiveMission>>,
     visible_player: Option<Res<'w, VisiblePlayer>>,
     active: Res<'w, ActiveTeams>,
     difficulties: Res<'w, AiDifficultySettings>,
@@ -170,6 +184,15 @@ impl Senses<'_, '_> {
     pub(super) fn teams(&self) -> Vec<Team> {
         let player = controlled_player_team(self.visible_player.as_deref());
         ai_controlled_teams(player, Some(&*self.active), Some(&*self.setup)).collect()
+    }
+
+    pub(super) fn is_in(&self, team: Team) -> bool {
+        self.clock.is_in(team)
+    }
+
+    /// Where the player has to hold out, the other side never gives up.
+    pub(super) fn may_surrender(&self) -> bool {
+        !(self.mission.as_ref()).is_some_and(|mission| mission.is_about_time())
     }
 
     pub(super) fn difficulty(&self, team: Team) -> AiDifficulty {
@@ -240,7 +263,8 @@ impl Senses<'_, '_> {
         };
         let sees = |sighting: &Sighting| {
             let point = middle_of(sighting.place, sighting.is_building);
-            looks_at(point, sighting.def.domain == registry::MoveDomain::Air)
+            (sighting.is_building && self.clock.is_exposed(sighting.team))
+                || looks_at(point, sighting.def.domain == registry::MoveDomain::Air)
         };
 
         let mut seen = Vec::new();
@@ -257,6 +281,7 @@ impl Senses<'_, '_> {
             };
             let sighting = Sighting {
                 entity,
+                team: *owner,
                 def,
                 place: transform.translation,
                 is_building: structure.is_some(),

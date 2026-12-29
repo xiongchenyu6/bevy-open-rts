@@ -33,11 +33,11 @@ impl SiteProblem {
     pub(crate) fn text(self) -> &'static str {
         match self {
             Self::OutsideMap => t("超出地图边界", "Outside the map"),
-            Self::MissingTech => t("缺少前置建筑", "Another building is needed first"),
+            Self::MissingTech => t("缺少前置建筑", "Requires another building first"),
             Self::NoResources => t("资源不足", "Not enough resources"),
-            Self::TooFarFromBase => t("离基地太远", "Too far from the base"),
+            Self::TooFarFromBase => t("离基地太远", "Too far from your base"),
             Self::Occupied => t("位置已被占用", "Something is in the way"),
-            Self::GateBlocked => t("会堵住大门", "It would block a gate"),
+            Self::GateBlocked => t("会堵住大门", "Would block an exit"),
             Self::UnevenGround => t("地面不平整", "The ground is not level"),
         }
     }

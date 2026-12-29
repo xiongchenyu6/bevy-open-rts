@@ -172,8 +172,9 @@ fn frame_the_battle(
         };
         speeches.wish(line, now);
     }
-    if before.replace(battle.phase) != Some(battle.phase) {
-        match battle.phase {
+    let outcome = battle.outcome();
+    if before.replace(outcome) != Some(outcome) {
+        match outcome {
             MatchPhase::HumanVictory => speeches.wish(Line::Victory, now),
             MatchPhase::HumanDefeat => speeches.wish(Line::Defeat, now),
             _ => {}

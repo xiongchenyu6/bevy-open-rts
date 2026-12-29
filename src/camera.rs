@@ -11,7 +11,7 @@ pub(crate) const CAMERA_FOV: f32 = 0.49;
 /// Metres from the camera to the ground it looks at.
 pub(crate) const CAMERA_MIN_DISTANCE: f32 = 18.0;
 pub(crate) const CAMERA_DEFAULT_DISTANCE: f32 = 34.0;
-pub(crate) const CAMERA_MAX_DISTANCE: f32 = 48.0;
+pub(crate) const CAMERA_MAX_DISTANCE: f32 = 62.0;
 
 /// Radians away from looking straight down; the player's choice in the options.
 pub(crate) const CAMERA_DEFAULT_TILT: f32 = 0.60;

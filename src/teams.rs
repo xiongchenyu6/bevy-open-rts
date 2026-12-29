@@ -1,5 +1,7 @@
 //! Who plays: teams, their factions and colours, and who is whose friend.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::*;
 
 pub(crate) const MAX_SKIRMISH_LOBBY_SLOTS: usize = 8;
@@ -16,6 +18,32 @@ pub(crate) const PLAYER_COLOR_PALETTE: [[f32; 3]; 10] = [
     [0.90, 0.92, 0.95], // white
     [0.60, 0.92, 0.10], // lime
 ];
+
+/// The same slots for people who cannot tell red from green: neighbours differ in brightness or
+/// between blue and yellow.
+const CLEAR_COLOR_PALETTE: [[f32; 3]; 10] = [
+    [0.02, 0.32, 0.92], // blue
+    [1.00, 0.56, 0.02], // orange
+    [1.00, 0.95, 0.42], // pale yellow
+    [0.02, 0.24, 0.22], // dark teal
+    [0.86, 0.66, 1.00], // lilac
+    [0.42, 0.12, 0.02], // brown
+    [0.42, 0.80, 1.00], // sky blue
+    [0.62, 0.44, 0.40], // clay
+    [0.96, 0.97, 1.00], // white
+    [0.30, 0.32, 0.36], // slate
+];
+
+/// Follows the option, like the language.
+static CLEAR_COLORS: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_clear_colors(is_on: bool) {
+    CLEAR_COLORS.store(is_on, Ordering::Relaxed);
+}
+
+pub(crate) fn has_clear_colors() -> bool {
+    CLEAR_COLORS.load(Ordering::Relaxed)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum SkirmishFaction {
@@ -283,7 +311,12 @@ pub(crate) fn player_color_with_alpha(slot: usize, alpha: f32) -> Color {
 }
 
 pub(crate) fn player_color_rgb(slot: usize) -> [f32; 3] {
-    PLAYER_COLOR_PALETTE[slot % PLAYER_COLOR_PALETTE.len()]
+    let palette = if has_clear_colors() {
+        CLEAR_COLOR_PALETTE
+    } else {
+        PLAYER_COLOR_PALETTE
+    };
+    palette[slot % palette.len()]
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]

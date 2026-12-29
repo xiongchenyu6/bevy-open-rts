@@ -86,7 +86,7 @@ impl Effects {
                 self.shake = (self.shake + 0.05).min(1.0);
             }
             Power::StrategicMissile => {
-                self.scorch(field, place, radius * 1.1, 0.95);
+                self.scorch(field, place, radius * 1.1, 0.95, FOR_EVER);
                 self.wave(place, place.y, radius * 2.4, Vec3::new(1.0, 0.75, 0.5), 0.9);
                 self.fireball(place + Vec3::Y * 0.6, place.y, 6.5, 0.0);
                 for i in 0..14 {

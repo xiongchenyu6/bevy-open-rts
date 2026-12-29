@@ -70,8 +70,6 @@ pub(super) enum Chosen {
     Many(Vec<Kind>),
 }
 
-type RegionItem<'a, M> = (Entity, &'a Region, Option<&'a Shown<M>>);
-
 fn model_of(id: &str, faction: Option<SkirmishFaction>) -> &'static str {
     registry::appearance(id, faction).map_or("", |look| look.model)
 }
@@ -342,7 +340,7 @@ impl Job {
             .fact(Glyph::Clock, format!("{}s", self.seconds), ink::TEXT)
             .text(t(
                 "点击取消并返还费用。",
-                "Click to cancel it. You get the price back.",
+                "Click to cancel for a full refund.",
             ));
         let act = HudAct::Cancel(self.producer, self.index);
         let mut cell = Cell::new(act, Face::Model(self.model), hint);
@@ -364,7 +362,7 @@ fn draw_kinds(parent: &mut ChildSpawnerCommands, kinds: &[Kind], is_phone: bool)
             for kind in kinds.iter().take(most) {
                 let hint = Hint::new(kind.name.clone())
                     .fact(Glyph::Health, format!("{}%", kind.health), ink::TEXT)
-                    .text(t("只选择这一类。", "Select only this kind."));
+                    .text(t("只选择这一类。", "Select only this type."));
                 panel.spawn(column(3.0)).with_children(|stack| {
                     let mut cell =
                         Cell::new(HudAct::OnlyKind(kind.id), Face::Model(kind.model), hint);
@@ -427,7 +425,7 @@ pub(super) fn show_groups(
             let title = format!("{} {}", t("编队", "Group"), group.slot + 1);
             let hint = Hint::new(title).key(KEYS[group.slot]).text(t(
                 "双击查看。Ctrl+数字重新编队,Shift+数字加入。",
-                "Twice shows where it is. Ctrl and the number set it, Shift adds to it.",
+                "Press twice to jump to it. Ctrl+number assigns the group, Shift+number adds to it.",
             ));
             let mut cell = Cell::new(HudAct::Group(group.slot), Face::Model(group.model), hint);
             cell.is_lit = group.is_chosen;

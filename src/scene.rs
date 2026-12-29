@@ -137,8 +137,8 @@ fn raise_sun(mut commands: Commands, field: Res<TerrainField>) {
         CascadeShadowConfigBuilder {
             num_cascades: 2,
             minimum_distance: 10.0,
-            maximum_distance: 80.0,
-            first_cascade_far_bound: 42.0,
+            maximum_distance: 100.0,
+            first_cascade_far_bound: 44.0,
             overlap_proportion: 0.15,
         }
         .build(),

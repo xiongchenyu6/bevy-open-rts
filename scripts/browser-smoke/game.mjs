@@ -48,7 +48,7 @@ const SCREENS = {
       Online: [270, 420],
       Start: [1186, 64],
       Ready: [1186, 64],
-      "Open a room": [142, 640],
+      "Create room": [142, 640],
       Join: [1050, 640],
     },
   },

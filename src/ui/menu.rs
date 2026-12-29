@@ -40,11 +40,14 @@ pub(crate) enum MenuAct {
     Code(char),
     Uncode,
     Set(Setting, f32),
+    /// The options show the list of keys, or the settings.
+    Keys(bool),
     // In a battle.
     Resume,
     Save(SaveRequest),
     Options(bool),
     Restart,
+    Surrender,
     /// Out of the battle: to the menu, or to the room of an online match.
     Leave,
     /// Closes the results and looks at the battlefield.
@@ -67,6 +70,8 @@ pub(crate) struct MenuMemory {
     code: String,
     /// The options are open over a battle.
     shows_options: bool,
+    /// They show the list of keys.
+    shows_keys: bool,
     /// The player has closed the results.
     looks_around: bool,
     has_save: bool,
@@ -79,6 +84,7 @@ impl Default for MenuMemory {
             mission: 0,
             code: String::new(),
             shows_options: false,
+            shows_keys: false,
             looks_around: false,
             has_save: false,
         }
@@ -358,15 +364,25 @@ impl<'a> Bar<'a> {
     }
 }
 
+/// One of several values.
+struct Value {
+    text: String,
+    act: MenuAct,
+    is_chosen: bool,
+    /// What it means, if that is not clear.
+    hint: Option<Hint>,
+}
+
 /// Several values of which one is chosen.
 fn choice(
     parent: &mut ChildSpawnerCommands,
     height: f32,
-    values: impl IntoIterator<Item = (String, MenuAct, bool)>,
+    values: impl IntoIterator<Item = Value>,
     is_on: bool,
 ) {
     parent.spawn(row(3.0)).with_children(|line| {
-        for (text, act, is_chosen) in values {
+        for value in values {
+            let is_chosen = value.is_chosen;
             let node = Node {
                 height: px(height),
                 padding: UiRect::axes(px(height * 0.36), px(0)),
@@ -377,10 +393,12 @@ fn choice(
                 .lit(is_chosen)
                 .off(!is_on && !is_chosen);
             let ink = if is_chosen { ink::GOLD } else { ink::TEXT };
-            line.spawn((node, plate, Control::new(act).on(is_on)))
-                .with_children(|cell| {
-                    cell.spawn(words(text, Letters::Strong((height * 0.50).round()), ink));
-                });
+            let mut control = Control::new(value.act).on(is_on);
+            control.hint = value.hint;
+            line.spawn((node, plate, control)).with_children(|cell| {
+                let letters = Letters::Strong((height * 0.50).round());
+                cell.spawn(words(value.text, letters, ink));
+            });
         }
     });
 }
@@ -401,7 +419,7 @@ fn section(
         ..node
     };
     parent
-        .spawn((node, Plate::new(PlateKind::Page)))
+        .spawn((node, Plate::new(PlateKind::Page), TipsOutside))
         .with_children(|section| {
             if !title.is_empty() {
                 section.spawn(words(title, Letters::Title(paper.text * 1.15), ink::GOLD));
@@ -424,6 +442,7 @@ fn serve_menu(
     mut next: ResMut<NextState<AppScreen>>,
     mut asked: MessageWriter<OnlineRequest>,
     mut saves: MessageWriter<SaveRequest>,
+    mut told: MessageWriter<TeamCommand>,
     mut exit: MessageWriter<AppExit>,
 ) {
     for Chosen { act, is_other, .. } in chosen.read() {
@@ -482,6 +501,7 @@ fn serve_menu(
                 memory.code.pop();
             }
             MenuAct::Set(setting, share) => setting.set(&mut preferences, share),
+            MenuAct::Keys(shows) => memory.shows_keys = shows,
             MenuAct::Resume => match_menu.visible = false,
             MenuAct::Save(request) => {
                 saves.write(request);
@@ -489,6 +509,13 @@ fn serve_menu(
             }
             MenuAct::Options(is_open) => memory.shows_options = is_open,
             MenuAct::Restart => next.set(AppScreen::RestartingMatch),
+            MenuAct::Surrender => {
+                match_menu.visible = false;
+                told.write(TeamCommand {
+                    team: settings.visible_player.team,
+                    command: PlayerCommand::Surrender,
+                });
+            }
             MenuAct::Leave if is_online_match(Some(&session)) => lifecycle.leave = true,
             MenuAct::Leave => next.set(if mission.0.is_some() {
                 AppScreen::CampaignMenu

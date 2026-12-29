@@ -2,7 +2,7 @@
 
 use crate::*;
 
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 const STORE: &str = "preferences";
 
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -23,6 +23,8 @@ pub(crate) struct Preferences {
     pub(crate) camera_edge_pan: bool,
     /// Explosions shake the view.
     pub(crate) screen_shake: bool,
+    /// Colours for people who cannot tell red from green.
+    pub(crate) clear_colors: bool,
     /// Size of the interface, 1 is normal.
     pub(crate) interface_scale: f32,
     /// The next battle explains the first steps.
@@ -45,6 +47,7 @@ impl Default for Preferences {
             camera_pan_speed: CAMERA_DEFAULT_PAN_SPEED,
             camera_edge_pan: true,
             screen_shake: true,
+            clear_colors: false,
             interface_scale: 1.0,
             first_steps: true,
         }
@@ -96,6 +99,7 @@ pub(crate) fn apply_preferences(
         return;
     }
     set_current_language(preferences.language);
+    set_clear_colors(preferences.clear_colors);
     if let Ok(mut window) = windows.single_mut()
         && (window.mode != WindowMode::Windowed) != preferences.fullscreen
     {
@@ -137,7 +141,9 @@ mod tests {
     #[test]
     fn options_of_another_version_or_out_of_range_are_refused() {
         let text = encode(&Preferences::default()).unwrap();
-        assert!(decode(&text.replacen("(3,", "(1,", 1)).is_err());
+        let old = text.replacen(&format!("({VERSION},"), "(1,", 1);
+        assert_ne!(old, text);
+        assert!(decode(&old).is_err());
         let loud = Preferences {
             voice_volume: 2.0,
             ..default()

@@ -79,12 +79,25 @@ impl Footprint {
         (self.half_length() - self.half_width()).max(0.0)
     }
 
+    pub(crate) fn is_person(&self) -> bool {
+        self.half_width() < 0.5
+    }
+
     pub(crate) fn plot(self, place: &Transform) -> Plot {
         Plot {
             at: place.translation,
             ahead: heading_of(place.rotation),
             body: self,
         }
+    }
+}
+
+/// The room that two bodies leave between them when they come to rest.
+pub(crate) fn elbow_room(a: &Footprint, b: &Footprint) -> f32 {
+    match (a.is_person(), b.is_person()) {
+        (true, true) => 0.4,
+        (false, false) => 0.95,
+        _ => 0.35,
     }
 }
 
@@ -184,6 +197,28 @@ impl Plot {
         self.ahead.perp() * way.x + self.ahead * way.y
     }
 
+    /// Where a straight line from one place to another gets into the outline, as a share of its
+    /// length.
+    pub(crate) fn entry(&self, from: Vec3, to: Vec3) -> Option<f32> {
+        // Round corners: a box that is a little smaller comes close enough.
+        let half = self.body.core + self.body.round * 0.85;
+        let start = self.seen_from(from.xz());
+        let way = self.seen_from(to.xz()) - start;
+        let (mut enters, mut leaves) = (0.0_f32, 1.0_f32);
+        for (start, way, half) in [(start.x, way.x, half.x), (start.y, way.y, half.y)] {
+            if way.abs() < 1e-6 {
+                if start.abs() > half {
+                    return None;
+                }
+                continue;
+            }
+            let (one, other) = ((-half - start) / way, (half - start) / way);
+            enters = enters.max(one.min(other));
+            leaves = leaves.min(one.max(other));
+        }
+        (enters <= leaves).then_some(enters)
+    }
+
     /// The smallest gap to a straight way.
     pub(crate) fn gap_to_way(&self, from: Vec3, to: Vec3) -> f32 {
         let steps = (xz_distance(from, to) / 0.3).ceil().max(1.0);
@@ -210,6 +245,15 @@ mod tests {
     }
 
     #[test]
+    fn everybody_has_a_width_and_a_length() {
+        for def in registry::ENTITY_DEFS {
+            let body = Footprint::of(def);
+            let size = body.half_width().min(body.half_length());
+            assert!(size > 0.3, "{} is {size} m thin", def.id);
+        }
+    }
+
+    #[test]
     fn a_vehicle_reaches_further_ahead_than_aside() {
         let tank = body("Tank");
         assert!(tank.half_length() > tank.half_width() + 0.2);
@@ -232,6 +276,18 @@ mod tests {
             "the corner points to the side"
         );
         assert!(turned.gap(at(half * 0.8, half * 0.8)) > 0.0);
+    }
+
+    #[test]
+    fn a_line_enters_a_body_at_its_side_or_passes_it() {
+        let tank = body("Tank");
+        let outline = tank.plot(&turned(5.0, 0.0, Vec2::NEG_Y));
+        let share = outline.entry(at(0.0, 0.0), at(10.0, 0.0)).unwrap();
+        assert!((share * 10.0 - (5.0 - tank.half_width())).abs() < 0.1);
+        let beside = tank.half_length() + 0.05;
+        assert_eq!(outline.entry(at(0.0, beside), at(10.0, beside)), None);
+        assert_eq!(outline.entry(at(0.0, 0.0), at(3.5, 0.0)), None, "too short");
+        assert_eq!(outline.entry(at(0.0, 4.0), at(10.0, 1.8)), None);
     }
 
     #[test]

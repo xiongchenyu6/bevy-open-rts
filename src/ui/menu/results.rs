@@ -11,7 +11,7 @@ struct Line {
     name: String,
     colour: Color,
     faction: SkirmishFaction,
-    is_alive: bool,
+    is_in: bool,
     tally: Tally,
 }
 
@@ -94,7 +94,7 @@ fn lines(state: &MatchState, settings: &MatchSetupSettings) -> Vec<Line> {
                 name,
                 colour: player_color(settings.player_color_slots.get(index).copied().unwrap_or(0)),
                 faction: settings.player_faction(team),
-                is_alive: state.alive.get(index).copied().unwrap_or(false),
+                is_in: state.is_in(team),
                 tally: state.tallies.get(index).copied().unwrap_or_default(),
             }
         })
@@ -208,7 +208,7 @@ impl Results {
                         who.spawn((mark, BackgroundColor(line.colour)));
                         let light = accent(Some(line.faction));
                         who.spawn(glyph_of(setup::emblem(line.faction), height * 0.62, light));
-                        let ink = if line.is_alive { ink::TEXT } else { ink::MUTED };
+                        let ink = if line.is_in { ink::TEXT } else { ink::MUTED };
                         who.spawn(words(&line.name, Letters::Strong(height * 0.50), ink));
                     });
                     for (.., read) in columns {
@@ -242,7 +242,7 @@ impl Results {
         button(Bar::new(
             MenuAct::LookAround,
             Glyph::Camera,
-            t("查看战场", "Look around"),
+            t("查看战场", "View battlefield"),
         ));
         button(Bar::new(MenuAct::Leave, Glyph::Quit, t("离开", "Leave")));
     }

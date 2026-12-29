@@ -354,8 +354,10 @@ fn fragment(in: Seen) -> @location(0) vec4<f32> {
 
     let damage = figure.state.y;
     let burnt = figure.fate.x;
-    let sooty = max(smoothstep(0.80 - 0.50 * damage, 0.95 - 0.45 * damage, rough_noise) * smoothstep(0.05, 0.4, damage), min(burnt, 1.0));
-    let char = mix(vec3(0.016, 0.014, 0.013), vec3(0.085, 0.042, 0.022), smoothstep(0.45, 0.8, rough_noise));
+    // The living get patches of soot and keep the colour of their owner. Only wrecks are black all over.
+    let patchy = smoothstep(0.80 - 0.30 * damage, 0.96 - 0.28 * damage, rough_noise) * smoothstep(0.05, 0.5, damage);
+    let sooty = max(0.62 * patchy * (1.0 - 0.85 * paint.a), min(burnt, 1.0));
+    let char = mix(vec3(0.018, 0.017, 0.016), vec3(0.092, 0.083, 0.075), smoothstep(0.42, 0.85, rough_noise));
     colour = mix(colour, char + colour * 0.10, 0.90 * sooty);
     roughness = mix(roughness, 0.92, sooty);
     metal *= 1.0 - 0.8 * sooty;

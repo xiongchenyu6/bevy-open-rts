@@ -565,7 +565,7 @@ pub(super) fn land(
                 let is_low = at.y - ground < 1.2;
                 effects.explosion(&field, at, size, is_low && hit.on == Surface::Ground);
                 if hit.on != Surface::Ground && is_low {
-                    effects.scorch(&field, at, size * 0.6, 0.35);
+                    effects.scorch(&field, at, size * 0.6, 0.35, SCORCH_SECONDS);
                     effects.chips(at, ground, 4, 4.5, 0.05, Vec3::splat(0.12));
                 }
             }
@@ -583,7 +583,7 @@ pub(super) fn land(
                         .over(ground),
                 );
                 if effects.dice.chance(0.2) {
-                    effects.scorch(&field, place, 0.55, 0.4);
+                    effects.scorch(&field, place, 0.55, 0.4, SCORCH_SECONDS);
                 }
             }
             WeaponKind::Beam | WeaponKind::Arc | WeaponKind::Bolt => {
@@ -597,7 +597,7 @@ pub(super) fn land(
                 effects.puff(at, Vec3::Y * 0.8, vec2(0.12, 0.42), 0.8, SMOKE * 0.6, 0.4);
                 effects.flash(at, energy, 0.6, 0.2);
                 if hit.on == Surface::Ground {
-                    effects.scorch(&field, at, 0.4, 0.5);
+                    effects.scorch(&field, at, 0.4, 0.5, SCORCH_SECONDS);
                 }
             }
             WeaponKind::Drill => {}

@@ -46,7 +46,7 @@ try {
     return game;
   })));
   const [host, guest] = games;
-  result.room = (await host.goes("Open a room", (marks) => marks.room)).room;
+  result.room = (await host.goes("Create room", (marks) => marks.room)).room;
   await guest.page.keyboard.type(result.room, { delay: 200 });
   await guest.goes("Join", (marks) => marks.room === result.room);
   await guest.goes("Ready", (marks) => marks.ready === "2/2");

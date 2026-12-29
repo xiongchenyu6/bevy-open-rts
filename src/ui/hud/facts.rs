@@ -18,8 +18,6 @@ pub(super) struct Stores {
     text: f32,
 }
 
-type RegionItem<'a, M> = (Entity, &'a Region, Option<&'a Shown<M>>);
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn show_stores(
     mut commands: Commands,
@@ -69,7 +67,7 @@ pub(super) fn show_stores(
             };
             let hint = Hint::new(t("矿石", "Ore")).text(t(
                 "建造一切都需要矿石。工程车从矿脉运回精炼厂或指挥中心。",
-                "Pays for everything. Workers bring it from the fields to a refinery or the command center.",
+                "Pays for everything. Workers haul it to a refinery or the command center.",
             ));
             fact(Glyph::Ore, stores.ore.to_string(), ink::GOLD, ink::TEXT, hint);
             let hint = Hint::new(t("水晶", "Crystal")).text(t(
@@ -79,7 +77,7 @@ pub(super) fn show_stores(
             fact(Glyph::Crystal, stores.crystal.to_string(), ink::CRYSTAL, ink::TEXT, hint);
             let mut hint = Hint::new(t("电力", "Power")).text(t(
                 "已用 / 可用。电力不足时生产变慢,雷达与重型炮塔停止工作。",
-                "Used / available. With too little of it production slows down, and radar and heavy guns stop.",
+                "Used / available. When it runs short, production slows, and radar and heavy guns shut down.",
             ));
             if stores.is_low {
                 hint.problem = Some(t("电力不足:建造发电站", "Low power: build a reactor").into());
@@ -87,38 +85,69 @@ pub(super) fn show_stores(
             let colour = if stores.is_low { ink::BAD } else { ink::TEXT };
             let tint = if stores.is_low { ink::BAD } else { ink::POWER };
             fact(Glyph::Energy, format!("{}/{}", stores.used, stores.capacity), tint, colour, hint);
-            let hint = Hint::new(t("部队", "Army")).text(t("作战单位的数量。", "Your fighting units."));
+            let hint = Hint::new(t("部队", "Army")).text(t("作战单位的数量。", "Your combat units."));
             fact(Glyph::Army, stores.army.to_string(), ink::MUTED, ink::TEXT, hint);
-            let hint = Hint::new(t("时间", "Time")).text(t("战斗已进行的时间。", "How long the battle has lasted."));
+            let hint = Hint::new(t("时间", "Time")).text(t("战斗已进行的时间。", "Time elapsed in this battle."));
             fact(Glyph::Clock, clock_text(stores.clock as f32), ink::MUTED, ink::TEXT, hint);
         });
     });
 }
 
-/// One goal of the mission.
+/// What is to be done.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Goal {
-    text: String,
-    /// Time that is left, for a goal that is about time.
-    left: Option<u32>,
+    text: &'static str,
+    /// Time that is left, or buildings.
+    number: Option<String>,
+    hint: &'static str,
 }
 
+/// The goal of a mission. In a skirmish the last buildings of an enemy whose command center has
+/// fallen.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn show_goals(
     mut commands: Commands,
     mission: Res<ActiveMission>,
+    settings: Res<MatchSetupSettings>,
     state: Res<MatchState>,
+    visible: Res<VisiblePlayer>,
+    relations: Res<TeamRelations>,
+    buildings: Query<(&Team, &Structure)>,
     regions: Query<RegionItem<Option<Goal>>>,
 ) {
     let Some((place, _, shown)) = regions.iter().find(|item| *item.1 == Region::Goals) else {
         return;
     };
-    let goal = mission.def().map(|mission| Goal {
-        text: mission.objective().to_string(),
-        left: match mission.victory {
-            MissionVictory::SurviveFor(seconds) => Some((seconds - state.clock).max(0.0) as u32),
-            _ => None,
-        },
-    });
+    let is_open = |team: Team| relations.are_enemies(visible.team, team) && state.is_exposed(team);
+    let left = buildings
+        .iter()
+        .filter(|(team, building)| is_open(**team) && is_base_building(building.id))
+        .count();
+    let rule = settings.victory_condition;
+    let goal = match mission.def() {
+        Some(mission) => {
+            let time = mission_survive_remaining(mission, &state);
+            Some(Goal {
+                text: mission.objective(),
+                number: time
+                    .map(clock_text)
+                    .or((left > 0).then(|| left.to_string())),
+                hint: if time.is_some() {
+                    t(
+                        "在时间结束前不要失去所有建筑。",
+                        "Keep at least one building standing until time runs out.",
+                    )
+                } else {
+                    rule.explanation()
+                },
+            })
+        }
+        None => (left > 0).then(|| Goal {
+            text: rule.goal(),
+            number: Some(left.to_string()),
+            hint: rule.explanation(),
+        }),
+    };
     redraw(&mut commands, place, shown, goal, |parent, goal| {
         let Some(goal) = goal else {
             return;
@@ -127,18 +156,22 @@ pub(super) fn show_goals(
             padding: UiRect::axes(px(10), px(6)),
             ..row(8.0)
         };
+        let hint = Hint::new(goal.text).text(goal.hint);
         parent
-            .spawn((strip, Plate::new(PlateKind::Panel)))
+            .spawn((
+                strip,
+                Plate::new(PlateKind::Panel),
+                Control::new(Act::Nothing).hint(hint),
+            ))
             .with_children(|strip| {
                 strip.spawn(glyph_of(Glyph::Objective, 22.0, ink::GOLD));
                 let text = Node {
                     flex_shrink: 1.0,
                     ..default()
                 };
-                strip.spawn((text, words(&goal.text, Letters::Plain(15.0), ink::TEXT)));
-                if let Some(left) = goal.left {
-                    let left = clock_text(left as f32);
-                    strip.spawn(words(left, Letters::Strong(20.0), ink::GOLD));
+                strip.spawn((text, words(goal.text, Letters::Plain(15.0), ink::TEXT)));
+                if let Some(number) = &goal.number {
+                    strip.spawn(words(number, Letters::Strong(20.0), ink::GOLD));
                 }
             });
     });
@@ -197,8 +230,7 @@ pub(super) fn show_alerts(
             let act = line
                 .place
                 .map_or(Act::Nothing, |place| HudAct::Look(place).into());
-            let hint = Hint::new(line.text.clone())
-                .text(t("点击查看地点。", "Click to look at the place."));
+            let hint = Hint::new(line.text.clone()).text(t("点击查看地点。", "Click to go there."));
             let mut strip = parent.spawn((
                 strip,
                 BackgroundColor(Color::srgba(0.02, 0.03, 0.04, 0.55 * faint)),
@@ -260,7 +292,7 @@ pub(super) fn show_buttons(
         if controls.has_workers {
             let hint = Hint::new(t("选择工程车", "Select a worker"))
                 .key("F1")
-                .text(t("空闲的优先。", "Those without work come first."));
+                .text(t("空闲的优先。", "Idle workers come first."));
             let mut cell = Cell::new(HudAct::IdleWorker, Face::Sign(Glyph::IdleWorker), hint);
             cell.count = controls.idle_workers;
             cell.is_lit = controls.idle_workers > 0;
@@ -271,7 +303,7 @@ pub(super) fn show_buttons(
                 .key("F2")
                 .text(t(
                     "右键只选择屏幕上的部队。",
-                    "With the right button only those on the screen.",
+                    "Right-click to select only those on screen.",
                 ));
             Cell::new(HudAct::Army, Face::Sign(Glyph::SelectArmy), hint).draw(
                 parent,
@@ -282,7 +314,7 @@ pub(super) fn show_buttons(
         if !controls.is_online {
             let hint = Hint::new(t("暂停", "Pause")).key("F10").text(t(
                 "暂停时仍可下达命令。",
-                "The battle stands still, but you can give orders.",
+                "Freezes the battle. You can still give orders.",
             ));
             let glyph = if controls.is_paused {
                 Glyph::Play
@@ -294,7 +326,10 @@ pub(super) fn show_buttons(
             cell.draw(parent, controls.size, None);
             let hint = Hint::new(t("游戏速度", "Speed"))
                 .fact(Glyph::Faster, controls.speed.label(), ink::GOLD)
-                .text(t("右键减慢。", "The right button slows it down."));
+                .text(t(
+                    "右键减慢。",
+                    "Click to speed up, right-click to slow down.",
+                ));
             let mut cell = Cell::new(HudAct::Speed, Face::Sign(Glyph::Faster), hint);
             let scale = controls.speed.scale();
             cell.is_lit = scale > 1.0;

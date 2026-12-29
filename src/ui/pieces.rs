@@ -166,21 +166,34 @@ pub(crate) struct MapPlan(pub(crate) Id);
 /// Pixels along a side of these pictures.
 const PLAN_PX: usize = 384;
 
-/// Draws the maps that are to be seen, one in a frame: each takes a moment.
+/// Seconds between two maps that are drawn ahead.
+const AHEAD_SECONDS: f32 = 0.35;
+
+/// Draws the maps, one in a frame: each takes a moment. Those that are to be seen come first, the
+/// others while the player still reads the menu.
 fn draw_plans(
     mut commands: Commands,
+    time: Res<Time<Real>>,
+    screen: Res<State<AppScreen>>,
     mut images: ResMut<Assets<Image>>,
     mut plans: Local<HashMap<Id, Handle<Image>>>,
+    mut last: Local<f32>,
     places: Query<(Entity, &MapPlan, &ComputedNode), Without<ImageNode>>,
 ) {
+    let is_missing = |id: Id| !plans.contains_key(id);
     // The largest first.
-    let next = places
+    let shown = places
         .iter()
-        .filter(|(_, plan, _)| !plans.contains_key(plan.0))
-        .max_by(|a, b| a.2.size.x.total_cmp(&b.2.size.x));
-    if let Some(map) = next.and_then(|(_, plan, _)| skirmish_map(plan.0)) {
+        .filter(|(_, plan, _)| is_missing(plan.0))
+        .max_by(|a, b| a.2.size.x.total_cmp(&b.2.size.x))
+        .and_then(|(_, plan, _)| skirmish_map(plan.0));
+    let now = time.elapsed_secs();
+    let has_time = *screen.get() != AppScreen::InMatch && now - *last > AHEAD_SECONDS;
+    let ahead = SKIRMISH_MAPS.iter().find(|map| is_missing(map.id));
+    if let Some(map) = shown.or(ahead.filter(|_| has_time)) {
         let picture = terrain::overview_image(&TerrainField::of(map), PLAN_PX);
         plans.insert(map.id, images.add(picture));
+        *last = now;
     }
     for (place, plan, _) in &places {
         if let Some(picture) = plans.get(plan.0) {

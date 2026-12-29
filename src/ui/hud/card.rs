@@ -168,8 +168,8 @@ pub(super) fn deal(
                 Glyph::AttackMove,
                 t("攻击移动", "Attack-move"),
                 t(
-                    "前往目标地点,途中攻击遇到的敌人。",
-                    "Go to a place and fight everything on the way.",
+                    "一起前往目标地点,途中攻击遇到的敌人。",
+                    "March together to a location and attack everything on the way.",
                 ),
                 mode.attack_move,
             );
@@ -180,7 +180,7 @@ pub(super) fn deal(
                 t("巡逻", "Patrol"),
                 t(
                     "在两点之间来回巡逻。",
-                    "Go back and forth between two places.",
+                    "Move back and forth between two points.",
                 ),
                 mode.patrol,
             );
@@ -190,7 +190,7 @@ pub(super) fn deal(
             HudAct::Stop,
             Glyph::Stop,
             t("停止", "Stop"),
-            t("取消所有命令。", "Give up all orders."),
+            t("取消所有命令。", "Cancel all orders."),
             false,
         );
         put(
@@ -200,7 +200,7 @@ pub(super) fn deal(
             t("坚守", "Hold position"),
             t(
                 "原地作战,不追击敌人。",
-                "Fight from this place and do not chase anybody.",
+                "Hold this position and don't chase enemies.",
             ),
             hold,
         );
@@ -209,10 +209,7 @@ pub(super) fn deal(
             HudAct::Scatter,
             Glyph::Scatter,
             t("散开", "Scatter"),
-            t(
-                "分散躲避范围攻击。",
-                "Spread out, for example under artillery fire.",
-            ),
+            t("分散躲避范围攻击。", "Spread out to limit area damage."),
             false,
         );
         if builds {
@@ -264,26 +261,26 @@ pub(super) fn deal(
         if !products.is_empty() {
             let hint = Hint::new(t("集结点", "Rally point")).text(t(
                 "新单位会前往这里。右键点击地面也可以设置。",
-                "New units go there. A right click on the ground sets it too.",
+                "New units gather there. You can also right-click the ground to set it.",
             ));
             let mut cell = Cell::new(HudAct::Rally, Face::Sign(Glyph::Rally), hint);
             cell.is_lit = mode.rally_point;
             card.cells[8] = Some(cell);
         }
         let hint = Hint::new(t("修理", "Repair"))
-            .text(t("花费矿石修复建筑。", "Mends the building for ore."));
+            .text(t("花费矿石修复建筑。", "Repairs the building for ore."));
         let mut cell = Cell::new(HudAct::Repair, Face::Sign(Glyph::Repair), hint);
         cell.is_lit = houses.iter().any(|(.., repair)| repair.is_some());
         card.cells[9] = Some(cell);
     }
     let is_site = ready.is_empty();
     let hint = if is_site {
-        Hint::new(t("放弃建造", "Give up the site"))
-            .text(t("返还全部费用。", "You get back what you paid."))
+        Hint::new(t("放弃建造", "Cancel construction"))
+            .text(t("返还全部费用。", "Refunds everything you paid."))
     } else {
         Hint::new(t("出售", "Sell")).text(t(
             "拆除建筑并返还一半费用。",
-            "Takes the building down for half of its price.",
+            "Demolishes the building for half its price.",
         ))
     };
     let glyph = if is_site { Glyph::Cancel } else { Glyph::Sell };
@@ -294,13 +291,19 @@ fn open_page(page: Page) -> Cell {
     let (glyph, title, text) = match page {
         Page::Defences => (
             Glyph::Defences,
-            t("防御", "Defences"),
-            t("炮塔与防御工事。", "Towers and guns that guard your base."),
+            t("防御", "Defenses"),
+            t(
+                "炮塔与防御工事。",
+                "Towers and guns that protect your base.",
+            ),
         ),
         _ => (
             Glyph::Build,
             t("建造", "Build"),
-            t("工程车会前往建造。", "A worker drives there and builds it."),
+            t(
+                "工程车会前往建造。",
+                "A worker will drive there and build it.",
+            ),
         ),
     };
     Cell::new(
@@ -411,8 +414,6 @@ pub(super) fn press_keys(
         }
     }
 }
-
-type RegionItem<'a, M> = (Entity, &'a Region, Option<&'a Shown<M>>);
 
 pub(super) fn show(
     mut commands: Commands,
@@ -566,19 +567,22 @@ pub(super) fn show_mode(
             None => choose(Glyph::Build, t("可以建造", "You can build here")),
         })
     } else if let Some(power) = mode.support_power {
-        Some(choose(
-            sign_of(power),
-            t("选择目标地点", "Choose the target"),
-        ))
+        Some(choose(sign_of(power), t("选择目标地点", "Choose a target")))
     } else if mode.attack_move {
         Some(choose(
             Glyph::AttackMove,
-            t("攻击移动到哪里?", "Attack-move where?"),
+            t("攻击移动到哪里?", "Choose where to attack-move"),
         ))
     } else if mode.patrol {
-        Some(choose(Glyph::Patrol, t("巡逻到哪里?", "Patrol to where?")))
+        Some(choose(
+            Glyph::Patrol,
+            t("巡逻到哪里?", "Choose where to patrol"),
+        ))
     } else if mode.rally_point {
-        Some(choose(Glyph::Rally, t("集结到哪里?", "Rally where?")))
+        Some(choose(
+            Glyph::Rally,
+            t("集结到哪里?", "Choose a rally point"),
+        ))
     } else {
         None
     };

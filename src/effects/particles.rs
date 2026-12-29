@@ -18,6 +18,9 @@ pub(super) enum Speck {
     Dome,
 }
 
+/// The fire of a film goes out in this share of its life. The rest is smoke.
+const FIRE_SHARE: f32 = 0.42;
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Particle {
     speck: Speck,
@@ -157,6 +160,7 @@ impl Particle {
             1.0
         };
         let colour = self.colour.extend(self.opacity * rise * fall);
+        let burning = self.heat * (1.0 - t / FIRE_SHARE).max(0.0);
         let flat = |paint: Paint, measure: f32| {
             let (right, up) = sprites.facing(Vec2::splat(half), self.turn);
             Quad::new(paint, self.at, right, up, colour)
@@ -166,7 +170,7 @@ impl Particle {
         Some(match self.speck {
             Speck::Film((first, count)) => {
                 let frame = first + (t * (count - 1.0)).min(count - 1.001);
-                flat(Paint::Film(frame), self.heat)
+                flat(Paint::Film(frame), burning)
             }
             Speck::Flame(own) => {
                 let (first, count) = films::FLAME;

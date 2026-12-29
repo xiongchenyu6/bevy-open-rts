@@ -39,7 +39,7 @@ impl News {
 pub(crate) enum Happening {
     TrainingStarted,
     UnitReady(#[serde(deserialize_with = "known_id")] Id),
-    UnitLost,
+    UnitLost(Option<Killer>),
     SiteStarted,
     SiteGivenUp,
     BuildingReady(#[serde(deserialize_with = "known_id")] Id),
@@ -69,6 +69,14 @@ pub(crate) enum Happening {
     PowerUsed(SupportPowerKind),
     /// A command could not be carried out.
     Refused(Refusal),
+}
+
+/// Who has destroyed a unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Killer {
+    #[serde(deserialize_with = "known_id")]
+    pub(crate) id: Id,
+    pub(crate) team: Team,
 }
 
 /// Who has been hit.
@@ -104,6 +112,11 @@ pub(crate) const LINE_SECONDS: f32 = 6.5;
 const MOST_LINES: usize = 5;
 /// "Under attack" is said once in this time.
 const ATTACK_SILENCE_SECONDS: f32 = 9.0;
+/// Whoever loses so many units within so many seconds hears who did it and what helps, but not all
+/// the time.
+const HEAVY_LOSSES: usize = 6;
+const LOSS_SECONDS: f32 = 14.0;
+const LOSS_SILENCE_SECONDS: f32 = 45.0;
 
 /// The last lines, oldest first.
 #[derive(Resource, Default)]
@@ -112,6 +125,9 @@ pub(crate) struct BattleLog {
     /// Where something happened last.
     pub(crate) latest_place: Option<Vec3>,
     attack_silence: f32,
+    /// Units that fell lately: seconds since then, and who did it.
+    losses: Vec<(f32, Killer)>,
+    loss_silence: f32,
 }
 
 impl BattleLog {
@@ -135,12 +151,29 @@ impl BattleLog {
             self.lines.pop_front();
         }
     }
+
+    /// Notes a loss. Tells who has destroyed the most lately, when it was too many.
+    fn mourn(&mut self, killer: Killer) -> Option<Killer> {
+        self.losses.push((0.0, killer));
+        if self.losses.len() < HEAVY_LOSSES || self.loss_silence > 0.0 {
+            return None;
+        }
+        self.loss_silence = LOSS_SILENCE_SECONDS;
+        let losses = std::mem::take(&mut self.losses);
+        let count = |killer: Killer| losses.iter().filter(|loss| loss.1 == killer).count();
+        (losses.iter().map(|loss| loss.1)).max_by_key(|killer| count(*killer))
+    }
 }
 
 /// Lets lines run out, also while the battle is paused.
 pub(crate) fn age_battle_log(time: Res<Time<Real>>, mut battle_log: ResMut<BattleLog>) {
     let seconds = time.delta_secs();
     battle_log.attack_silence = (battle_log.attack_silence - seconds).max(0.0);
+    battle_log.loss_silence = (battle_log.loss_silence - seconds).max(0.0);
+    battle_log.losses.retain_mut(|(age, _)| {
+        *age += seconds;
+        *age < LOSS_SECONDS
+    });
     for line in &mut battle_log.lines {
         line.left -= seconds;
     }
@@ -186,6 +219,13 @@ pub(crate) fn tell_news(
                 continue;
             }
             battle_log.attack_silence = ATTACK_SILENCE_SECONDS;
+        }
+        if let (Happening::UnitLost(Some(killer)), Concern::Own) = (news.what, concern)
+            && let Some(worst) = battle_log.mourn(killer)
+        {
+            let own = factions.faction(player);
+            let text = heavy_losses(worst.id, factions.faction(worst.team), own);
+            battle_log.say(Tone::Bad, text, news.place());
         }
         let name = |id: &str| entity_name(id, factions.faction(news.team));
         let Some(told) = tell(news.what, concern, player, &relations, name) else {
@@ -268,7 +308,7 @@ fn tell(
         (UnitReady(id), Own) => Told::about(Plain, t("就绪", "Ready"), name(id))
             .with(Sound::Ready)
             .said(Line::UnitReady),
-        (UnitLost, Own) => Told::default().said(Line::UnitLost),
+        (UnitLost(_), Own) => Told::default().said(Line::UnitLost),
         (SiteStarted, Own) => Told::heard(Sound::Place),
         (SiteGivenUp | BuildingSold, Own) => Told::heard(Sound::Sold),
         (BuildingReady(id), Own) => Told::about(Good, t("建造完成", "Completed"), name(id))
@@ -315,11 +355,11 @@ fn tell(
                 .with(Sound::Promoted)
                 .said(Line::UnitPromoted)
         }
-        (NothingToMine, Own) => Told::read(Bad, t("附近没有资源了", "Nothing left to mine nearby"))
+        (NothingToMine, Own) => Told::read(Bad, t("附近没有资源了", "No resources left nearby"))
             .said(Line::OreExhausted),
         (PowerLow, Own) => Told::read(
             Alarm,
-            t("电力不足：生产减速", "Low power: production slows down"),
+            t("电力不足：生产减速", "Low power: production slowed"),
         )
         .with(Sound::PowerDown)
         .said(Line::LowPower),
@@ -327,7 +367,7 @@ fn tell(
             .with(Sound::PowerUp)
             .said(Line::PowerRestored),
         (PowerCharging(power), Enemy) if power.is_superweapon() => {
-            let text = t("敌方正在准备超级武器", "Enemy prepares a superweapon");
+            let text = t("敌方正在准备超级武器", "Enemy superweapon charging");
             Told::about(Alarm, text, power.label()).with(Sound::Alert)
         }
         (PowerReady(power), Own) => {
@@ -352,8 +392,10 @@ fn tell(
             Told::about(Alarm, t("敌方超级武器来袭", "Incoming"), power.label())
                 .said(Line::EnemySuperweaponLaunched)
         }
-        (PowerUsed(power), Enemy) => Told::about(Alarm, t("敌方支援", "Enemy uses"), power.label())
-            .said(Line::EnemyPowerUsed),
+        (PowerUsed(power), Enemy) => {
+            Told::about(Alarm, t("敌方支援", "Enemy support power"), power.label())
+                .said(Line::EnemyPowerUsed)
+        }
         (Refused(why), Own) => {
             let told = Told::read(Bad, why.text()).with(Sound::Error);
             match why {
@@ -368,38 +410,120 @@ fn tell(
     Some(told)
 }
 
-/// Says who is out while the others fight on.
-pub(crate) fn tell_defeats(
+/// Who destroyed the most, and what the own faction has against that.
+fn heavy_losses(
+    killer: Id,
+    theirs: Option<SkirmishFaction>,
+    own: Option<SkirmishFaction>,
+) -> String {
+    let text = t("损失惨重，多数毁于", "Heavy losses, mostly to");
+    let told = format!("{text}: {}", entity_name(killer, theirs));
+    let armour = registry::entity(killer).map(|def| def.armour);
+    let answer = own
+        .zip(armour)
+        .and_then(|(own, armour)| answer_to(armour, own));
+    let Some(answer) = answer else {
+        return told;
+    };
+    let hint = t("可用来对付", "Counter it with");
+    format!("{told}. {hint}: {}", entity_name(answer, own))
+}
+
+/// Says who is out of the match, and whose base lies open.
+pub(crate) fn tell_fates(
     battle: Res<MatchState>,
     visible_player: Res<VisiblePlayer>,
     relations: Res<TeamRelations>,
-    mut before: Local<Vec<bool>>,
+    mut before: Local<(Vec<Fate>, Vec<bool>)>,
     mut battle_log: ResMut<BattleLog>,
     mut cues: MessageWriter<Cue>,
 ) {
-    if battle.is_running() && before.len() == battle.alive.len() {
-        for (index, _) in before
-            .iter()
-            .enumerate()
-            .filter(|(index, was_alive)| **was_alive && !battle.alive[*index])
-        {
-            let team = Team::Player(index);
-            if team == visible_player.team {
-                continue;
-            }
-            let (tone, text) = if relations.are_enemies(visible_player.team, team) {
-                (
-                    Tone::Good,
-                    t("一名敌人被击败", "An enemy has been defeated"),
-                )
+    let (fates, exposed) = &mut *before;
+    let player = visible_player.team;
+    if battle.is_running() && fates.len() == battle.fates.len() {
+        for team in player_teams(fates.len()) {
+            let index = team.index();
+            let is_out = fates[index] == Fate::Fights && battle.fates[index] != Fate::Fights;
+            let is_open = battle.exposed[index] && exposed.get(index) == Some(&false);
+            let is_enemy = relations.are_enemies(player, team);
+            let told = if is_out && team != player {
+                fate_told(battle.fates[index], is_enemy)
+            } else if is_open {
+                Some(opening_told(is_enemy, team == player))
             } else {
-                (Tone::Bad, t("一名盟友被击败", "An ally has been defeated"))
+                None
+            };
+            let Some((tone, text, line)) = told else {
+                continue;
             };
             battle_log.say(tone, text, None);
-            cues.write(Cue::Line(Line::PlayerDefeated));
+            // The last word says it too.
+            let is_last = battle.ending.is_some() && battle.fates[index] == Fate::Beaten;
+            if let Some(line) = line.filter(|_| !is_last) {
+                cues.write(Cue::Line(line));
+            }
         }
     }
-    before.clone_from(&battle.alive);
+    fates.clone_from(&battle.fates);
+    exposed.clone_from(&battle.exposed);
+}
+
+fn fate_told(fate: Fate, is_enemy: bool) -> Option<(Tone, &'static str, Option<Line>)> {
+    let tone = if is_enemy { Tone::Good } else { Tone::Bad };
+    let (text, line) = match (fate, is_enemy) {
+        (Fate::Fights, _) => return None,
+        (Fate::Beaten, true) => (
+            t("一名敌人被击败", "An enemy has been defeated"),
+            Line::PlayerDefeated,
+        ),
+        (Fate::Beaten, false) => (
+            t("一名盟友被击败", "An ally has been defeated"),
+            Line::PlayerDefeated,
+        ),
+        (Fate::Surrendered, true) => (
+            t("敌人投降了", "The enemy surrenders"),
+            Line::EnemySurrenders,
+        ),
+        (Fate::Surrendered, false) => (
+            t("一名盟友投降了", "An ally has surrendered"),
+            Line::PlayerDefeated,
+        ),
+        (Fate::Left, _) => (
+            t("一名玩家已离开战斗", "A player has left the battle"),
+            Line::PlayerLeft,
+        ),
+    };
+    Some((tone, text, Some(line)))
+}
+
+/// A side has lost its command center and fights on.
+fn opening_told(is_enemy: bool, is_own: bool) -> (Tone, &'static str, Option<Line>) {
+    match (is_enemy, is_own) {
+        (true, _) => (
+            Tone::Good,
+            t(
+                "敌方指挥中心已被摧毁，其余建筑已显示在地图上",
+                "Enemy command center destroyed. The rest of their base is revealed on your map",
+            ),
+            Some(Line::EnemyHeadquartersLost),
+        ),
+        (_, true) => (
+            Tone::Alarm,
+            t(
+                "指挥中心已失去，敌人能看到你的所有建筑",
+                "Command center lost. The enemy can see all your buildings",
+            ),
+            None,
+        ),
+        _ => (
+            Tone::Bad,
+            t(
+                "盟友失去了指挥中心",
+                "An ally has lost their command center",
+            ),
+            None,
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -443,6 +567,37 @@ mod tests {
             hear(1, &[News::new(Team::Player(1), strike)]).lines[0].tone,
             Tone::Plain
         );
+    }
+
+    #[test]
+    fn heavy_losses_are_explained_once() {
+        let lost = |id| {
+            let killer = Killer {
+                id,
+                team: Team::Player(1),
+            };
+            News::at(Team::Player(0), Happening::UnitLost(Some(killer)), Vec3::X)
+        };
+        let few = [lost("BomberVTOL"); 5];
+        assert!(hear(0, &few).lines.is_empty());
+        let mut many = vec![lost("Tank"), lost("Tank")];
+        many.extend([lost("BomberVTOL"); 12]);
+        let log = hear(0, &many);
+        assert_eq!(log.lines.len(), 1);
+        let bomber = entity_name("BomberVTOL", None);
+        assert!(log.lines[0].text.contains(bomber), "{:?}", log.lines[0]);
+    }
+
+    #[test]
+    fn every_faction_has_an_answer_to_everything() {
+        use registry::Armour::{Air, Heavy, Infantry, Light, Structure};
+        for faction in SkirmishFaction::ALL {
+            for armour in [Air, Heavy, Infantry, Light, Structure] {
+                let answer = answer_to(armour, faction).and_then(registry::entity);
+                let weapon = answer.and_then(|def| def.weapon).expect("a weapon");
+                assert!(weapon.kind.against(armour) >= 0.8, "{faction:?} {armour:?}");
+            }
+        }
     }
 
     #[test]

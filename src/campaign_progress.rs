@@ -43,7 +43,7 @@ impl CampaignProgress {
         let problem = problem.err().map(|error| {
             format!(
                 "{}: {error}",
-                t("无法读取战役进度", "The campaign progress cannot be read")
+                t("无法读取战役进度", "Couldn't read your campaign progress")
             )
         });
         Self {
@@ -63,7 +63,7 @@ impl CampaignProgress {
             self.problem = written.err().map(|error| {
                 format!(
                     "{}: {error}",
-                    t("无法保存战役进度", "The progress cannot be saved")
+                    t("无法保存战役进度", "Couldn't save your progress")
                 )
             });
         }

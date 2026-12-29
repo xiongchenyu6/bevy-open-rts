@@ -56,6 +56,7 @@ pub(crate) enum PlayerCommand<Name = Entity> {
         #[serde(with = "as_numbers")]
         target: Vec3,
     },
+    Surrender,
 }
 
 impl<Name: Copy> PlayerCommand<Name> {
@@ -120,6 +121,7 @@ impl<Name: Copy> PlayerCommand<Name> {
                 power: *power,
                 target: *target,
             },
+            Self::Surrender => PlayerCommand::Surrender,
         })
     }
 
@@ -147,7 +149,7 @@ impl<Name: Copy> PlayerCommand<Name> {
                 ..
             } => is_small(builders) && place.is_finite() && yaw.is_finite(),
             Self::Power { target, .. } => target.is_finite(),
-            Self::CancelTraining { .. } => true,
+            Self::CancelTraining { .. } | Self::Surrender => true,
         }
     }
 }
@@ -199,7 +201,7 @@ impl Refusal {
             Self::NoCrystal => t("水晶不足", "Not enough crystal"),
             Self::QueueFull => t("生产队列已满", "The queue is full"),
             Self::NotAvailable => t("暂时不可用", "Not available yet"),
-            Self::NoWorker => t("没有可用的工程车", "No worker left to build it"),
+            Self::NoWorker => t("没有可用的工程车", "No worker available to build it"),
             Self::Site(problem) => problem.text(),
         }
     }
@@ -223,6 +225,7 @@ pub(crate) struct CommandWorld<'w, 's> {
     visible_player: Option<Res<'w, VisiblePlayer>>,
     economies: ResMut<'w, Economies>,
     queue: ResMut<'w, BuildQueue>,
+    match_state: ResMut<'w, MatchState>,
     next_id: ResMut<'w, NextSpawnId>,
     cooldowns: ResMut<'w, SupportCooldowns>,
     news: MessageWriter<'w, News>,
@@ -312,6 +315,10 @@ impl CommandWorld<'_, '_> {
                 })
             }
             PlayerCommand::Power { power, target } => self.use_power(team, *power, *target),
+            PlayerCommand::Surrender => {
+                self.match_state.go_out(team, Fate::Surrendered);
+                Ok(())
+            }
         }
     }
 
@@ -380,9 +387,7 @@ impl CommandWorld<'_, '_> {
                 return place(to).filter(|_| moves).map(UnitQueuedOrder::Move);
             }
             UnitQueuedOrder::AttackMove(to) => {
-                return place(to)
-                    .filter(|_| can_unit_guard_area(kind))
-                    .map(UnitQueuedOrder::AttackMove);
+                return place(to).filter(|_| moves).map(UnitQueuedOrder::AttackMove);
             }
             UnitQueuedOrder::Patrol {
                 origin,

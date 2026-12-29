@@ -8,6 +8,9 @@ use std::collections::HashMap;
 
 use crate::*;
 
+mod march;
+pub(crate) use march::*;
+
 /// Height of aircraft above the highest ground near them.
 pub(crate) const FLIGHT_HEIGHT_M: f32 = 3.0;
 /// Longest step of the simulation.
@@ -26,6 +29,11 @@ const MOST_DETOURS: u8 = 2;
 const MAKES_WAY_SECONDS: f32 = 3.0;
 /// Cells that all searches of one frame may look at.
 const SEARCH_BUDGET: usize = 60_000;
+/// Share of the elbow room that bodies keep from each other while they march.
+const MARCHING_ROOM: f32 = 0.6;
+/// Radius of the circle that a plane flies while it waits, and its share of the full speed.
+const CIRCLE_M: f32 = 4.5;
+const CIRCLING_PACE: f32 = 0.85;
 /// No body reaches further from its middle.
 const LONGEST_M: f32 = 2.6;
 /// Nose and tail back out of a wall at this pace.
@@ -76,6 +84,16 @@ pub(crate) struct Way {
     detours: u8,
 }
 
+impl Way {
+    /// Metres from here to its end.
+    fn left(&self, from: Vec3) -> f32 {
+        let mut at = from;
+        let rest = self.points.iter().skip(self.next);
+        rest.map(|point| xz_distance(std::mem::replace(&mut at, *point), *point))
+            .sum()
+    }
+}
+
 /// What a unit is doing with its feet. Every unit has one.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub(crate) struct Motion {
@@ -89,6 +107,8 @@ pub(crate) struct Motion {
     /// For so many seconds it lets others push it back, because it had blocked the way of one that
     /// blocked its own.
     makes_way: f32,
+    /// On a march with others it goes no faster than this.
+    pace: Option<f32>,
 }
 
 /// The direction in which a unit wants to face when it stands.
@@ -142,6 +162,7 @@ pub(crate) fn plan_ways(
             &MoveOrder,
             &mut Motion,
             Option<&Way>,
+            Has<FiringPlace>,
         ),
         Without<LeavingGate>,
     >,
@@ -154,12 +175,15 @@ pub(crate) fn plan_ways(
     let is_blocked = |motion: &Motion, way: Option<&Way>| {
         motion.stuck > HELD_UP_SECONDS && way.is_some_and(|way| way.detours < MOST_DETOURS)
     };
-    // Who stands in the way: idle ones, and those that are held up themselves.
+    let has_no_way = |order: &MoveOrder, way: Option<&Way>| {
+        way.is_none_or(|way| way.grid != grid.version || !way.order.covers(order, 0.05))
+    };
+    // Who stands in the way: idle ones, and those that are held up themselves. Fighters go around
+    // the others from the start.
     let mut standing = Vec::new();
-    if movers
-        .iter()
-        .any(|(.., motion, way)| is_blocked(motion, way))
-    {
+    if movers.iter().any(|(.., order, motion, way, takes_place)| {
+        is_blocked(motion, way) || (takes_place && has_no_way(order, way))
+    }) {
         standing.extend(
             idle.iter()
                 .filter(|(.., domain)| **domain == MovementDomain::Terrain)
@@ -168,14 +192,14 @@ pub(crate) fn plan_ways(
         standing.extend(
             movers
                 .iter()
-                .filter(|(_, _, _, domain, _, motion, _)| {
+                .filter(|(_, _, _, domain, _, motion, ..)| {
                     **domain == MovementDomain::Terrain && motion.velocity.length() < 0.3
                 })
                 .map(|(entity, place, body, ..)| (Some(entity), body.plot(place))),
         );
     }
     search.effort = 0;
-    for (entity, transform, body, domain, order, mut motion, way) in &mut movers {
+    for (entity, transform, body, domain, order, mut motion, way, takes_place) in &mut movers {
         if *domain == MovementDomain::Air {
             continue;
         }
@@ -191,13 +215,15 @@ pub(crate) fn plan_ways(
         if !keep {
             motion.makes_way = 0.0;
         }
-        let others = if blocked {
+        if blocked {
             motion.stuck = 0.0;
+        }
+        let others = if blocked || takes_place {
             standing
                 .iter()
                 .filter(|(other, _)| *other != Some(entity))
                 .map(|(_, other)| *other)
-                .filter(|other| xz_distance(other.at, here) < 8.0)
+                .filter(|other| xz_distance(other.at, here) < if blocked { 8.0 } else { 14.0 })
                 .filter(|other| other.gap(order.target.at) > body.half_width())
                 .collect::<Vec<_>>()
         } else {
@@ -225,11 +251,15 @@ struct Body {
     team: Team,
     footprint: Footprint,
     air: bool,
+    /// Flies on when it has nowhere to go.
+    wings: bool,
     soldier: bool,
     crushes: bool,
     crushable: bool,
     /// Nobody can push it.
     fixed: bool,
+    /// It fights where it stands.
+    fights: bool,
     speed: f32,
     turn: f32,
     at: Vec2,
@@ -310,7 +340,7 @@ impl Body {
             (false, true) => 0.1,
             _ => 0.5,
         };
-        match (self.is_going(), other.is_going()) {
+        match (self.is_going() || self.fights, other.is_going()) {
             (false, true) => nature * 2.0,
             (true, false) => nature * 0.5,
             _ => nature,
@@ -367,6 +397,9 @@ fn steer(
     if me.motion.makes_way > 0.0 {
         return Vec2::ZERO;
     }
+    if me.wings {
+        return wish * me.speed;
+    }
     let to_go = me.order.map_or(left, |order| left.min(order.left(me.at)));
     let brake = me.speed * 2.5;
     let mut pace = me
@@ -386,6 +419,13 @@ fn steer(
         let gap = offset.length() - outline.extent(line) - other_outline.extent(line);
         // To the side: positive if it is on the side of `wish.perp()`.
         let aside = wish.perp_dot(offset);
+        let along = other.motion.velocity.dot(wish);
+        let goes_along = along > me.speed * 0.3;
+        // On a march they keep a little apart.
+        let apart = elbow_room(&me.footprint, &other.footprint) * MARCHING_ROOM;
+        if goes_along && gap < apart {
+            bend -= aside.clamp(-0.5, 0.5) * (1.0 - gap.max(0.0) / apart);
+        }
         let room = me.footprint.half_width() + other_outline.extent(wish.perp()) + 0.1;
         if gap > look
             || offset.dot(wish) <= 0.0
@@ -394,10 +434,9 @@ fn steer(
         {
             continue;
         }
-        let along = other.motion.velocity.dot(wish);
-        if along > me.speed * 0.3 {
-            // It goes the same way: stay behind it.
-            pace = pace.min(along + (gap * 3.0).max(0.0));
+        if goes_along {
+            // Stay behind it.
+            pace = pace.min(along + ((gap - apart) * 3.0).max(0.0));
             continue;
         }
         let near = 1.0 - (gap / look).clamp(0.0, 1.0);
@@ -485,7 +524,18 @@ fn advance(
         let direction = wish.normalize_or_zero();
         // Also who has lost all power comes to a halt.
         let gain = body.speed.max(1.5) * 4.0 * dt;
-        if direction == Vec2::ZERO {
+        if body.wings && body.gate.is_none() {
+            // Without a goal it goes round in a wide circle.
+            let (goal, turn, pace) = if direction == Vec2::ZERO {
+                let pace = body.speed * CIRCLING_PACE;
+                (body.heading.perp(), pace / CIRCLE_M, pace)
+            } else {
+                (direction, body.turn, pace)
+            };
+            body.heading = turn_towards(body.heading, goal, turn * dt);
+            let change = body.heading * pace - body.motion.velocity;
+            body.motion.velocity += change.clamp_length_max(gain);
+        } else if direction == Vec2::ZERO {
             let slower = (body.motion.velocity.length() - gain * 2.0).max(0.0);
             body.motion.velocity = body.motion.velocity.normalize_or_zero() * slower;
             if let Some(face) = body.face {
@@ -634,7 +684,11 @@ fn follow_way(body: &mut Body, dt: f32) {
     let Some(order) = body.order.filter(|_| !body.done) else {
         return;
     };
-    let slack = if order.within > 0.0 { 0.0 } else { ARRIVED_M };
+    let slack = match order.within {
+        _ if body.wings => CIRCLE_M * 0.5,
+        within if within > 0.0 => 0.0,
+        _ => ARRIVED_M,
+    };
     if order.left(body.at) <= slack {
         body.done = true;
         return;
@@ -656,7 +710,7 @@ fn follow_way(body: &mut Body, dt: f32) {
             return;
         }
     }
-    let Some((point, _)) = body.course() else {
+    let Some((point, _)) = body.course().filter(|_| body.speed > 0.0) else {
         return;
     };
     let left = body.at.distance(point);
@@ -731,7 +785,7 @@ pub(crate) fn move_units(
         Option<&HoldPosition>,
         Option<&ChronoRelay>,
         Option<&EmpDisabled>,
-        Option<&LeavingGate>,
+        (Option<&LeavingGate>, Has<AttackOrder>),
     )>,
 ) {
     let mut bodies = units
@@ -753,9 +807,10 @@ pub(crate) fn move_units(
                 hold,
                 haste,
                 emp,
-                gate,
+                (gate, attacks),
             )| {
                 let def = registry::entity(unit.id);
+                let speed = motion.pace.map_or(unit.speed, |pace| pace.min(unit.speed));
                 let disabled = emp.is_some_and(|emp| emp.remaining > 0.0);
                 let haste = haste.map_or(1.0, |haste| haste.speed_multiplier);
                 Body {
@@ -763,11 +818,13 @@ pub(crate) fn move_units(
                     team: *team,
                     footprint: *footprint,
                     air: *domain == MovementDomain::Air,
+                    wings: def.is_some_and(|def| def.has_wings) && !disabled,
                     soldier: is_infantry_unit(unit),
                     crushes: unit.can_crush,
                     crushable: unit.can_be_crushed,
                     fixed: disabled || (order.is_none() && hold.is_some_and(|hold| hold.enabled)),
-                    speed: if disabled { 0.0 } else { unit.speed * haste },
+                    fights: attacks && order.is_none(),
+                    speed: if disabled { 0.0 } else { speed * haste },
                     turn: def.map_or(4.0, |def| def.turn_rate) * haste,
                     at: transform.translation.xz(),
                     heading: heading_of(transform.rotation),
@@ -803,7 +860,7 @@ pub(crate) fn move_units(
     }
 
     for body in bodies {
-        let Ok((entity, .., mut transform, mut motion, order, way, _, _, _, _, gate)) =
+        let Ok((entity, .., mut transform, mut motion, order, way, _, _, _, _, (gate, ..))) =
             units.get_mut(body.entity)
         else {
             continue;
@@ -837,6 +894,87 @@ pub(crate) fn move_units(
         }
         if body.done && order.is_some() {
             commands.entity(entity).try_remove::<(MoveOrder, Way)>();
+        }
+    }
+}
+
+/// Seconds between two looks at the idle ones, and how many step aside each time.
+const LOOK_SECONDS: f32 = 0.5;
+const STEPS_ASIDE: usize = 6;
+/// Who has less than this share of the elbow room stands too close.
+pub(crate) const CROWDED: f32 = 0.5;
+/// Nobody goes further for it.
+const LONGEST_STEP_ASIDE_M: f32 = 4.0;
+
+type IdlerFilter = (
+    IdleUnitOrderFilter,
+    Without<LeavingGate>,
+    Without<EmpDisabled>,
+);
+
+/// Units that have come to rest shoulder to shoulder take a step aside.
+pub(crate) fn step_aside(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut next_look: Local<f32>,
+    grid: Res<NavGrid>,
+    idle: Query<(Entity, Option<&HoldPosition>), IdlerFilter>,
+    units: Query<
+        (
+            Entity,
+            &Transform,
+            &Footprint,
+            &MovementDomain,
+            Option<&MoveOrder>,
+        ),
+        With<Unit>,
+    >,
+) {
+    *next_look -= time.delta_secs();
+    if *next_look > 0.0 {
+        return;
+    }
+    *next_look = LOOK_SECONDS;
+    // Where everybody stands or is about to stand.
+    let mut plots = units
+        .iter()
+        .filter(|(.., domain, _)| **domain == MovementDomain::Terrain)
+        .map(|(entity, place, body, _, order)| {
+            let mut plot = body.plot(place);
+            if let Some(order) = order.filter(|order| order.within <= 0.0) {
+                plot.at = order.target.at;
+            }
+            (entity, plot)
+        })
+        .collect::<Vec<_>>();
+    let mut steps = 0;
+    for i in 0..plots.len() {
+        let (entity, plot) = plots[i];
+        let is_free = idle.get(entity);
+        if is_free.is_err() || is_free.is_ok_and(|(_, hold)| hold.is_some_and(|it| it.enabled)) {
+            continue;
+        }
+        let near = plots
+            .iter()
+            .filter(|(other, _)| *other != entity)
+            .map(|(_, other)| *other)
+            .filter(|other| xz_distance(other.at, plot.at) < LONGEST_STEP_ASIDE_M + LONGEST_M * 2.0)
+            .collect::<Vec<_>>();
+        let is_crowded = near
+            .iter()
+            .any(|other| plot.room_to(other) < elbow_room(&plot.body, &other.body) * CROWDED);
+        if !is_crowded {
+            continue;
+        }
+        let place = grid.free_place(plot.at, plot, &near);
+        if xz_distance(place, plot.at) > LONGEST_STEP_ASIDE_M {
+            continue;
+        }
+        commands.entity(entity).try_insert(MoveOrder::to(place));
+        plots[i].1.at = place;
+        steps += 1;
+        if steps >= STEPS_ASIDE {
+            break;
         }
     }
 }
@@ -904,11 +1042,7 @@ pub(crate) fn formation_places(
         let march = (target - middle).xz().normalize_or(Vec2::NEG_Y);
         let right = -march.perp();
         order.sort_by_key(|&i| members[i].rank);
-        let gap = |i: usize| match members[i].domain {
-            MovementDomain::Air => 0.6,
-            MovementDomain::Terrain if members[i].footprint.half_width() < 0.5 => 0.35,
-            MovementDomain::Terrain => 0.6,
-        };
+        let gap = |i: usize| elbow_room(&members[i].footprint, &members[i].footprint);
         let width_of = |i: usize| members[i].footprint.half_width() * 2.0 + gap(i);
         let length_of = |i: usize| members[i].footprint.half_length() * 2.0 + gap(i);
         let area = order

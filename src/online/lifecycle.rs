@@ -71,15 +71,12 @@ impl OnlineLifecycle {
 }
 
 pub(super) fn process_lifecycle(
-    mut commands: Commands,
     time: Res<Time<Real>>,
     mut session: ResMut<OnlineSession>,
     mut transport: ResMut<OnlineTransport>,
     mut lifecycle: ResMut<OnlineLifecycle>,
-    match_state: Res<MatchState>,
-    mut build_queue: ResMut<BuildQueue>,
+    mut match_state: ResMut<MatchState>,
     mut next_state: ResMut<NextState<AppScreen>>,
-    owned: Query<(Entity, &Team), With<MatchScopedEntity>>,
 ) {
     let (session, transport) = (&mut *session, &mut *transport);
     if lifecycle.closed_by_host {
@@ -92,7 +89,7 @@ pub(super) fn process_lifecycle(
     if let Some(reason) = lifecycle.connection_lost.take() {
         lose_everybody(session, transport, &mut lifecycle);
         recovery::request_recovery(transport);
-        let text = t("正在恢复连接", "Restoring the connection");
+        let text = t("正在恢复连接", "Reconnecting");
         session.say(format!("{text}: {reason}"));
     }
     if std::mem::take(&mut lifecycle.leave) {
@@ -119,10 +116,7 @@ pub(super) fn process_lifecycle(
                 .as_ref()
                 .and_then(|running| running.team_of(player));
             if let Some(team) = team {
-                build_queue.0.retain(|job| job.team != team);
-                for (entity, _) in owned.iter().filter(|(_, owner)| **owner == team) {
-                    commands.entity(entity).try_despawn();
-                }
+                match_state.go_out(team, Fate::Left);
             }
         }
         if wants_back || (guest_wants_back && is_over) {
@@ -139,7 +133,7 @@ pub(super) fn process_lifecycle(
         session.say(match asked {
             Some(Ok(())) => t("等待房主…", "Waiting for the host…").to_string(),
             Some(Err(error)) => error,
-            None => t("房主不在线", "The host is not there").to_string(),
+            None => t("房主不在线", "The host isn't responding").to_string(),
         });
     }
 }

@@ -204,6 +204,59 @@ fn a_repair_crawler_mends_a_friend() {
 }
 
 #[test]
+fn an_army_gathers_while_it_marches() {
+    let mut battle = battle();
+    let army = [
+        ("FlakHoverTank", -8.0),
+        ("Tank", -14.0),
+        ("LightRifleInfantry", -17.0),
+        ("RocketInfantry", -12.0),
+    ];
+    let mut z = -7.5;
+    let army = army.map(|(id, x)| {
+        z += 3.0;
+        battle.unit(id, US, at(x, z))
+    });
+    battle.march(&army, at(18.0, 0.0));
+    battle.run(10.0);
+    let places = army.map(|unit| battle.place(unit).x);
+    let (first, last) = places
+        .iter()
+        .fold((f32::MIN, f32::MAX), |(a, b), x| (a.max(*x), b.min(*x)));
+    assert!(last > 0.0, "the last one is still at {last}");
+    assert!(first - last < 5.0, "they are {} m apart", first - last);
+    battle.run(12.0);
+    for unit in army {
+        assert!(
+            battle.place(unit).x > 16.0,
+            "one stops at {}",
+            battle.place(unit)
+        );
+    }
+}
+
+#[test]
+fn who_cannot_shoot_at_the_enemy_waits_behind_the_others() {
+    let mut battle = battle();
+    let army = ["Tank", "FlakHoverTank", "Tank", "MobileRepairCrawler"];
+    let mut z = -7.5;
+    let army = army.map(|id| {
+        z += 3.0;
+        battle.unit(id, US, at(-14.0, z))
+    });
+    let enemy = battle.building("AntiAirTurret", THEM, at(6.0, 0.0));
+    let mut enemy = battle.app.world_mut().entity_mut(enemy);
+    enemy.insert(Health::new(9000.0));
+    battle.march(&army, at(18.0, 0.0));
+    battle.run(12.0);
+    let line = battle.place(army[0]).x.min(battle.place(army[2]).x);
+    for unit in [army[1], army[3]] {
+        let x = battle.place(unit).x;
+        assert!(x < line, "it stands at {x}, the tanks at {line}");
+    }
+}
+
+#[test]
 fn a_right_click_means_what_the_unit_can_do() {
     let mut battle = Battle::on_open_ground([Alliance, Chaos]);
     let ore = battle.deposit(ResourceKind::Ore, at(0.0, 0.0));
@@ -238,6 +291,12 @@ fn a_right_click_means_what_the_unit_can_do() {
     );
     assert_eq!(
         wants(&mut battle, "LightRifleInfantry", enemy),
-        Some(UnitQueuedOrder::Capture(enemy))
+        Some(UnitQueuedOrder::Attack(enemy))
+    );
+    let derrick = battle.building("TechOilDerrick", THEM, at(-10.0, 0.0));
+    battle.run(FRAME);
+    assert_eq!(
+        wants(&mut battle, "LightRifleInfantry", derrick),
+        Some(UnitQueuedOrder::Capture(derrick))
     );
 }

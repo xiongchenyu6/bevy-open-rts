@@ -2,7 +2,8 @@
 
 use super::*;
 
-/// Smoke rises below this share of the health, flames below the other.
+/// Smoke rises below this share of the health. Buildings burn below the other; vehicles only when
+/// they are wrecks.
 const SMOKES_BELOW: f32 = 0.62;
 const BURNS_BELOW: f32 = 0.34;
 /// Air that everything drifts with.
@@ -54,9 +55,9 @@ pub(super) fn smoke_and_dust(
                 let local = Vec3::new(side * def.radius * 0.62, 0.10, def.radius * 0.9);
                 let at = transform.transform_point(local) + effects.dice.jitter(0.15);
                 let velocity = WIND * 0.5 + Vec3::Y * 0.30 + effects.dice.jitter(0.3);
-                let size = vec2(0.22, 0.45 + 0.45 * def.radius) * effects.dice.within(0.7, 1.2);
-                let lasts = effects.dice.within(1.0, 2.2);
-                let thick = (0.10 + 0.05 * speed).min(0.30) * rises;
+                let size = vec2(0.14, 0.24 + 0.24 * def.radius) * effects.dice.within(0.7, 1.2);
+                let lasts = effects.dice.within(0.8, 1.6);
+                let thick = (0.06 + 0.03 * speed).min(0.16) * rises;
                 effects.puff(at, velocity, size, lasts, dust, thick);
             }
         }
@@ -128,22 +129,19 @@ pub(super) fn smoke_and_dust(
                     Vec3::Y,
                 ));
             }
-            let open = if health < BURNS_BELOW {
-                wounds.len()
-            } else {
-                1
-            };
+            let burns = health < BURNS_BELOW && def.armour == registry::Armour::Structure;
+            let open = if burns { wounds.len() } else { 1 };
             let big = def.radius.sqrt();
             for (at, _) in wounds.into_iter().take(open) {
-                for _ in 0..effects.dice.times(2.5 + 3.5 * ill, dt) {
-                    let grey = Vec3::splat(0.34 - 0.28 * ill);
+                for _ in 0..effects.dice.times(2.0 + 2.0 * ill, dt) {
+                    let grey = Vec3::splat(0.34 - 0.24 * ill);
                     let velocity = Vec3::Y * effects.dice.within(0.8, 1.4) + WIND * 0.8;
-                    let size = vec2(0.14, 0.45 + 0.35 * ill) * big;
-                    let lasts = effects.dice.within(1.2, 2.2);
-                    effects.puff(at, velocity, size, lasts, grey, 0.35 + 0.4 * ill);
+                    let size = vec2(0.10, 0.28 + 0.24 * ill) * big;
+                    let lasts = effects.dice.within(1.0, 1.8);
+                    effects.puff(at, velocity, size, lasts, grey, 0.24 + 0.22 * ill);
                 }
-                if health < BURNS_BELOW {
-                    effects.flames(at, 0.30 * big, 7.0, dt);
+                if burns {
+                    effects.flames(at, 0.24 * big, 6.0, dt);
                 }
             }
         }
@@ -208,15 +206,15 @@ pub(super) fn burn_wrecks(
         for _ in 0..effects.dice.times((1.5 + 3.0 * heat) * size, dt) {
             let place = at + effects.dice.around() * reach * effects.dice.unit();
             let velocity = Vec3::Y * effects.dice.within(0.9, 1.5) + WIND * 0.8;
-            let grown = vec2(0.25, 0.75) * size;
-            let lasts = effects.dice.within(1.8, 3.2);
+            let grown = vec2(0.2, 0.55) * size;
+            let lasts = effects.dice.within(1.5, 2.6);
             effects.puff(
                 place,
                 velocity,
                 grown,
                 lasts,
                 Vec3::splat(0.075),
-                0.25 + 0.45 * heat,
+                0.18 + 0.30 * heat,
             );
         }
         if heat > 0.25 {

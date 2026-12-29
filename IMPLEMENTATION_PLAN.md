@@ -18,16 +18,22 @@ One rule for all stages: what is drawn is what the rules do. Every stage ends wi
 **Goal**: projectiles carry the damage, impacts, explosions, wrecks and scorch marks; bodies never overlap; groups keep formation.
 **Success Criteria**: damage lands with the picture; no two ground bodies overlap for longer than half a second; no unit enters a building or blocked ground in simulated matches.
 **Tests**: movement and combat invariants over whole headless matches; online snapshot tests.
-**Status**: In Progress (cliffs stop shots and looks; films of real battles still to be judged)
+**Status**: Complete (what the review found is in stage 6)
 
 ## Stage 4: Interface and sound
 **Goal**: one style for battle, menus, briefing and results on desktop and phone; icons and tooltips; a full sound set and music.
 **Success Criteria**: the field is free, every control has a tooltip, every action has a sound and a visible answer.
 **Tests**: layout tests at 1920x1080, 1280x720 and 844x390; loudness report of all sounds.
-**Status**: In Progress (interface is in; first complete set of sounds is in, being improved)
+**Status**: Complete (what the review found is in stage 6)
 
-## Stage 5: Balance, review, second pass
-**Goal**: matches of 8 to 15 minutes, equal chances for the factions, a campaign that can be won; a review by a fresh critic and a full second pass.
-**Success Criteria**: faction win rates between 40 and 60 percent in the headless sweep; all critic findings fixed or named in the report.
+## Stage 5: Balance and review
+**Goal**: matches of 8 to 15 minutes, equal chances for the factions, a campaign that can be won; a review by a fresh critic.
+**Success Criteria**: faction win rates between 40 and 60 percent in the headless sweep.
 **Tests**: duel sweep, campaign play-through, web build.
-**Status**: In Progress (web build and browser tests first, then duels)
+**Status**: Complete (Alliance, Demon and Chaos won 12 of 24 each)
+
+## Stage 6: Second pass
+**Goal**: every point of the review is fixed or named in the report. First what decides whether this is a game: one clear end, bodies that keep apart, guns that need a clear line, living tanks that do not look like wrecks, blasts that do not hide the fight, a fair first attack on Easy, computer players that attack in groups and defend, an arc of tanks around a target. Then the smaller points.
+**Success Criteria**: a test or a film for each of the first eight; the duel sweep as in stage 5 after the changes.
+**Tests**: `rules`, `ai::tests`, `combat::tests`, `movement::tests`; films of battles; both sweeps; a played victory and defeat; the web build.
+**Status**: In Progress (rules and pictures are written; films, sweeps, mission pictures, documents to do)

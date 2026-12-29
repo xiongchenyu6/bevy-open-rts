@@ -88,7 +88,7 @@ fn choose_mood(
     battle: Res<MatchState>,
     mut band: ResMut<Band>,
 ) {
-    let mood = match (screen.get(), battle.phase) {
+    let mood = match (screen.get(), battle.outcome()) {
         (AppScreen::InMatch, _) if flow.is_behind_curtain() => band.mood,
         (AppScreen::InMatch, MatchPhase::HumanVictory) => Mood::Victory,
         (AppScreen::InMatch, MatchPhase::HumanDefeat) => Mood::Defeat,

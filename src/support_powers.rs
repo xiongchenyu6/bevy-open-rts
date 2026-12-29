@@ -103,32 +103,38 @@ impl SupportPowerKind {
     /// One sentence for tooltips.
     pub(crate) fn purpose(self) -> &'static str {
         match self {
-            Self::RadarSweep => t("短时间显示一片区域。", "Shows an area for a while."),
-            Self::Paradrop => t("在任意位置空降步兵。", "Drops infantry anywhere."),
+            Self::RadarSweep => t("短时间显示一片区域。", "Reveals an area for a while."),
+            Self::Paradrop => t(
+                "在任意位置空降步兵。",
+                "Drops infantry anywhere on the map.",
+            ),
             Self::NaniteRepairSwarm => t(
                 "修复范围内的友军与建筑。",
                 "Repairs friendly units and buildings in the area.",
             ),
             Self::EmpPulse => t(
                 "使敌方单位与防御暂时瘫痪。",
-                "Shuts down enemy units and towers for a while.",
+                "Disables enemy units and towers for a while.",
             ),
             Self::OrbitalStrike => t(
                 "轨道光束灼烧目标区域。",
                 "A beam from orbit burns the area.",
             ),
-            Self::ChronoRelay => t("友军短时间加速。", "Friends move faster for a while."),
+            Self::ChronoRelay => t(
+                "友军短时间加速。",
+                "Friendly units move faster for a while.",
+            ),
             Self::StrategicMissile => t(
                 "一枚巨型火箭,威力惊人。",
-                "One huge rocket. Levels most of a base.",
+                "A single huge rocket that levels most of a base.",
             ),
             Self::ShieldOverdrive => t(
                 "大幅削弱友军所受伤害。",
-                "Friends take far less damage for a while.",
+                "Friendly units take far less damage for a while.",
             ),
             Self::WeatherStorm => t(
                 "闪电反复轰击目标区域。",
-                "Lightning strikes the area again and again.",
+                "Lightning strikes the area repeatedly.",
             ),
         }
     }

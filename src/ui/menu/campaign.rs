@@ -177,7 +177,7 @@ impl Briefing {
                     });
                 }
                 let place = skirmish_map(mission.map_id).map_or("", localized_map_name);
-                let place = format!("{}: {place}", t("地点", "Place"));
+                let place = format!("{}: {place}", t("地点", "Map"));
                 line.spawn(words(place, Letters::Plain(paper.text), ink::MUTED));
             });
         });

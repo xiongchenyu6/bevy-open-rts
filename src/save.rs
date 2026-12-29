@@ -7,7 +7,7 @@
 use crate::*;
 
 /// Saves of another version are refused.
-const SAVE_VERSION: u32 = 5;
+const SAVE_VERSION: u32 = 6;
 const STORE: &str = "quicksave";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -231,14 +231,14 @@ fn jump_in_time(world: &mut World, back: bool) -> Result<String, String> {
     let moment = nearest_moment(&clocks, now, back).map(|index| moments[index].clone());
     let moment = moment.ok_or_else(|| {
         if back {
-            t("没有更早的时刻", "There is no earlier moment").to_string()
+            t("没有更早的时刻", "Nothing earlier to rewind to").to_string()
         } else {
-            t("没有更晚的时刻", "There is no later moment").to_string()
+            t("没有更晚的时刻", "Nothing later to skip to").to_string()
         }
     })?;
     let clock = moment.battlefield.clock as u32;
     continue_from(world, moment);
-    let to = t("回到", "Back to");
+    let to = t("回到", "Rewound to");
     Ok(format!("{to} {}:{:02}", clock / 60, clock % 60))
 }
 
@@ -256,7 +256,7 @@ fn nearest_moment(clocks: &[f32], now: f32, back: bool) -> Option<usize> {
 
 fn quicksave(world: &mut World) -> Result<String, String> {
     let save = collect_save_game(world)
-        .ok_or_else(|| t("当前无法存档", "Cannot save right now").to_string())?;
+        .ok_or_else(|| t("当前无法存档", "Can't save right now").to_string())?;
     quicksave_text(&save)
         .and_then(|text| storage::write(STORE, &text))
         .map(|()| t("已存档 (Ctrl+L 读档)", "Game saved (Ctrl+L to load)").to_string())
@@ -282,7 +282,7 @@ fn read_save(text: &str) -> Result<SaveGame, String> {
     if header.version != SAVE_VERSION {
         let message = t(
             "存档来自其他版本",
-            "The save is from another version of the game",
+            "This save is from a different version of the game",
         );
         return Err(message.to_string());
     }
@@ -299,10 +299,10 @@ fn read_quicksave() -> Result<SaveGame, String> {
         .map_err(|error| {
             format!(
                 "{}: {error}",
-                t("无法读取存档", "Cannot read the saved game")
+                t("无法读取存档", "Couldn't read the saved game")
             )
         })?
-        .ok_or_else(|| t("还没有存档", "There is no saved game yet").to_string())?;
+        .ok_or_else(|| t("还没有存档", "No saved game yet").to_string())?;
     read_save(&text)
 }
 
