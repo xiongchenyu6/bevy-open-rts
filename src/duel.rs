@@ -116,15 +116,20 @@ pub(crate) fn duel_setup(map: &str, sides: &[DuelSide; 2]) -> Result<MatchSetupS
     Ok(settings)
 }
 
-/// Plays a match to its end or for `limit` seconds of game time. With another `luck` the players
-/// have other tastes.
+/// Plays a match to its end or for `limit` seconds of game time. In every `variation` the players
+/// have other tastes, and the same ones when it is played again.
 pub fn run_duel(
     map: &str,
     sides: &[DuelSide; 2],
     limit: f32,
-    luck: u32,
+    variation: u32,
 ) -> Result<DuelResult, String> {
     let settings = duel_setup(map, sides)?;
+    let luck = format!("{map} {sides:?} {variation}")
+        .bytes()
+        .fold(0u32, |sum, byte| {
+            sum.wrapping_mul(31).wrapping_add(byte as u32)
+        });
     let mut app = build_game_app(GameAppMode::Headless);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
         1.0 / 20.0,

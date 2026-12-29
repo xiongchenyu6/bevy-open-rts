@@ -17,8 +17,8 @@ const STAGING_M: f32 = 21.0;
 const STAGING_SECONDS: f32 = 22.0;
 /// An attack in which nobody fights or marches any more is over after so many seconds.
 const IDLE_SECONDS: f32 = 25.0;
-/// No attack takes longer.
-const LONGEST_ATTACK: f32 = 240.0;
+/// An attack that has brought no building down for so long is over too.
+const FRUITLESS_SECONDS: f32 = 150.0;
 /// A beaten attack has lost all but this share of its strength, or sees so much more against it.
 const BEATEN: f32 = 0.35;
 const OUTNUMBERED: f32 = 2.0;
@@ -33,9 +33,11 @@ pub(super) struct Attack {
     staging: Option<Vec3>,
     /// When the first ones got there, as a negative number, or when the attack began.
     since: f32,
-    began: f32,
     /// When one of them last fought or was on its way.
     active: f32,
+    /// When a building of the enemy last fell, and how many were known then.
+    progress: f32,
+    standing: usize,
 }
 
 pub(super) fn decide(
@@ -71,6 +73,9 @@ pub(super) fn decide(
     }
     told.extend(lead_attack(side, mind, skill, senses));
     if mind.attack.is_some() {
+        if threat(side).is_none() {
+            told.extend(reinforce(mind, skill, &reserve, senses));
+        }
         mind.calm_since = Some(side.clock);
         return told;
     }
@@ -280,8 +285,9 @@ fn start_attack(
         target,
         staging,
         since: side.clock,
-        began: side.clock,
         active: side.clock,
+        progress: side.clock,
+        standing: mind.known.len(),
     });
     march(units, staging.unwrap_or(target), senses)
 }
@@ -322,8 +328,12 @@ fn lead_attack(
     if (units.iter()).any(|unit| matches!(unit.task, Task::Fights | Task::Marches(_))) {
         attack.active = side.clock;
     }
+    if mind.known.len() < attack.standing {
+        attack.progress = side.clock;
+    }
+    attack.standing = mind.known.len();
     let is_stranded = side.clock - attack.active > IDLE_SECONDS;
-    if is_stranded || side.clock - attack.began > LONGEST_ATTACK {
+    if is_stranded || side.clock - attack.progress > FRUITLESS_SECONDS {
         // Whoever is left goes with the next one.
         return None;
     }
@@ -410,6 +420,22 @@ fn lead_attack(
     }
     mind.attack = Some(attack);
     command
+}
+
+/// While an attack is at its target, those who have gathered at home in the meantime follow it.
+fn reinforce(
+    mind: &mut Mind,
+    skill: &Skill,
+    reserve: &[&OwnUnit],
+    senses: &Senses,
+) -> Option<PlayerCommand> {
+    if skill.holds_back(mind.waves) || reserve.len() * 2 < skill.band {
+        return None;
+    }
+    let attack = mind.attack.as_mut().filter(|it| it.staging.is_none())?;
+    attack.units.extend(reserve.iter().map(|unit| unit.entity));
+    attack.strength += worth(reserve);
+    march(reserve, attack.target, senses)
 }
 
 /// One fast unit on the ground looks after the fields and the enemy. It does not stay to fight.

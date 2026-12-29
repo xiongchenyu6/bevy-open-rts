@@ -8,7 +8,7 @@ against computer players, or online with up to eight players. It runs on the des
 
 **[Play in the browser](https://xiongchenyu6.github.io/bevy-open-rts/)** · **[How to play](docs/PLAYER_GUIDE.md)**
 
-- **Three armies** with their own units, buildings, defences and powers: the technical Alliance, the brute Demons
+- **Three armies** with their own units, buildings, defenses and powers: the technical Alliance, the brute Demons
   and the strange Chaos.
 - **Eight battlefields** in desert, highland, snow and ash. Cliffs, ramps, water, rocks and woods block what they
   look like they block, for units, buildings, shots and the computer players alike.
@@ -65,6 +65,6 @@ cargo run --bin duel -- dust_basin alliance:hard:0 demon:hard:1 15
 
 The head of `src/bin/shot.rs` lists everything that `shot` can do.
 
-## Licence
+## License
 
-The code is under MIT or Apache-2.0, as you prefer. [ASSETS.md](ASSETS.md) names the licences of the material.
+The code is under MIT or Apache-2.0, as you prefer. [ASSETS.md](ASSETS.md) names the licenses of the material.

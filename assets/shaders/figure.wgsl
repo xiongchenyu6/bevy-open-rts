@@ -359,14 +359,17 @@ fn fragment(in: Seen) -> @location(0) vec4<f32> {
     let sooty = max(0.62 * patchy * (1.0 - 0.85 * paint.a), min(burnt, 1.0));
     let char = mix(vec3(0.018, 0.017, 0.016), vec3(0.092, 0.083, 0.075), smoothstep(0.42, 0.85, rough_noise));
     colour = mix(colour, char + colour * 0.10, 0.90 * sooty);
+    // On what lies there for long dust settles.
+    let old = clamp(burnt - 1.0, 0.0, 1.0);
+    colour = mix(colour, world.dust.rgb * 0.75, old * level_face * (0.20 + 0.50 * rough_noise));
     roughness = mix(roughness, 0.92, sooty);
     metal *= 1.0 - 0.8 * sooty;
     glow *= 1.0 - sooty;
-    // Seams that still glow in a fresh wreck.
-    let seam = 1.0 - smoothstep(0.0, 0.014, abs(noise3(in.rest * 5.3 + own * 13.0) - 0.5));
+    // Coals that still glow in a fresh wreck.
+    let coals = smoothstep(0.66, 0.80, noise3(in.rest * 12.0 + own * 13.0));
     let patches = smoothstep(0.48, 0.70, noise3(in.rest * 1.9 + own * 7.0));
     let heat = clamp(2.0 - burnt, 0.0, 1.0) * min(burnt, 1.0);
-    let ember = seam * patches * sooty * heat * (0.6 + 0.4 * sin(globals.time * 4.0 + rough_noise * 40.0));
+    let ember = coals * patches * sooty * heat * (0.6 + 0.4 * sin(globals.time * 4.0 + rough_noise * 40.0));
 
     pbr.material.base_color = vec4(colour, 1.0);
     pbr.material.perceptual_roughness = clamp(roughness, 0.08, 1.0);

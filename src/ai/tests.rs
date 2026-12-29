@@ -99,6 +99,30 @@ fn a_hard_opponent_never_comes_with_a_handful() {
 }
 
 #[test]
+fn those_who_come_later_follow_an_attack() {
+    let controllers = [Human, Ai(AiDifficulty::Hard)];
+    let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));
+    let size = |world: &World| {
+        let director = world.resource::<AiDirector>();
+        director.attacks().nth(1).map_or(0, |(_, units)| units)
+    };
+    battle.until(500.0, |world| size(world) > 0);
+    let before = size(battle.app.world());
+    assert!(before > 0, "no attack");
+    let home = battle.all(THEM, "CommandCenter")[0];
+    let front = battle.place(home) * 0.6;
+    for i in 0..10 {
+        battle.unit(
+            "Tank",
+            THEM,
+            front + at((i % 5) as f32 * 3.0 - 6.0, (i / 5) as f32 * 3.5),
+        );
+    }
+    let more = battle.until(90.0, |world| size(world) >= before + 3);
+    assert!(more.is_some(), "{before} went and nobody follows");
+}
+
+#[test]
 fn an_attack_comes_home_when_the_base_is_in_danger() {
     let controllers = [Human, Ai(AiDifficulty::Hard)];
     let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));
