@@ -2,40 +2,57 @@
 
 ## Install and start
 
-Extract the whole archive before launching. Keep the executable, `assets/` and
-the other supplied files together.
+Unpack the whole archive first. The program, the folder `assets` and the other files belong together.
 
 - **Windows:** open `launch.cmd`.
-- **Linux:** run `./launch.sh` from the extracted folder.
+- **Linux:** run `./launch.sh`.
 
-The packaged game does not require Rust or Nix. Saves and settings use your user
-data folder, so the installation can remain read-only.
+Saved games, progress and options are kept in your own user folder. The game itself is never written to.
 
-## Your first match
+## Your first battle
 
-Choose **Boot Camp** to learn gathering, construction, production and combat.
-Choose **Campaign** for missions, or **Skirmish** to select a map, factions,
-players and difficulty. Read the objective panel: mission victory conditions
-differ.
+Choose **Skirmish** and press **Start**. In your first battle a small card at the top left takes you through the
+beginning, one task after the other: look around, build a power plant, a refinery and barracks, train soldiers, and
+march. What you have to press has a golden ring around it. The options bring the card back when you want it again.
 
-Send Workers to nearby deposits, build power and keep training replacements.
-Protect your Command Center and power supply. Tanks attack ground targets;
-Rocket Infantry and Anti-Air Turrets counter aircraft. Place defenses where
-enemy approaches enter their range. Engineer Drones can capture your Command
-Center; cover their flight paths with anti-air before they reach it.
+Then choose **Campaign** for six missions that follow each other, or **Skirmish** for a battle to your taste: the
+map, the players and their armies and teams, how good the computer players are, and with how much you begin.
 
-## Controls
+## What matters
 
-- Left-click to select; drag a box to select several units.
-- Right-click ground to move, enemies to attack, or deposits to gather.
-- Hover command icons for costs, requirements and shortcut keys.
-- Use the **Attack-Move** icon or its displayed key for an armed advance.
-- Use the arrow keys or move the pointer to the screen edge to pan.
-- Use the wheel to zoom and **[ / ]** to rotate the view.
-- **Ctrl+1–9** assigns a control group; **1–9** recalls it.
-- **Esc** opens the match menu. In desktop offline matches, click **Save/Load**
-  or use **Ctrl+S/Ctrl+L**. Saving replaces the previous quicksave.
-- **F10** pauses the battle while accepting orders; press it again to resume.
+- **Ore and crystal** pay for everything. Workers bring them to the headquarters or to a refinery. They find the
+  next piece by themselves. More workers and short ways make you rich.
+- **Power.** Without enough of it training takes longer and the heavy defences and the radar go out. Watch the
+  lightning sign at the top.
+- **Everything has an answer.** Rockets stop tanks and aircraft, guns and fire stop soldiers, tanks stop vehicles
+  and buildings. Rest the pointer on a unit's button to see what it is good for.
+- **The land.** Nothing on the ground crosses cliffs, rocks, woods or water. Ramps are the only ways up. Who stands
+  high sees and shoots further.
+- **Neutral buildings.** Soldiers next to an oil derrick, a hospital or a bunker take it for your side.
+- **Losing** your headquarters and everything that could replace it, or all buildings, ends the battle. The goals
+  are at the top left.
 
-Use **Options** to adjust language, fullscreen and audio. Campaign completion
-and Boot Camp graduation persist separately from the current match save.
+## With mouse and keyboard
+
+| | |
+| --- | --- |
+| Left button | select; drag for a frame; twice for all of a kind |
+| Right button | go, attack, gather, repair, take: whatever fits what you point at |
+| Edge of the screen, arrow keys | move the view |
+| Wheel | closer and further away |
+| `[` `]` | turn the view |
+| `Q W E R`, `A S D F`, `Z X C V` | the buttons of the command card, at the same places |
+| `F1` / `F2` | next worker / the whole army |
+| `Ctrl`+`1`…`9` / `1`…`9` | make a group / select it, twice to look at it |
+| `Tab` | next kind within what is selected |
+| `Shift` | add to what is selected, or to the orders |
+| `Space` | to the last thing that happened |
+| `F10`, `Pause` | stop the clock and go on giving orders |
+| `Ctrl`+`S` / `Ctrl`+`L` | save / load |
+| `Esc` | one step back, at last the menu |
+
+## With fingers
+
+Touch to select, and touch the ground, an enemy or ore to give an order. One finger moves the view, two bring it
+closer. Hold and then drag for a frame. Hold a button to read what it does without pressing it. A building is
+placed in two steps: move its outline, then confirm.

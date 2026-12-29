@@ -1,52 +1,24 @@
-# Steam Content Survey Draft
+# Draft for the Steam content survey
 
-Unsubmitted development draft, checked against the [Steamworks Content Survey
-documentation](https://partner.steamgames.com/doc/gettingstarted/contentsurvey)
-on 2026-10-12. Steam distinguishes content produced during development from
-content generated while the product runs; disclosure does not replace the
-distribution rights and marketing review.
+Not submitted. Steam asks what in the game was made with generative AI, before release and while it runs
+([documentation](https://partner.steamgames.com/doc/gettingstarted/contentsurvey)).
 
-## Pre-generated AI content
+## Made before release
 
-Proposed description:
+> The bodies of the infantry were shaped by an open image-to-3D model from generated pictures, and then rebuilt, rigged,
+> painted and armed by hand-written scripts. Large parts of the program, the texts and the scripts that build the other
+> models, textures and sounds were written with the help of an AI coding tool.
 
-> AI tools were used during development to create campaign illustrations,
-> the menu background, an armor texture, prerecorded unit and announcer voices,
-> and UI artwork. These are packaged as fixed content; the game does not
-> generate images, voices or other generative AI content during play.
+`ASSETS.md` lists the origin of every file. The answer has to be compared with it, and with the sounds and voices, before
+it is submitted.
 
-The installed inventory includes six original campaign illustrations and 32
-fixed English/Chinese voice files. Native entity portraits are renders of the
-actual Kenney/authored game geometry, with separate model-source records.
-The original generated desert menu background is now installed and passed
-three native menu/setup screenshot checks at 900×720 and 1920×1080. Original
-cursor graphics are authored SVG geometry rasterized into a fixed four-frame
-atlas; native loaded pixels and state metadata were checked, while final
-browser appearance and click alignment remain unverified. Source records are
-in `art/campaign/`, `art/voice/`, `art/portraits/`, `art/menu-background/` and
-`art/cursors/`. Six unused legacy VFX textures were retired from runtime assets.
-These development checks do not establish final-package acceptance or complete
-provider-term and distribution-rights review.
+## Made while the game runs
 
-The current promotional illustration and capsule derivatives also use generated
-art, recorded in `art/steam/keyart-v1/` and `art/steam/capsules-v2/`. They remain
-unpublished and are illustrations, not gameplay captures. Valve focuses this
-survey section on content players consume, rather than developer efficiency
-tools. Keep coding-tool history in provenance records; reconcile any AI-assisted
-player-facing narrative and localization before submitting the final description.
+> None. Computer players follow rules; no model runs in the game and none is contacted.
 
-## Live-generated AI content
+## Mature content
 
-Proposed answer: none. The runtime uses fixed assets and ordinary game logic
-for opponents. Generative image/speech models and the developer's ASR tools are
-not shipped or invoked by the game.
+> Stylised war between machines and armoured soldiers: gunfire, explosions, wrecks. Soldiers fall down when they are hit.
+> There is no blood, no nudity, no gambling, no drugs and no strong language.
 
-## Final review still required
-
-Inspect all six briefings, combat effects, voices, text and shipped files before
-answering the general/mature-content fields. Combat includes explosions,
-wreckage and unit destruction; regional ratings have not been established.
-Reconcile this draft with the final archive inventory and close the outstanding
-source/notice/provider-term gaps in `ASSET_PROVENANCE.md` and
-`RUST_DEPENDENCY_MATERIALS.md`. No rights attestation or survey submission has
-been made.
+Watch a whole campaign before answering; ratings in single countries have not been looked at.

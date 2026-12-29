@@ -22,7 +22,7 @@ docker run --rm -v "$ROOT:/work" -v "${CARGO_HOME:-$HOME/.cargo}/registry:/usr/l
   if [ "$PROFILE" = release ]; then
     cargo build --locked --release --target x86_64-pc-windows-gnu --bin bevy-open-rts
   else
-    cargo build --locked --target x86_64-pc-windows-gnu --bin bevy-open-rts --bin capture
+    cargo build --locked --target x86_64-pc-windows-gnu --bin bevy-open-rts
   fi
   python3 scripts/package_windows_cross.py "$PROFILE" "$PACKAGE_TAG"
 ' > "$ROOT/logs/windows-cross-$PROFILE${PACKAGE_TAG:+-$PACKAGE_TAG}.log" 2>&1

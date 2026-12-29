@@ -37,8 +37,6 @@ subprocess.run(['x86_64-w64-mingw32-strip', '--strip-debug', str(stage / binary.
 shutil.copytree(root / 'assets', stage / 'assets', ignore=shutil.ignore_patterns('*.full.ttf'))
 shutil.copy2(root / 'docs/PLAYER_GUIDE.md', stage / 'README.md')
 shutil.copy2(root / 'docs/WINDOWS_DELIVERY.md', stage / 'BUILD_NOTES.md')
-for notice in ('ASSET_PROVENANCE.md', 'asset-source-hashes.json'):
-    shutil.copy2(root / 'docs' / notice, stage / notice)
 shutil.copy2(root / 'docs' / 'RUST_DEPENDENCY_MATERIALS.md', stage / 'RUST_DEPENDENCY_MATERIALS.md')
 # These are curated source-component notices, not complete license clearance.
 shutil.copytree(root / 'docs' / 'third-party' / 'rust', stage / 'docs' / 'third-party' / 'rust')

@@ -1,0 +1,40 @@
+# The game in a browser
+
+The page is a small program of its own (`web/`) around the game, which is one engine file and many asset files. It
+can be installed, and it keeps what has been downloaded for playing without a network.
+
+## What is loaded when
+
+- **Start** loads the engine and what the menus need. A battle needs much more: models, ground, sounds. That is
+  fetched when the first battle begins, after the page has said how much it is. Going back at this point starts
+  nothing, and what has arrived is kept.
+- `MENU_FILES` in `src/web_delivery.rs` lists what the menus may read. `tools/generate_web_manifest.py` and
+  `web/sw.js` sort files by the same list. The game waits with everything else until the page says that the battle
+  files are there.
+- Every file is known by its hash and never changes under its address. An update therefore loads only what is new,
+  and only after the player has agreed. A running match is never reloaded.
+- **Downloads** on the page shows what is kept, loads everything at once, or removes it.
+- The build puts a list of permitted files into `target/web-dist/`, nothing else. The two releases before the
+  current one stay available for pages that are still open.
+
+## Fingers
+
+Screens whose short side is below 520 pixels get the layout for fingers (`Screen` in `src/ui.rs`): larger buttons,
+the map at the top. The controls are in the [player guide](PLAYER_GUIDE.md). A phone held upright is asked to turn.
+
+## Tests
+
+```sh
+npm ci --prefix scripts/browser-smoke
+export NODE_PATH="$PWD/scripts/browser-smoke/node_modules"
+python3 -m unittest discover -s tools -p 'test_*.py'    # list of files, releases, reuse of the engine
+node tools/test_pwa_cache.cjs                           # the keeper of the files
+node tools/test_pwa_demand.cjs                          # what is fetched when, and playing offline
+node tools/test_pwa_update_ui.cjs                       # the page before the game, and updates
+node tools/test_download_retry.cjs                      # broken downloads
+node tools/test_live_delivery.cjs                       # the real game on a phone's screen, then offline
+npm --prefix scripts/browser-smoke run multiplayer      # two browsers in one match
+```
+
+The first five put a stand-in in the place of the engine; the last two need a build and a browser with WebGPU.
+Real phones have not been tested.

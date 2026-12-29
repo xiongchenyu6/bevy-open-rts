@@ -1,52 +1,33 @@
-# Steam Store Copy Draft
+# Draft for the Steam store page
 
-Working title: **Open RTS**, matching the in-game heading and original wordmark. This is reviewable copy, not a published listing.
-Current release acceptance remains in [RELEASE_READINESS.md](RELEASE_READINESS.md).
+Not published. Working title: **Open RTS**.
 
 ## Short description
 
-Build a base, control resources, and command infantry, armor, and aircraft in a stylized sci-fi RTS. Hold the line through a six-mission campaign or choose your faction and battlefield in skirmish.
+Dig ore, raise a base and take the enemy's apart. Three armies with machines of their own, eight battlefields whose
+cliffs, rivers and rocks decide where the fight happens, six missions, skirmishes and matches online.
 
 ## About this game
 
-Build your foothold, protect your power supply, and choose where to fight.
-Open RTS combines base construction and resource gathering with infantry,
-armored vehicles, aircraft, and support powers.
+Your headquarters stands, two workers are already digging, and somewhere behind the next cliff somebody else has
+started too.
 
-The six-mission campaign moves from holding a defensive line to breaking a
-siege and striking enemy command centers. Each mission has its own objective;
-protecting your headquarters and replacing losses matter as much as pushing
-forward.
+- **Three armies.** The Alliance builds clean machines and calls down strikes from orbit. The Demons roll in on
+  riveted iron, burn what is in front of them and fight harder when they are hurt. The Chaos glides, bends light and
+  hides behind shields that grow back.
+- **Land that matters.** Cliffs stop tanks, shells and looks. Ramps, fords and passes are worth holding. Howitzers fire over
+  all of it, as long as somebody sees the target.
+- **An answer to everything.** Rockets against tanks, fire against soldiers, flak against what flies. Units that
+  survive get better.
+- **Six missions** from a thin defensive line to the last headquarters.
+- **Skirmishes** with up to eight sides in teams of your choice, against computer players from beginner to hard.
+- **Online matches** in rooms that you open to everybody or to friends with a code.
+- Pause whenever you like and go on giving orders, save and go on later.
 
-In skirmish, choose Alliance, Demon, or Chaos, select one of eight battlefields,
-and configure the players, teams, starting resources, and AI difficulty.
-Scout the terrain, counter enemy forces, and defend the economy that keeps
-your army moving.
+## Before any of this is used
 
-Boot Camp teaches gathering, construction, production, movement, and combat
-through guided play. Tactical pause lets you issue orders while the battle
-clock is stopped. Offline matches support a local quicksave, and campaign
-completion is stored separately from the current match.
-
-## Internal claim review — do not copy into Steam
-
-| Claim | Source and required acceptance |
-| --- | --- |
-| Six missions | `src/campaign.rs`; old pinned ordered sequence/persistence passes; new same-App/retry/AI audit pending. |
-| Three skirmish factions/eight maps | Registry and `src/maps.rs`; old72-case canonical matrix resolves; balance and current AI revalidation pending. |
-| Four AI difficulty choices | Source profiles exist; old difficulty sweep has genuine timeouts. Do not claim balanced difficulty yet. |
-| Boot Camp/pause/local saves | Existing runtime proofs; broadened unit-order restoration and current source checks pending. |
-| Online multiplayer | Implemented; current artifact peer/host-human protection and forced-relay match verification required before adding store feature claims. |
-| Windows/Linux support | Intended targets; Wine/development and Linux checkpoint evidence do not yet establish final release/platform acceptance. |
-| System requirements | Leave CPU/GPU/RAM/storage numbers unset until measured on final packages. |
-
-Controller, Steam Deck, Steam Cloud, achievements, pricing, and a release date
-have no approved listing claims here. This preserves the verification scope;
-it does not remove any required game feature from the release plan.
-
-The copy uses plain product language and omits promotional links, dated claims,
-and simulated Steam interface graphics, following the
-[Steamworks description guidance](https://partner.steamgames.com/doc/store/page/description?l=english).
-Keep review notes and this reference outside the player-facing description.
-
-Original branding candidates and current export sizes are recorded in [Steam media preparation](STEAM_MEDIA.md). Final gameplay captures, capsule compositions and client placement remain pending.
+- The list has to be true of the release build. Online matches need a test between real players in different places.
+- System requirements have not been measured on real players' computers.
+- Pictures for the store: at least five of the running game at 1920×1080 or more, without editing, and capsule art. `shot`
+  takes the pictures (see the head of `src/bin/shot.rs`); capsule art does not exist.
+- Nothing here mentions controllers, Steam Deck, cloud saves or achievements, because there are none.

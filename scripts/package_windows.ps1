@@ -36,9 +36,6 @@ Copy-Item -LiteralPath (Join-Path $Root 'assets') -Destination $Stage -Recurse
 Get-ChildItem -LiteralPath (Join-Path $Stage 'assets') -Filter '*.full.ttf' -Recurse -File | Remove-Item
 Copy-Item -LiteralPath (Join-Path $Root 'docs/PLAYER_GUIDE.md') -Destination (Join-Path $Stage 'README.md')
 Copy-Item -LiteralPath (Join-Path $Root 'docs/WINDOWS_DELIVERY.md') -Destination (Join-Path $Stage 'BUILD_NOTES.md')
-foreach ($Notice in @('ASSET_PROVENANCE.md', 'asset-source-hashes.json')) {
-    Copy-Item -LiteralPath (Join-Path $Root "docs/$Notice") -Destination (Join-Path $Stage $Notice)
-}
 Copy-Item -LiteralPath (Join-Path $Root 'ASSETS.md') -Destination (Join-Path $Stage 'ASSETS.md')
 Copy-Item -LiteralPath (Join-Path $Root 'docs/RUST_DEPENDENCY_MATERIALS.md') -Destination $Stage
 $RustNotices = Join-Path $Stage 'docs/third-party'
