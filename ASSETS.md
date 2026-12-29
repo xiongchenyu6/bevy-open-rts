@@ -42,8 +42,7 @@ Blasts, thrown dirt, flames and smoke, simulated with Blender's gas solver (`fir
 | `ui/cursors.png` | the pointers, drawn by `cursors.py` |
 | `web/icons/*.png` | the icon of the game, the tank of the Alliance, by `icons.py` |
 | `ui/cameos.jpg` | portraits of all units and buildings, rendered from the game's own models by `cameos.py`; `montage` puts them on the sheet in the order of `cameos.txt` |
-| `ui/title.jpg` | the picture behind the menus, by `title.py`: the game's own models, ground and fire under a photographed sky, belfast_sunset_puresky of Poly Haven (CC0) |
-| `campaign/mission_*.jpg` | scenes from the battlefields of the missions, taken with `shot battle` in the game itself |
+| `ui/title.jpg`, `campaign/mission_*.jpg` | the picture behind the menus and those of the missions, by `scenes.py`: the game's own models, ground, rocks, plants and fire under photographed skies of Poly Haven (CC0): belfast_sunset, sunflowers, qwantani_dusk_2, overcast_soil, rustig_koppie and wasteland_clouds, all "puresky" |
 | `fonts/BarlowCondensed-*.ttf` | [Barlow](https://github.com/jpt/barlow) by Jeremy Tribby, SIL Open Font License 1.1 |
 | `fonts/wqy-microhei-ui.ttf` | the Chinese signs that the game uses, cut out of WenQuanYi Micro Hei (Apache-2.0 or GPL-3 with font exception) by `scripts/subset_font.sh`; see `fonts/WQY-LICENSE-PROVENANCE.md` |
 

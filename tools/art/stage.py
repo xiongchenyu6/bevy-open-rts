@@ -1,4 +1,4 @@
-"""The built models of the game in Blender, for pictures of them. Used by cameos.py and title.py."""
+"""The built models of the game in Blender, for pictures of them. Used by cameos.py and scenes.py."""
 import json
 import os
 import sys

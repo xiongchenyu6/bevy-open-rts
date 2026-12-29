@@ -12,7 +12,8 @@
 //!   shot play <map|menu> <dir> <WxH> <step>...
 //!       plays like a person, against a computer on this map or from the main menu. Steps:
 //!       wait=<seconds> skip=<seconds> (undrawn and quicker; when the match is over it goes on
-//!       after the step `end`, if there is one)
+//!       after the step `end`, if there is one) built=<name> (the same, until an own building with
+//!       this name stands)
 //!       snap=<name> film=<name>,<seconds> press=<name of a control> try=<name> (press it if it
 //!       is there) touch=<name> (with a finger) rest=<name> (keep the pointer there)
 //!       until=<name> (waits for a control that comes from the net) pace=<frames> (measures how
@@ -188,18 +189,12 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
             }
             "skip" => {
                 let [seconds] = numbers(how)?;
-                let until = shot_clock(&app) + seconds;
-                shot_draw(&mut app, false);
-                while shot_clock(&app) < until && !shot_match_is_over(&app) {
-                    app.update();
-                }
-                println!("skip: {}", shot_state(&mut app));
+                skip(&mut app, seconds, |_| false);
                 if shot_match_is_over(&app) {
                     next = next.max(end);
                 }
-                shot_draw(&mut app, true);
-                run(&mut app, 8);
             }
+            "built" => skip(&mut app, 120.0, |app| shot_find_own(app, how).is_some()),
             "end" => {}
             "snap" => save(&mut app, dir.join(format!("{how}.png")))?,
             "pace" => {
@@ -341,6 +336,18 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
         }
     }
     Ok(())
+}
+
+/// Lets the match go on undrawn and quicker, for so many seconds or until it is enough.
+fn skip(app: &mut App, seconds: f32, mut is_enough: impl FnMut(&mut App) -> bool) {
+    let until = shot_clock(app) + seconds;
+    shot_draw(app, false);
+    while shot_clock(app) < until && !shot_match_is_over(app) && !is_enough(app) {
+        app.update();
+    }
+    println!("skip: {}", shot_state(app));
+    shot_draw(app, true);
+    run(app, 8);
 }
 
 fn click(app: &mut App, button: MouseButton) {

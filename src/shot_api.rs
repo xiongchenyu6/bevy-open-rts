@@ -371,10 +371,12 @@ pub fn shot_look(app: &mut App, x: f32, z: f32, distance: f32) {
 
 /// The good place nearest to a point for the building that is in the hand.
 pub fn shot_find_site(app: &mut App, x: f32, z: f32) -> Option<Vec3> {
+    /// People build closer together than computer players.
+    const LANE_M: f32 = 2.6;
     let find = move |mode: Res<CommandMode>, sites: BuildingSites| {
         let plan = mode.pending_structure_placement?;
         let def = registry::entity(plan.id)?;
-        sites.find(OWN, def, Vec3::new(x, 0.0, z), plan.yaw)
+        sites.find(OWN, def, Vec3::new(x, 0.0, z), plan.yaw, LANE_M)
     };
     app.world_mut().run_system_once(find).ok()?
 }

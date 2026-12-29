@@ -560,7 +560,7 @@ fn site_for(side: &Side, def: &'static registry::EntityDef, senses: &Senses) -> 
         }
     };
     let wanted = side.home + front * ahead + right * aside;
-    senses.sites.find(side.team, def, wanted, GATE_YAW)
+    senses.sites.find(side.team, def, wanted, GATE_YAW, LANE_M)
 }
 
 /// Whether an enemy started closer to a place.
@@ -599,7 +599,7 @@ fn refinery_site(side: &Side, def: &'static registry::EntityDef, senses: &Senses
     } else {
         middle + way.normalize() * 3.0
     };
-    senses.sites.find(side.team, def, place, GATE_YAW)
+    senses.sites.find(side.team, def, place, GATE_YAW, LANE_M)
 }
 
 /// How an army should be made up, by price. Units against aircraft are wanted when there are any.

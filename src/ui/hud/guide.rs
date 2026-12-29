@@ -62,7 +62,7 @@ impl Step {
                 .is_some_and(|id| scene.buildings.contains(&id)),
             Self::Soldiers => scene.fighters >= FIRST_ARMY,
             Self::March => scene.has_marched,
-            Self::Company => scene.fighters >= COMPANY && scene.lacking().is_none(),
+            Self::Company => scene.company() == COMPANY,
             Self::Win => scene.has_read,
         }
     }
@@ -182,6 +182,13 @@ struct Scene {
 }
 
 impl Scene {
+    /// How much of the company stands. Others do not make up for a kind that is lacking.
+    fn company(&self) -> usize {
+        let flak = self.flak_id.map_or(0, |_| FLAK.saturating_sub(self.flak));
+        let lacking = TANKS.saturating_sub(self.tanks) + flak;
+        self.fighters.min(COMPANY - lacking)
+    }
+
     /// The vehicle that the company needs next.
     fn lacking(&self) -> Option<Id> {
         if self.tanks < TANKS {
@@ -199,15 +206,15 @@ pub(super) struct Guide {
     view: Option<Vec3>,
     seconds: f32,
     lacking: Option<Id>,
-    fighters: usize,
+    company: usize,
 }
 
 /// The step as it is shown.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Task {
     step: Step,
-    /// How far the force has grown.
-    fighters: Option<usize>,
+    /// How much of the company stands.
+    company: Option<usize>,
     is_finger: bool,
     faction: Option<SkirmishFaction>,
 }
@@ -266,9 +273,9 @@ fn go_on(
         scene.has_worker_in_hand |= is_selected && unit.is_some_and(can_unit_collect_resources);
         scene.has_marched |= has_ordered && is_selected && is_armed && unit.is_some();
     }
-    let (lacking, fighters) = (scene.lacking(), scene.fighters);
-    if (guide.lacking, guide.fighters) != (lacking, fighters) {
-        (guide.lacking, guide.fighters) = (lacking, fighters);
+    let (lacking, company) = (scene.lacking(), scene.company());
+    if (guide.lacking, guide.company) != (lacking, company) {
+        (guide.lacking, guide.company) = (lacking, company);
     }
     if step.is_done(&scene) {
         guide.step += 1;
@@ -296,7 +303,7 @@ pub(super) fn show(
         .filter(|_| preferences.first_steps);
     let task = step.map(|step| Task {
         step: *step,
-        fighters: (*step == Step::Company).then_some(guide.fighters),
+        company: (*step == Step::Company).then_some(guide.company),
         is_finger: input.is_finger,
         faction: factions.faction(visible.team),
     });
@@ -328,8 +335,8 @@ pub(super) fn show(
                         Letters::Strong(17.0),
                         ink::TEXT,
                     ));
-                    if let Some(fighters) = task.fighters {
-                        let count = format!("{}/{COMPANY}", fighters.min(COMPANY));
+                    if let Some(company) = task.company {
+                        let count = format!("{company}/{COMPANY}");
                         head.spawn(words(count, Letters::Strong(17.0), ink::GOLD));
                     }
                     head.spawn(Node {
@@ -451,6 +458,8 @@ mod tests {
         assert_eq!(scene.lacking(), Some("Tank"));
         scene.tanks = TANKS;
         assert_eq!(scene.lacking(), Some("FlakHoverTank"));
+        scene.fighters = 3 * COMPANY;
+        assert_eq!(scene.company(), COMPANY - FLAK);
         assert_eq!(next(&scene), Some(Step::Company));
         scene.flak = FLAK;
         assert_eq!(next(&scene), Some(Step::Win));

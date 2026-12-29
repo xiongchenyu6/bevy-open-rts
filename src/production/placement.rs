@@ -231,14 +231,15 @@ impl BuildingSites<'_, '_> {
         })
     }
 
-    /// The best free site around `wanted` for a computer player: with lanes to its neighbours, and
-    /// not between the resources and home.
+    /// The best free site around `wanted`: with lanes of this width to its neighbours, and not
+    /// between the resources and home.
     pub(crate) fn find(
         &self,
         team: Team,
         def: &registry::EntityDef,
         wanted: Vec3,
         yaw: f32,
+        lane: f32,
     ) -> Option<Vec3> {
         (0..22)
             .flat_map(|ring| {
@@ -254,7 +255,7 @@ impl BuildingSites<'_, '_> {
                 let plan = plan_plot(def, *place, yaw);
                 self.is_on_map(&plan, 1.0)
                     && self.is_near_base(team, &plan)
-                    && self.check_ground(team, def, *place, yaw, LANE_M).is_ok()
+                    && self.check_ground(team, def, *place, yaw, lane).is_ok()
                     && !self.is_in_the_way_of_workers(team, &plan)
             })
     }

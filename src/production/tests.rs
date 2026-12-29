@@ -44,7 +44,7 @@ fn computer_players_keep_the_way_to_the_ore_open() {
     }
     battle.run(FRAME);
     let plant = registry::entity("PowerReactor").unwrap();
-    let find = move |sites: BuildingSites| sites.find(US, plant, at(6.0, 0.0), GATE_YAW);
+    let find = move |sites: BuildingSites| sites.find(US, plant, at(6.0, 0.0), GATE_YAW, LANE_M);
     let world = battle.app.world_mut();
     let site = world.run_system_once(find).unwrap().expect("a site");
     assert!(site.x < 0.0 || site.z.abs() > 4.0, "{site}");
