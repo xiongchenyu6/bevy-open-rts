@@ -8,6 +8,7 @@ const http = require('node:http');
 const {spawnSync} = require('node:child_process');
 const {gzipSync} = require('node:zlib');
 const {chromium} = require('playwright-core');
+const {until} = require('./test_pwa_cache.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const OUTPUT = path.resolve(process.env.PWA_TEST_OUTPUT || 'target/pwa-update-ui-tests');
 const results = [];
@@ -317,7 +318,7 @@ async function main() {
     legacyMode = false;
     await page.reload();
     await page.locator('#start').waitFor();
-    await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.getRegistration()).waiting));
+    await until(page, async () => Boolean((await navigator.serviceWorker.getRegistration()).waiting));
     let migrations = 0;
     page.on('request', request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) migrations++; });
     await page.locator('#start').click();

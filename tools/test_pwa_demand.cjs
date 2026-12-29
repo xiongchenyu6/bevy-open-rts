@@ -8,7 +8,7 @@ const http = require('node:http');
 const {spawnSync} = require('node:child_process');
 const {gzipSync} = require('node:zlib');
 const {chromium} = require('playwright-core');
-const {rpc: fullRpc, waiting, install} = require('./test_pwa_cache.cjs');
+const {rpc: fullRpc, until, waiting, install} = require('./test_pwa_cache.cjs');
 const rpc = (page, target, type, extra = {}) => fullRpc(page, target, type, {groups: undefined, ...extra});
 const ROOT = path.resolve(__dirname, '..');
 const OUTPUT = path.resolve(process.env.PWA_TEST_OUTPUT || 'target/pwa-demand-tests');
@@ -20,7 +20,7 @@ async function accept(page, expectedInstalled) {
   const prepared = await rpc(page, 'waiting', 'PREPARE');
   assert.equal(prepared.type, 'DONE', JSON.stringify(prepared));
   assert.equal((await rpc(page, 'waiting', 'ACTIVATE')).type, 'DONE');
-  await page.waitForFunction(async () => { const reg = await navigator.serviceWorker.getRegistration(); return !reg.waiting && reg.active?.state === 'activated' && navigator.serviceWorker.controller === reg.active; });
+  await until(page, async () => { const reg = await navigator.serviceWorker.getRegistration(); return !reg.waiting && reg.active?.state === 'activated' && navigator.serviceWorker.controller === reg.active; });
   if (expectedInstalled) {
     const ledger = await page.evaluate(async () => {
       const name = (await caches.keys()).find(name => name.endsWith('-manifests'));

@@ -17,7 +17,7 @@
 //!       snap=<name> film=<name>,<seconds> press=<name of a control> try=<name> (press it if it
 //!       is there) touch=<name> (with a finger) rest=<name> (keep the pointer there)
 //!       until=<name> (waits for a control that comes from the net) pace=<frames> (measures how
-//!       long a frame takes, with and without the picture)
+//!       long a frame takes, with and without the picture, and each pass on the graphics card)
 //!       point=x,y click=x,y order=x,y (right button) frame=x,y,x,y tap=x,y swipe=x,y,x,y
 //!       hold=<x,y or name> lift=<x,y or name> (a finger that stays) key=<KeyCode> wheel=<lines>
 //!       look=x,z,distance see=<name of an own unit or building> site=x,z (looks at the best place
@@ -211,6 +211,7 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
                 let (without, with) = (measure(false)?, measure(true)?);
                 let state = shot_state(&mut app);
                 println!("pace: {with:.1} ms a frame, {without:.1} without the picture; {state}");
+                println!("pace: {}", shot_passes(&app));
             }
             "film" => {
                 let (name, seconds) = how.split_once(',').ok_or("film=<name>,<seconds>")?;

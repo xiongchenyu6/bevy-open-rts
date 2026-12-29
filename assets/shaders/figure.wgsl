@@ -314,10 +314,10 @@ fn fragment(in: Seen) -> @location(0) vec4<f32> {
         let above = in.rest.y - front_height(figure) + ragged;
         let hue = craft(style);
         if above > 0.0 {
-            // The part that is still to come: thin lines of light.
+            // The part that is still to come: thin lines of light. On a level face a line would be the whole face.
             let level = abs(fract(in.rest.y * 4.0 - globals.time * 0.25) - 0.5) * 0.25;
-            let edge = max(line_width * 0.9, 0.006);
-            if level > edge && rim < 0.55 { discard; }
+            let is_line = level < max(line_width * 0.9, 0.006) && abs(pbr.N.y) < 0.95;
+            if !is_line && rim < 0.55 { discard; }
             return vec4(veil(hue * (0.45 + 1.1 * rim), in.world_position.xyz), 1.0);
         }
         let depth = select(9.0, 2.2, style > 0.5 && style < 1.5);

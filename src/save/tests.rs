@@ -70,7 +70,7 @@ fn a_mission_goes_on_where_it_was() {
 #[test]
 fn a_player_remembers_what_was_explored() {
     let mut battle = running();
-    let explored = battle.resource::<FogOfWar>().explored.clone();
+    let explored = battle.resource::<FogOfWar>().explored().to_vec();
     assert!(explored.contains(&true) && explored.contains(&false));
     let save = written(&collect_save_game(battle.app.world_mut()).unwrap());
     assert_eq!(cells_from_runs(&save.explored), explored);

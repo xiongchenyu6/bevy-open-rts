@@ -98,7 +98,7 @@ pub(crate) fn collect_save_game(world: &mut World) -> Option<SaveGame> {
         settings: world.resource::<MatchSetupSettings>().clone(),
         ai_waves: world.resource::<AiDirector>().waves(),
         weather: world.resource::<WeatherState>().clone(),
-        explored: run_lengths(&world.resource::<FogOfWar>().explored),
+        explored: run_lengths(world.resource::<FogOfWar>().explored()),
         remembered,
         battlefield: take_battlefield(world),
     })
@@ -166,7 +166,9 @@ pub(crate) fn apply_loaded_save(world: &mut World) {
     }
     world.resource_mut::<AiDirector>().recall(&save.ai_waves);
     *world.resource_mut::<WeatherState>() = save.weather;
-    world.resource_mut::<FogOfWar>().explored = cells_from_runs(&save.explored);
+    world
+        .resource_mut::<FogOfWar>()
+        .remember(cells_from_runs(&save.explored));
     let known = world
         .query::<(Entity, &StableId)>()
         .iter(world)

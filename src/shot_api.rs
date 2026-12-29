@@ -3,6 +3,7 @@
 
 use bevy::{
     camera::RenderTarget,
+    diagnostic::DiagnosticsStore,
     ecs::system::RunSystemOnce,
     input::{
         ButtonState,
@@ -10,7 +11,7 @@ use bevy::{
         mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel},
         touch::{TouchInput, TouchPhase},
     },
-    render::render_resource::TextureFormat,
+    render::{diagnostic::RenderDiagnosticsPlugin, render_resource::TextureFormat},
     ui::UiSystems,
     window::{WindowRef, WindowResolution},
 };
@@ -46,6 +47,7 @@ pub fn build_shot_app(width: u32, height: u32, frame: std::time::Duration) -> Ap
         exit_condition: bevy::window::ExitCondition::DontExit,
         ..default()
     }))
+    .add_plugins(RenderDiagnosticsPlugin)
     .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
     add_match(&mut app);
     add_presentation(&mut app);
@@ -148,6 +150,27 @@ pub fn shot_draw(app: &mut App, draws: bool) {
     for mut camera in cameras.iter_mut(world) {
         camera.is_active = draws;
     }
+}
+
+/// How many milliseconds the graphics card needs for each part of a picture, the longest first.
+pub fn shot_passes(app: &App) -> String {
+    let store = app.world().resource::<DiagnosticsStore>();
+    let mut passes = store
+        .iter()
+        .filter_map(|pass| {
+            let name = pass.path().as_str().strip_prefix("render/")?;
+            let name = name.strip_suffix("/elapsed_gpu")?;
+            let mut times = pass.values().copied().collect::<Vec<_>>();
+            times.sort_by(f64::total_cmp);
+            Some((name, *times.get(times.len() / 2)?))
+        })
+        .collect::<Vec<_>>();
+    passes.sort_by(|a, b| b.1.total_cmp(&a.1));
+    passes
+        .iter()
+        .map(|(name, time)| format!("{name} {time:.2}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Where hits landed in the last seconds.

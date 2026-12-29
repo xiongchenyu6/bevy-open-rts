@@ -13,6 +13,8 @@ use super::*;
 /// Pixels of the picture from west to east.
 const ACROSS: usize = 320;
 const REDRAW_SECONDS: f32 = 0.04;
+/// The fog on it follows at a slower pace.
+const VEIL_SECONDS: f32 = 0.2;
 /// What has never been seen is dark, what is out of sight dim.
 const UNSEEN: f32 = 0.36;
 const REMEMBERED: f32 = 0.66;
@@ -31,10 +33,37 @@ struct RadarNote;
 struct Minimap {
     image: Handle<Image>,
     ground: Vec<u8>,
+    /// The ground under the fog, and which picture of the fog that was.
+    veiled: Vec<u8>,
+    veil: Option<u32>,
     size: UVec2,
     since_redraw: f32,
+    since_veil: f32,
     /// The view follows the pointer that was pressed on the map.
     is_held: bool,
+}
+
+impl Minimap {
+    /// Lays the fog over the ground.
+    fn lay_veil(&mut self, fog: &FogOfWar) {
+        self.veil = Some(fog.pictures);
+        let columns = (0..ACROSS)
+            .map(|x| (x * 2 + 1) * FOG_TEXELS / (ACROSS * 2))
+            .collect::<Vec<_>>();
+        let rows = self.veiled.chunks_exact_mut(ACROSS * 4);
+        for (y, (row, ground)) in rows.zip(self.ground.chunks_exact(ACROSS * 4)).enumerate() {
+            let shown = fog.shown_row((y as f32 + 0.5) / self.size.y as f32);
+            let pixels = row.chunks_exact_mut(4).zip(ground.chunks_exact(4));
+            for ((pixel, ground), column) in pixels.zip(&columns) {
+                let seen = shown[*column];
+                let light = UNSEEN.lerp(REMEMBERED, seen.y).lerp(SEEN, seen.x);
+                let light = (light * 256.0) as u32;
+                for (pixel, ground) in pixel.iter_mut().zip(ground).take(3) {
+                    *pixel = (*ground as u32 * light / 256).min(255) as u8;
+                }
+            }
+        }
+    }
 }
 
 /// The ground as a picture that can be painted over again and again.
@@ -59,6 +88,9 @@ fn hang_up_map(
     let height = overview_height(&field, ACROSS);
     minimap.size = uvec2(ACROSS as u32, height as u32);
     minimap.ground = overview_pixels(&field, ACROSS);
+    minimap.veiled = minimap.ground.clone();
+    minimap.veil = None;
+    minimap.since_veil = VEIL_SECONDS;
     minimap.image = images.add(canvas_of(&field));
     minimap.since_redraw = REDRAW_SECONDS;
     let shape = minimap.size.as_vec2();
@@ -230,10 +262,15 @@ fn draw_map(
     cameras: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
 ) {
     minimap.since_redraw += time.delta_secs();
+    minimap.since_veil += time.delta_secs();
     if minimap.since_redraw < REDRAW_SECONDS {
         return;
     }
     minimap.since_redraw = 0.0;
+    if minimap.since_veil >= VEIL_SECONDS && minimap.veil != Some(known.fog.pictures) {
+        minimap.since_veil = 0.0;
+        minimap.lay_veil(&known.fog);
+    }
     let Some(mut image) = images.get_mut(&minimap.image) else {
         return;
     };
@@ -242,22 +279,7 @@ fn draw_map(
     };
     let size = minimap.size.as_vec2();
     let everything = known.visible.all_players_visible();
-    for (i, (pixel, ground)) in pixels
-        .chunks_exact_mut(4)
-        .zip(minimap.ground.chunks_exact(4))
-        .enumerate()
-    {
-        let place = vec2((i % ACROSS) as f32 + 0.5, (i / ACROSS) as f32 + 0.5) / size;
-        let seen = if everything {
-            Vec2::ONE
-        } else {
-            known.fog.shown_at(place)
-        };
-        let light = UNSEEN.lerp(REMEMBERED, seen.y).lerp(SEEN, seen.x);
-        for (pixel, ground) in pixel.iter_mut().zip(ground).take(3) {
-            *pixel = (*ground as f32 * light) as u8;
-        }
-    }
+    pixels.copy_from_slice(&minimap.veiled);
 
     let mut canvas = Canvas {
         pixels,
