@@ -132,6 +132,8 @@ type MarkedItem<'a> = (
 
 /// Whoever has less health than this shows it all the time.
 const WEAK_BELOW: f32 = 0.5;
+/// Who is alive has something left in the bar, however little it is.
+const LEAST_SHOWN: f32 = 0.1;
 
 /// Rings around what is selected or under the mouse, and bars over everybody who matters now.
 fn mark_things(
@@ -190,7 +192,8 @@ fn mark_things(
         }
         let over = chalk.sprites.up * 0.15;
         let bar = if site.is_some() { top + over } else { top };
-        chalk.bar(bar, half, health.ratio(), health_colour(health.ratio()));
+        let left = health.ratio();
+        chalk.bar(bar, half, left.max(LEAST_SHOWN), health_colour(left));
         if let Some(shield) = shield.filter(|shield| shield.max > 0.0) {
             let share = shield.current / shield.max;
             let half = vec2(half.x, 0.034);
