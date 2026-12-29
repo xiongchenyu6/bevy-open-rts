@@ -1,13 +1,29 @@
 //! Pictures of the real game, drawn offscreen without a window.
 //!
 //!   shot maps <dir>                                  plans of all maps
-//!   shot look <map> <dir> <WxH> <x,z,distance>...    the battlefield at these places, no interface, no fog
+//!   shot look <map[@weather]> <dir> <WxH> <x,z,distance>...
+//!       the battlefield at these places, no interface, no fog; weather is clear, overcast or storm
+//!   shot models <map[@weather]> <dir> <WxH> <x,z,distance> <id:x,z,turn[:state]>...
+//!       models at these places, state like turret=40,damage=0.5 (names: `shot_place_model`)
+//!   shot battle <map[@weather]> <dir> <WxH> <side> <side> <moment>...
+//!       two computer players (sides like `duel`); a moment is second[+seconds][:distance[:x,z]]:
+//!       a picture at this second, or a film of so many seconds; without a place it looks at the
+//!       fight that is going on, or waits for the next one
+//!   shot play <map|menu> <dir> <WxH> <step>...
+//!       plays like a person, against a computer on this map or from the main menu. Steps:
+//!       wait=<seconds> snap=<name> film=<name>,<seconds> press=<name of a control> rest=<name>
+//!       point=x,y click=x,y order=x,y (right button) frame=x,y,x,y tap=x,y hold=x,y swipe=x,y,x,y
+//!       key=<KeyCode> wheel=<lines> look=x,z,distance reveal; places in parts of the screen,
+//!       0..1; `rest` keeps the pointer there
 #![cfg_attr(target_arch = "wasm32", no_main)]
 #![cfg(not(target_arch = "wasm32"))]
 
+use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 use bevy_open_rts::*;
@@ -20,6 +36,17 @@ fn main() -> std::process::ExitCode {
     let outcome = match words.as_slice() {
         ["maps", dir] => maps(Path::new(dir)),
         ["look", map, dir, size, places @ ..] => look(map, Path::new(dir), size, places),
+        ["models", map, dir, size, place, models @ ..] => {
+            show_models(map, Path::new(dir), size, place, models)
+        }
+        ["battle", map, dir, size, first, second, moments @ ..] => battle(
+            map,
+            Path::new(dir),
+            size,
+            [first.parse(), second.parse()],
+            moments,
+        ),
+        ["play", map, dir, size, steps @ ..] => play(map, Path::new(dir), size, steps),
         _ => Err("usage: see the head of src/bin/shot.rs".into()),
     };
     match outcome {
@@ -48,25 +75,260 @@ fn maps(dir: &Path) -> Outcome {
 }
 
 fn look(map: &str, dir: &Path, size: &str, places: &[&str]) -> Outcome {
-    let mut app = open(size)?;
-    capture_select_map(&mut app, map)?;
-    start_shared_match_scene_with_current_setup(&mut app);
-    shot_reveal(&mut app);
-    run(&mut app, 60);
-    shot_hide_interface(&mut app);
+    let mut app = battlefield(map, size)?;
     for (i, place) in places.iter().enumerate() {
-        let numbers = place
-            .split(',')
-            .map(|number| number.parse::<f32>().map_err(|error| error.to_string()))
-            .collect::<Outcome<Vec<_>>>()?;
-        let [x, z, distance] = numbers[..] else {
-            return Err(format!("{place}: expected x,z,distance"));
-        };
+        let [x, z, distance] = numbers(place)?;
         shot_look(&mut app, x, z, distance);
         run(&mut app, 20);
         save(&mut app, dir.join(format!("{map}_{i}.png")))?;
     }
     Ok(())
+}
+
+fn show_models(map: &str, dir: &Path, size: &str, place: &str, models: &[&str]) -> Outcome {
+    let mut app = battlefield(map, size)?;
+    let [x, z, distance] = numbers(place)?;
+    shot_look(&mut app, x, z, distance);
+    for model in models {
+        let mut words = model.splitn(3, ':');
+        let (Some(id), Some(at)) = (words.next(), words.next()) else {
+            return Err(format!("{model}: expected id:x,z,turn"));
+        };
+        let [x, z, turn] = numbers(at)?;
+        shot_place_model(&mut app, id, x, z, turn, words.next().unwrap_or_default())?;
+    }
+    run(&mut app, 30);
+    save(&mut app, dir.join(format!("models_{map}.png")))
+}
+
+fn battle(
+    map: &str,
+    dir: &Path,
+    size: &str,
+    sides: [Outcome<DuelSide>; 2],
+    moments: &[&str],
+) -> Outcome {
+    let [first, second] = sides;
+    let mut app = open(size)?;
+    let (name, weather) = map.split_once('@').unwrap_or((map, ""));
+    shot_start_duel(&mut app, name, &[first?, second?], 0)?;
+    wait_for(&mut app, "the battle", shot_match_runs)?;
+    if !weather.is_empty() {
+        shot_set_weather(&mut app, weather)?;
+    }
+    shot_hide_interface(&mut app);
+    for (i, moment) in moments.iter().enumerate() {
+        let mut words = moment.splitn(3, ':');
+        let time = words.next().unwrap_or_default();
+        let (second, length) = time.split_once('+').unwrap_or((time, "0"));
+        let [second] = numbers(second)?;
+        let [length] = numbers(length)?;
+        let [distance] = words.next().map_or(Ok([17.0]), numbers)?;
+        let place = words.next().map(numbers::<2>).transpose()?;
+        shot_draw(&mut app, false);
+        while shot_clock(&app) < second && !shot_match_is_over(&app) {
+            app.update();
+        }
+        let looks = |app: &mut App| match place {
+            Some([x, z]) => {
+                shot_look(app, x, z, distance);
+                true
+            }
+            None => shot_look_at_fight(app, distance),
+        };
+        while !looks(&mut app) && !shot_match_is_over(&app) {
+            app.update();
+        }
+        shot_draw(&mut app, true);
+        run(&mut app, 8);
+        let name = format!("{i}_{:.0}s", shot_clock(&app));
+        if length > 0.0 {
+            film(&mut app, size, &dir.join(format!("{name}.mp4")), length)?;
+        } else {
+            save(&mut app, dir.join(format!("{name}.png")))?;
+        }
+    }
+    Ok(())
+}
+
+fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
+    let mut app = open(size)?;
+    if map != "menu" {
+        shot_start_match(&mut app, map)?;
+        wait_for(&mut app, "the battle", shot_match_runs)?;
+        run(&mut app, 10);
+    }
+    let [width, height] = numbers(&size.replace('x', ","))?;
+    let screen = Vec2::new(width, height);
+    for step in steps {
+        let (what, how) = step.split_once('=').unwrap_or((step, ""));
+        let place = |how: &str| numbers(how).map(|[x, y]| Vec2::new(x, y) * screen);
+        let button = |what: &str| match what {
+            "order" => MouseButton::Right,
+            _ => MouseButton::Left,
+        };
+        match what {
+            "wait" => {
+                let [seconds] = numbers(how)?;
+                run(&mut app, (seconds * 30.0) as usize);
+            }
+            "snap" => save(&mut app, dir.join(format!("{how}.png")))?,
+            "film" => {
+                let (name, seconds) = how.split_once(',').ok_or("film=<name>,<seconds>")?;
+                let [seconds] = numbers(seconds)?;
+                film(&mut app, size, &dir.join(format!("{name}.mp4")), seconds)?;
+            }
+            "press" | "rest" => {
+                let at = shot_find_control(&mut app, how).ok_or(format!("no control {how}"))?;
+                shot_move_pointer(&mut app, at);
+                run(&mut app, 12);
+                if what == "press" {
+                    click(&mut app, MouseButton::Left);
+                }
+            }
+            "point" => {
+                shot_move_pointer(&mut app, place(how)?);
+                run(&mut app, 4);
+            }
+            "click" | "order" => {
+                shot_move_pointer(&mut app, place(how)?);
+                run(&mut app, 2);
+                click(&mut app, button(what));
+            }
+            "frame" => {
+                let [x0, y0, x1, y1] = numbers(how)?;
+                let (from, to) = (Vec2::new(x0, y0) * screen, Vec2::new(x1, y1) * screen);
+                shot_move_pointer(&mut app, from);
+                run(&mut app, 2);
+                shot_press_button(&mut app, MouseButton::Left, true);
+                for i in 1..=8 {
+                    run(&mut app, 1);
+                    shot_move_pointer(&mut app, from.lerp(to, i as f32 / 8.0));
+                }
+                run(&mut app, 2);
+                shot_press_button(&mut app, MouseButton::Left, false);
+                run(&mut app, 2);
+            }
+            "tap" | "hold" => {
+                let at = place(how)?;
+                shot_touch(&mut app, 1, at, TouchPhase::Started);
+                run(&mut app, if what == "tap" { 2 } else { 20 });
+                if what == "tap" {
+                    shot_touch(&mut app, 1, at, TouchPhase::Ended);
+                }
+                run(&mut app, 2);
+            }
+            "lift" => {
+                shot_touch(&mut app, 1, place(how)?, TouchPhase::Ended);
+                run(&mut app, 2);
+            }
+            "swipe" => {
+                let [x0, y0, x1, y1] = numbers(how)?;
+                let (from, to) = (Vec2::new(x0, y0) * screen, Vec2::new(x1, y1) * screen);
+                shot_touch(&mut app, 1, from, TouchPhase::Started);
+                for i in 1..=8 {
+                    run(&mut app, 1);
+                    let at = from.lerp(to, i as f32 / 8.0);
+                    shot_touch(&mut app, 1, at, TouchPhase::Moved);
+                }
+                run(&mut app, 1);
+                shot_touch(&mut app, 1, to, TouchPhase::Ended);
+                run(&mut app, 2);
+            }
+            "key" => {
+                let key = key_named(how).ok_or(format!("{how}: no such key"))?;
+                shot_press_key(&mut app, key, true);
+                run(&mut app, 2);
+                shot_press_key(&mut app, key, false);
+                run(&mut app, 2);
+            }
+            "wheel" => {
+                let [lines] = numbers(how)?;
+                shot_turn_wheel(&mut app, lines);
+                run(&mut app, 10);
+            }
+            "look" => {
+                let [x, z, distance] = numbers(how)?;
+                shot_look(&mut app, x, z, distance);
+                run(&mut app, 3);
+            }
+            "reveal" => shot_reveal(&mut app),
+            _ => return Err(format!("{step}: no such step")),
+        }
+    }
+    Ok(())
+}
+
+fn click(app: &mut App, button: MouseButton) {
+    shot_press_button(app, button, true);
+    run(app, 2);
+    shot_press_button(app, button, false);
+    run(app, 3);
+}
+
+fn key_named(name: &str) -> Option<KeyCode> {
+    use KeyCode::*;
+    let keys = [
+        KeyQ,
+        KeyW,
+        KeyE,
+        KeyR,
+        KeyA,
+        KeyS,
+        KeyD,
+        KeyF,
+        KeyZ,
+        KeyX,
+        KeyC,
+        KeyV,
+        Digit1,
+        Digit2,
+        Digit3,
+        F1,
+        F2,
+        F10,
+        Space,
+        Tab,
+        Escape,
+        Enter,
+        ArrowLeft,
+        ArrowRight,
+        ArrowUp,
+        ArrowDown,
+        ControlLeft,
+        ShiftLeft,
+        BracketLeft,
+        BracketRight,
+        Delete,
+    ];
+    keys.into_iter().find(|key| format!("{key:?}") == name)
+}
+
+fn numbers<const N: usize>(text: &str) -> Outcome<[f32; N]> {
+    let numbers = text
+        .split(',')
+        .map(|number| {
+            number
+                .parse::<f32>()
+                .map_err(|error| format!("{text}: {error}"))
+        })
+        .collect::<Outcome<Vec<_>>>()?;
+    numbers
+        .try_into()
+        .map_err(|_| format!("{text}: expected {N} numbers"))
+}
+
+/// A running match without interface and fog.
+fn battlefield(map: &str, size: &str) -> Outcome<App> {
+    let mut app = open(size)?;
+    let (map, weather) = map.split_once('@').unwrap_or((map, "clear"));
+    shot_start_match(&mut app, map)?;
+    wait_for(&mut app, "the battle", shot_match_runs)?;
+    shot_reveal(&mut app);
+    run(&mut app, 60);
+    shot_set_weather(&mut app, weather)?;
+    shot_hide_interface(&mut app);
+    Ok(app)
 }
 
 /// The game with all start-up assets loaded, on the main menu.
@@ -75,17 +337,22 @@ fn open(size: &str) -> Outcome<App> {
         .split_once('x')
         .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
         .ok_or_else(|| format!("{size}: expected a size like 1920x1080"))?;
-    let mut app = build_capture_app(width, height);
+    let mut app = build_shot_app(width, height, Duration::from_secs_f32(1.0 / 30.0));
+    wait_for(&mut app, "the main menu", shot_is_ready)?;
+    run(&mut app, 30);
+    Ok(app)
+}
+
+fn wait_for(app: &mut App, what: &str, is_there: fn(&App) -> bool) -> Outcome {
     let deadline = Instant::now() + Duration::from_secs(120);
-    while !capture_startup_ready(&mut app) {
+    while !is_there(app) {
         if Instant::now() > deadline {
-            return Err("start-up assets did not load".into());
+            return Err(format!("{what} did not load"));
         }
         app.update();
         std::thread::sleep(Duration::from_millis(5));
     }
-    run(&mut app, 30);
-    Ok(app)
+    Ok(())
 }
 
 fn run(app: &mut App, frames: usize) {
@@ -94,13 +361,68 @@ fn run(app: &mut App, frames: usize) {
     }
 }
 
+/// Films so many seconds of the game with `ffmpeg`.
+fn film(app: &mut App, size: &str, path: &Path, seconds: f32) -> Outcome {
+    #[derive(Resource, Default)]
+    struct Reel(BTreeMap<usize, Vec<u8>>);
+    let problem = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| problem(&error))?;
+    }
+    let mut encoder = std::process::Command::new("ffmpeg")
+        .args([
+            "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", size, "-r", "30",
+        ])
+        .args([
+            "-i", "-", "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p",
+        ])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|error| problem(&error))?;
+    let mut input = encoder.stdin.take().ok_or_else(|| problem(&"no input"))?;
+    let target = app.world().resource::<ShotCanvas>().0.clone();
+    let count = (seconds * 30.0) as usize;
+    app.insert_resource(Reel::default());
+    let mut written = 0;
+    for i in 0..count + 200 {
+        if i < count {
+            app.world_mut()
+                .spawn(Screenshot::image(target.clone()))
+                .observe(
+                    move |shot: On<ScreenshotCaptured>, mut reel: ResMut<Reel>| {
+                        reel.0
+                            .insert(i, shot.image.data.clone().unwrap_or_default());
+                    },
+                );
+        }
+        app.update();
+        while let Some(frame) = app.world_mut().resource_mut::<Reel>().0.remove(&written) {
+            input.write_all(&frame).map_err(|error| problem(&error))?;
+            written += 1;
+        }
+        if written == count {
+            break;
+        }
+    }
+    drop(input);
+    let status = encoder.wait().map_err(|error| problem(&error))?;
+    if written < count || !status.success() {
+        return Err(problem(&format!(
+            "{written} of {count} frames, ffmpeg {status}"
+        )));
+    }
+    println!("{}", path.display());
+    Ok(())
+}
+
 fn save(app: &mut App, path: PathBuf) -> Outcome {
     #[derive(Resource)]
     struct Saved;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    let target = app.world().resource::<CaptureTarget>().0.clone();
+    let target = app.world().resource::<ShotCanvas>().0.clone();
     app.world_mut().remove_resource::<Saved>();
     app.world_mut()
         .spawn(Screenshot::image(target))

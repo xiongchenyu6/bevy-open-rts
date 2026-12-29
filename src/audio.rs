@@ -3,6 +3,9 @@
 //!
 //! Pure move out of lib.rs (module-split Stage 3); see IMPLEMENTATION_PLAN.md.
 
+#[cfg(feature = "audio")]
+use bevy::audio::Volume;
+
 use crate::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,14 +79,13 @@ impl Default for AudioFeedback {
 pub(crate) fn play_pending_audio_feedback(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    locale: Option<Res<Locale>>,
-    options: Option<Res<MenuOptionsState>>,
+    options: Option<Res<Preferences>>,
     mut feedback: ResMut<AudioFeedback>,
 ) {
     let master = options.as_ref().map_or(1.0, |o| o.master_volume);
     let sfx = options.as_ref().map_or(1.0, |o| o.sfx_volume);
     let voice_gain = options.as_ref().map_or(1.0, |o| o.voice_volume);
-    let language = locale.map(|locale| locale.0).unwrap_or(Language::Zh);
+    let language = current_language();
     if let Some(sound) = feedback.pending_sound.take() {
         commands.spawn((
             AudioPlayer::new(asset_server.load(sound.audio_path())),
@@ -239,22 +241,6 @@ pub(crate) fn record_low_power_audio_feedback(
     became_low_power
 }
 
-pub(crate) fn record_support_power_ready_audio_feedback(
-    feedback: &mut AudioFeedback,
-    team: Team,
-    player_team: Team,
-    power: SupportPowerKind,
-    relations: &TeamRelations,
-) {
-    if team == player_team {
-        record_sound_audio_feedback(feedback, SoundEffectKind::SupportPowerReady);
-        record_voice_audio_feedback(feedback, UnitVoiceEvent::SupportPowerReady);
-    } else if relations.are_enemies(team, player_team) && power.is_superweapon() {
-        record_sound_audio_feedback(feedback, SoundEffectKind::SuperweaponWarning);
-        record_voice_audio_feedback(feedback, UnitVoiceEvent::EnemySuperweaponReady);
-    }
-}
-
 pub(crate) fn record_selection_audio_feedback(
     feedback: &mut AudioFeedback,
     selected_owned: bool,
@@ -298,7 +284,7 @@ pub(crate) struct BattleMusic;
 /// godot MusicController plays assets/music/rts_battle_loop.ogg at -19 dB.
 pub(crate) const BATTLE_MUSIC_BASE_VOLUME: f32 = 0.112;
 
-pub(crate) fn battle_music_volume(options: &MenuOptionsState) -> f32 {
+pub(crate) fn battle_music_volume(options: &Preferences) -> f32 {
     BATTLE_MUSIC_BASE_VOLUME * options.music_volume * options.master_volume
 }
 
@@ -308,7 +294,7 @@ pub(crate) fn battle_music_volume(options: &MenuOptionsState) -> f32 {
 pub(crate) fn start_battle_music(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    options: Res<MenuOptionsState>,
+    options: Res<Preferences>,
 ) {
     commands.spawn((
         AudioPlayer::new(asset_server.load("music/rts_battle_loop.ogg")),
@@ -324,7 +310,7 @@ pub(crate) fn start_battle_music() {}
 /// Applies the 音乐/主音量 sliders to the live battle music.
 #[cfg(feature = "audio")]
 pub(crate) fn update_battle_music_volume(
-    options: Res<MenuOptionsState>,
+    options: Res<Preferences>,
     mut sinks: Query<&mut bevy::audio::AudioSink, With<BattleMusic>>,
 ) {
     if !options.is_changed() {
@@ -344,7 +330,11 @@ mod tests {
 
     #[test]
     fn battle_music_volume_tracks_music_and_master_sliders() {
-        let mut options = MenuOptionsState::default();
+        let mut options = Preferences {
+            music_volume: 1.0,
+            master_volume: 1.0,
+            ..Preferences::default()
+        };
         assert!((battle_music_volume(&options) - BATTLE_MUSIC_BASE_VOLUME).abs() < 1e-6);
         options.music_volume = 0.5;
         options.master_volume = 0.5;
@@ -428,7 +418,7 @@ mod volume_tests {
             let mut app = App::new();
             app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
             app.init_asset::<AudioSource>();
-            app.insert_resource(MenuOptionsState {
+            app.insert_resource(Preferences {
                 master_volume: master,
                 voice_volume: voice,
                 sfx_volume: sfx,

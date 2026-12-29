@@ -1,0 +1,240 @@
+//! What is left when something falls: burning hulls, turrets that fly off, buildings that come
+//! down. Wrecks are only a picture. They sink into the ground after a while, and at once when
+//! somebody drives over them.
+
+use super::*;
+
+const GRAVITY: f32 = 11.0;
+/// Seconds until the remains sink, and how long that takes.
+const HULL_SECONDS: f32 = 13.0;
+const RUIN_SECONDS: f32 = 26.0;
+const SINKING_SECONDS: f32 = 2.6;
+/// A building comes down in this time.
+const COLLAPSE_SECONDS: f32 = 1.3;
+
+#[derive(Component)]
+pub(crate) struct Wreck {
+    age: f32,
+    /// When it begins to sink.
+    lasts: f32,
+    /// Radius of a disc of about its size.
+    pub(crate) size: f32,
+    pub(crate) height: f32,
+    is_building: bool,
+    flight: Option<Flight>,
+}
+
+impl Wreck {
+    pub(crate) fn is_flying(&self) -> bool {
+        self.flight.is_some()
+    }
+
+    /// How much it still burns, 1 at the beginning.
+    pub(crate) fn heat(&self) -> f32 {
+        1.0 - self.age / (self.lasts * 0.7)
+    }
+}
+
+/// On its way through the air.
+struct Flight {
+    velocity: Vec3,
+    /// Axis and radians per second.
+    spin: Vec3,
+    /// It explodes where it comes down.
+    explodes: bool,
+}
+
+/// A building that has fallen while nobody was looking. The player learns it on the next visit.
+#[derive(Component)]
+pub(super) struct Rumour;
+
+/// Turns the figures of the fallen into wrecks.
+pub(super) fn wreck_figures(
+    mut commands: Commands,
+    mut fell: MessageReader<Fell>,
+    mut bursts: MessageWriter<Burst>,
+    mut cast: ResMut<Cast>,
+    models: Res<Assets<Model>>,
+    mut actors: Query<(&Actor, &mut Figure, &Transform, &InheritedVisibility)>,
+) {
+    for fallen in fell.read() {
+        let Some(entity) = cast.0.remove(&fallen.thing) else {
+            continue;
+        };
+        let Ok((actor, mut figure, transform, is_shown)) = actors.get_mut(entity) else {
+            continue;
+        };
+        if !is_shown.get() {
+            commands.entity(entity).try_despawn();
+            continue;
+        }
+        if !actor.is_seen {
+            commands
+                .entity(entity)
+                .try_remove::<Actor>()
+                .try_insert(Rumour);
+            continue;
+        }
+        let model = models.get(&figure.model);
+        let height = model.map_or(1.0, |model| model.height);
+        let has_turret = model.is_some_and(|model| model.has(PartKind::Turret));
+        figure.burnt = 1.0;
+        figure.flash = 0.5;
+        figure.outline = 0.0;
+        figure.charge = 0.0;
+        figure.built = 1.0;
+        let at = transform.translation;
+        let own = |salt: i32| hash01(fallen.thing.0 as i32, salt, 0xb1);
+        let around = Quat::from_rotation_y(own(1) * TAU) * Vec3::X;
+        let burst = |kind| Burst {
+            kind,
+            at,
+            size: fallen.size,
+        };
+        let mut wreck = Wreck {
+            age: 0.0,
+            lasts: HULL_SECONDS + own(2) * 3.0,
+            size: fallen.size,
+            height,
+            is_building: false,
+            flight: None,
+        };
+        match actor.gait {
+            Gait::Walks => {
+                commands.entity(entity).try_despawn();
+                continue;
+            }
+            Gait::Rolls => {
+                bursts.write(burst(BurstKind::Hull));
+                if has_turret {
+                    let mut turret = figure.clone();
+                    turret.pieces = Pieces::Turret;
+                    figure.pieces = Pieces::WithoutTurret;
+                    let velocity = around * (0.8 + own(3) * 1.4) + Vec3::Y * (4.5 + own(4) * 2.5);
+                    let spin = around.cross(Vec3::Y) * -(2.0 + own(5) * 4.0) + Vec3::Y * 2.0;
+                    commands.spawn((
+                        turret,
+                        *transform,
+                        Wreck {
+                            flight: Some(Flight {
+                                velocity,
+                                spin,
+                                explodes: false,
+                            }),
+                            lasts: wreck.lasts - 2.0,
+                            ..wreck
+                        },
+                        MatchScopedEntity,
+                    ));
+                }
+            }
+            Gait::Flies => {
+                bursts.write(burst(BurstKind::Aircraft));
+                let velocity = actor.velocity.extend(0.0).xzy() * 0.8 + Vec3::Y * 0.8;
+                let ahead = transform.rotation * Vec3::NEG_Z;
+                let spin = ahead * (own(6) - 0.5) * 9.0 + Vec3::Y * (own(7) - 0.5) * 7.0;
+                wreck.flight = Some(Flight {
+                    velocity,
+                    spin,
+                    explodes: true,
+                });
+            }
+            Gait::Stands => {
+                bursts.write(burst(BurstKind::Building));
+                wreck.is_building = true;
+                wreck.lasts = RUIN_SECONDS;
+            }
+        }
+        commands
+            .entity(entity)
+            .try_remove::<Actor>()
+            .try_insert(wreck);
+    }
+}
+
+/// Lets wrecks fly, burn out and sink.
+pub(super) fn age_wrecks(
+    mut commands: Commands,
+    time: Res<Time>,
+    field: Res<TerrainField>,
+    mut bursts: MessageWriter<Burst>,
+    drivers: Query<(&Transform, &Footprint, &MovementDomain), With<Unit>>,
+    mut wrecks: Query<(Entity, &mut Wreck, &mut Figure, &mut Transform), Without<Unit>>,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut wreck, mut figure, mut transform) in &mut wrecks {
+        wreck.age += dt;
+        figure.flash *= (-9.0 * dt).exp();
+        figure.burnt = 1.0 + (wreck.age / (wreck.lasts * 0.7)).min(1.0);
+        if wreck.is_building {
+            let t = (wreck.age / COLLAPSE_SECONDS).min(1.0);
+            figure.crumble = t * t;
+        }
+        if let Some(flight) = &mut wreck.flight {
+            flight.velocity.y -= GRAVITY * dt;
+            transform.translation += flight.velocity * dt;
+            transform.rotation = Quat::from_scaled_axis(flight.spin * dt) * transform.rotation;
+            let ground = field.height_at(transform.translation);
+            if transform.translation.y <= ground && flight.velocity.y < 0.0 {
+                transform.translation.y = ground;
+                if flight.explodes {
+                    let at = transform.translation;
+                    let size = wreck.size;
+                    bursts.write(Burst {
+                        kind: BurstKind::Crash,
+                        at,
+                        size,
+                    });
+                    wreck.flight = None;
+                } else if flight.velocity.y < -2.5 {
+                    flight.velocity *= Vec3::new(0.5, -0.28, 0.5);
+                    flight.spin *= 0.45;
+                } else {
+                    wreck.flight = None;
+                }
+                if wreck.flight.is_none() {
+                    // It comes to lie on the ground, a little askew.
+                    let yaw = yaw_of(transform.rotation);
+                    let askew = Quat::from_euler(EulerRot::XYZ, 0.16, 0.0, -0.12);
+                    transform.rotation = Quat::from_rotation_y(yaw) * askew;
+                }
+            }
+            continue;
+        }
+        let is_run_over = !wreck.is_building
+            && wreck.age < wreck.lasts
+            && drivers.iter().any(|(place, body, domain)| {
+                *domain == MovementDomain::Terrain
+                    && body.plot(place).gap(transform.translation) < wreck.size * 0.6
+            });
+        if is_run_over {
+            wreck.lasts = wreck.age;
+        }
+        let sinking = (wreck.age - wreck.lasts) / SINKING_SECONDS;
+        if sinking > 0.0 {
+            let depth = if wreck.is_building {
+                0.5
+            } else {
+                wreck.height + 0.2
+            };
+            transform.translation.y -= depth * dt / SINKING_SECONDS;
+        }
+        if sinking > 1.0 {
+            commands.entity(entity).try_despawn();
+        }
+    }
+}
+
+/// Whoever comes back to the place of a fallen building sees that it is gone.
+pub(super) fn disprove_rumours(
+    mut commands: Commands,
+    fog: Res<FogOfWar>,
+    bounds: Res<MapBounds>,
+    rumours: Query<(Entity, &Transform), With<Rumour>>,
+) {
+    for (entity, transform) in &rumours {
+        if fog.is_seen(transform.translation, *bounds) {
+            commands.entity(entity).try_despawn();
+        }
+    }
+}

@@ -1,667 +1,610 @@
-//! Unit-vs-unit separation (boids-lite) and the A* nav grid.
-//!
-//! Pure move out of lib.rs (module-split Stage 1); see IMPLEMENTATION_PLAN.md.
+//! Where ground bodies can go. Every cell knows how much room there is around it, so one grid
+//! serves bodies of every size. Ways are searched with A* and then pulled tight.
+
+use std::collections::{BinaryHeap, VecDeque};
+
+use bevy::math::vec2;
 
 use crate::*;
 
-mod endpoints;
-pub(crate) use endpoints::resolve_ground_move_endpoints;
+/// Spacing of the grid; the terrain uses the same cells.
+pub(crate) const NAV_CELL_M: f32 = TERRAIN_CELL_M;
+/// More room than this makes no difference.
+const FAR_M: f32 = 3.0;
+/// A body is routed as the smallest of these radii that covers it.
+const BODY_SIZES: [f32; 3] = [0.4, 1.0, 1.25];
+/// Ways keep this much more distance from walls where there is space.
+const COMFORT_M: f32 = 0.7;
+const DISCOMFORT_COST: f32 = 0.4;
 
-// Unit-vs-unit separation (boids-lite): extra clearance kept between allied unit
-// circles, and the max speed at which overlapping units get pushed apart.
-pub(crate) const UNIT_SEPARATION_GAP_M: f32 = 0.05;
-pub(crate) const UNIT_SEPARATION_MAX_SPEED: f32 = 1.8;
-// A* nav grid: cell size, how much obstacle circles are inflated (typical small
-// unit radius), how close a follower must get to consume a path waypoint, and how
-// far a goal may drift (chasers re-insert MoveOrder every frame) before replanning.
-pub(crate) const NAV_GRID_CELL_M: f32 = 0.5;
-pub(crate) const NAV_OBSTACLE_INFLATE_M: f32 = 0.3;
-pub(crate) const NAV_WAYPOINT_REACHED_M: f32 = 0.35;
-pub(crate) const NAV_REPLAN_GOAL_TOLERANCE_M: f32 = 0.5;
+type Cell = (i32, i32);
 
-/// Pure geometry for one overlapping unit pair: the push applied to `a` (`b` gets
-/// the negation) so both end just clear of each other, split evenly. `None` when
-/// the circles (plus the separation gap) don't overlap.
-pub(crate) fn pair_separation_push(
-    a_pos: Vec3,
-    a_radius: f32,
-    b_pos: Vec3,
-    b_radius: f32,
-) -> Option<Vec3> {
-    let mut delta = b_pos - a_pos;
-    delta.y = 0.0;
-    let min_dist = a_radius + b_radius + UNIT_SEPARATION_GAP_M;
-    let dist_sq = delta.length_squared();
-    if dist_sq >= min_dist * min_dist {
-        return None;
-    }
-    let dist = dist_sq.sqrt();
-    // Coincident units get a deterministic axis; the chain of pushes over the next
-    // frames fans a stack out.
-    let axis = if dist > 1e-4 { delta / dist } else { Vec3::X };
-    Some(-axis * (min_dist - dist) * 0.5)
-}
-
-/// Boids-lite unit separation: allied terrain units that overlap get pushed apart
-/// after movement, so armies spread out instead of stacking into one point (godot
-/// gets this from NavigationServer avoidance; the port previously had no
-/// unit-vs-unit collision at all). Enemies are exempt so crushing still works, and
-/// a unit is never pushed into a structure/resource node or off the map.
-pub(crate) fn separate_units(
-    time: Res<Time>,
-    relations: Res<TeamRelations>,
-    map_bounds: Res<MapBounds>,
-    terrain: Res<TerrainField>,
-    mut units: Query<
-        (
-            &Team,
-            &Unit,
-            &MovementDomain,
-            &Selectable,
-            &mut Transform,
-            &Health,
-            Option<&HoldPosition>,
-        ),
-        With<Unit>,
-    >,
-    obstacles: Query<
-        (&Transform, &Selectable, Option<&Health>, Option<&Structure>),
-        (
-            Or<(With<Structure>, With<ResourceNode>, With<TerrainWall>)>,
-            Without<Unit>,
-        ),
-    >,
-) {
-    let max_step = UNIT_SEPARATION_MAX_SPEED * time.delta_secs();
-    if max_step <= 0.0 {
-        return;
-    }
-    struct SeparationSnapshot {
-        team: Team,
-        radius: f32,
-        position: Vec3,
-        movable: bool,
-        active: bool,
-    }
-    // Two passes over the same (unmutated) query iterate in the same order, so the
-    // snapshot indexes line up with the apply pass below.
-    let snapshot: Vec<SeparationSnapshot> = units
-        .iter()
-        .map(
-            |(team, unit, domain, selectable, transform, health, hold)| SeparationSnapshot {
-                team: *team,
-                radius: selectable.radius,
-                position: transform.translation,
-                movable: unit.speed > 0.0 && !hold.is_some_and(|hold| hold.enabled),
-                active: *domain == MovementDomain::Terrain && health.current > 0.0,
-            },
-        )
-        .collect();
-    let mut pushes = vec![Vec3::ZERO; snapshot.len()];
-    for i in 0..snapshot.len() {
-        if !snapshot[i].active {
-            continue;
-        }
-        for j in (i + 1)..snapshot.len() {
-            if !snapshot[j].active
-                || relations.are_enemies(snapshot[i].team, snapshot[j].team)
-                || (!snapshot[i].movable && !snapshot[j].movable)
-            {
-                continue;
-            }
-            let Some(push) = pair_separation_push(
-                snapshot[i].position,
-                snapshot[i].radius,
-                snapshot[j].position,
-                snapshot[j].radius,
-            ) else {
-                continue;
-            };
-            // An immovable unit (held/deployed/zero-speed) passes its share to the other.
-            match (snapshot[i].movable, snapshot[j].movable) {
-                (true, true) => {
-                    pushes[i] += push;
-                    pushes[j] -= push;
-                }
-                (true, false) => pushes[i] += push * 2.0,
-                (false, true) => pushes[j] -= push * 2.0,
-                (false, false) => unreachable!(),
-            }
-        }
-    }
-    let obstacles = obstacles
-        .iter()
-        .filter(|(_, _, health, _)| !health.is_some_and(|health| health.current <= 0.0))
-        .map(
-            |(position, radius, _, building)| crate::combat::MovementObstacleSnapshot {
-                position: position.translation,
-                radius: radius.radius,
-                is_structure: building.is_some(),
-            },
-        )
-        .collect::<Vec<_>>();
-    for (index, (_, _, _, selectable, mut transform, _, _)) in units.iter_mut().enumerate() {
-        let push = pushes[index].clamp_length_max(max_step);
-        if push == Vec3::ZERO {
-            continue;
-        }
-        let original = transform.translation;
-        // A blocked aggregate push may still have a safe component away from
-        // the overlapping ally and outward from an existing structure footprint.
-        for component in [
-            push,
-            Vec3::new(push.x, 0.0, 0.0),
-            Vec3::new(0.0, 0.0, push.z),
-        ] {
-            if component == Vec3::ZERO {
-                continue;
-            }
-            let mut candidate =
-                map_bounds.clamp_ground_point(original + component, selectable.radius);
-            candidate.y = original.y;
-            if terrain.step_blocked(original, candidate)
-                || !crate::combat::static_movement_segment_clear(
-                    original,
-                    candidate,
-                    selectable.radius,
-                    &obstacles,
-                )
-            {
-                continue;
-            }
-            let peers_clear = snapshot.iter().enumerate().all(|(other, peer)| {
-                if other == index
-                    || !peer.active
-                    || relations.are_enemies(snapshot[index].team, peer.team)
-                {
-                    return true;
-                }
-                let before = xz_distance(original, peer.position);
-                distance_point_to_xz_segment(peer.position, original, candidate) + 1e-4
-                    >= before.min(selectable.radius + peer.radius)
-            });
-            if peers_clear {
-                transform.translation = candidate;
-                break;
-            }
-        }
-    }
-}
-
-/// Coarse walkability grid over the map, rebuilt when structures/resource nodes
-/// change. Powers A* paths for terrain units whose straight line is blocked; godot
-/// gets the same from NavigationServer's navmesh.
 #[derive(Resource, Default)]
 pub(crate) struct NavGrid {
+    /// Counts the changes.
     pub(crate) version: u64,
-    pub(crate) origin_x: f32,
-    pub(crate) origin_z: f32,
-    pub(crate) width: i32,
-    pub(crate) height: i32,
-    pub(crate) blocked: Vec<bool>,
-    pub(crate) terrain_blocked: Vec<bool>,
+    ground: Option<&'static TerrainSpec>,
+    half: Vec2,
+    width: i32,
+    depth: i32,
+    /// Distance from the middle of each cell to ground nobody can enter.
+    terrain: Vec<f32>,
+    /// The same with buildings and deposits. Bodies go by this.
+    room: Vec<f32>,
+    /// For each body size: cells with the same number are connected, 0 is too narrow.
+    regions: [Vec<u16>; 3],
+}
+
+/// Memory of a search, kept so that it does not have to be cleared.
+#[derive(Default)]
+pub(crate) struct NavSearch {
+    round: u32,
+    seen: Vec<u32>,
+    cost: Vec<f32>,
+    before: Vec<u32>,
+    open: BinaryHeap<(i64, Cell)>,
+    /// Cells looked at since the caller reset it.
+    pub(crate) effort: usize,
+}
+
+/// Where a way has to lead.
+#[derive(Clone, Copy)]
+pub(crate) struct Destination {
+    pub(crate) target: Plot,
+    /// It is enough to come this close to the outline. 0: exactly to its middle.
+    pub(crate) within: f32,
+}
+
+fn size_class(radius: f32) -> usize {
+    BODY_SIZES
+        .iter()
+        .position(|size| radius <= size + 1e-3)
+        .unwrap_or(BODY_SIZES.len() - 1)
 }
 
 impl NavGrid {
-    /// Full rebuild: static obstacles plus everything the terrain does not let pass.
-    pub(crate) fn rebuild_with_terrain(
-        &mut self,
-        bounds: MapBounds,
-        obstacles: &[(Vec3, f32)],
-        terrain: &TerrainField,
-    ) {
-        self.origin_x = -bounds.half_width;
-        self.origin_z = -bounds.half_depth;
-        self.width = ((bounds.half_width * 2.0) / NAV_GRID_CELL_M).ceil() as i32;
-        self.height = ((bounds.half_depth * 2.0) / NAV_GRID_CELL_M).ceil() as i32;
-        self.blocked = vec![false; (self.width * self.height).max(0) as usize];
-        self.terrain_blocked = vec![false; self.blocked.len()];
-        for &(position, radius) in obstacles {
-            let reach = radius + NAV_OBSTACLE_INFLATE_M;
-            let min_x = (((position.x - reach) - self.origin_x) / NAV_GRID_CELL_M).floor() as i32;
-            let max_x = (((position.x + reach) - self.origin_x) / NAV_GRID_CELL_M).ceil() as i32;
-            let min_z = (((position.z - reach) - self.origin_z) / NAV_GRID_CELL_M).floor() as i32;
-            let max_z = (((position.z + reach) - self.origin_z) / NAV_GRID_CELL_M).ceil() as i32;
-            for cz in min_z.max(0)..=max_z.min(self.height - 1) {
-                for cx in min_x.max(0)..=max_x.min(self.width - 1) {
-                    let center = self.cell_center(cx, cz);
-                    let dx = center.x - position.x;
-                    let dz = center.z - position.z;
-                    if dx * dx + dz * dz < reach * reach {
-                        self.blocked[(cz * self.width + cx) as usize] = true;
-                    }
+    /// `bodies`: everything that stands for good.
+    pub(crate) fn rebuild(&mut self, bounds: MapBounds, terrain: &TerrainField, bodies: &[Plot]) {
+        let half = vec2(bounds.half_width, bounds.half_depth);
+        let same = self
+            .ground
+            .is_some_and(|ground| std::ptr::eq(ground, terrain.spec()));
+        if !same || half != self.half || self.terrain.is_empty() {
+            self.ground = Some(terrain.spec());
+            self.half = half;
+            self.width = (half.x * 2.0 / NAV_CELL_M).ceil() as i32;
+            self.depth = (half.y * 2.0 / NAV_CELL_M).ceil() as i32;
+            self.terrain = self.measure_terrain(terrain);
+        }
+        self.room.clone_from(&self.terrain);
+        for body in bodies {
+            let reach = Vec3::new(body.extent(Vec2::X), 0.0, body.extent(Vec2::Y)) + FAR_M;
+            let (low_x, low_z) = self.cell_of(body.at - reach);
+            let (high_x, high_z) = self.cell_of(body.at + reach);
+            for z in low_z..=high_z {
+                for x in low_x..=high_x {
+                    let gap = body.gap(self.cell_centre((x, z)));
+                    let room = &mut self.room[(z * self.width + x) as usize];
+                    *room = room.min(gap);
                 }
             }
         }
-        if !terrain.is_empty() {
-            for cz in 0..self.height {
-                for cx in 0..self.width {
-                    let index = (cz * self.width + cx) as usize;
-                    self.terrain_blocked[index] = !terrain.ground(cx, cz).is_passable();
-                    // Bodies keep one cell away from anything they cannot enter.
-                    self.blocked[index] |= (-1..=1).any(|dz| {
-                        (-1..=1).any(|dx| !terrain.ground(cx + dx, cz + dz).is_passable())
-                    });
-                }
-            }
+        for (class, size) in BODY_SIZES.into_iter().enumerate() {
+            self.regions[class] = self.find_regions(size);
         }
         self.version += 1;
     }
 
-    pub(crate) fn cell_of(&self, position: Vec3) -> (i32, i32) {
-        (
-            (((position.x - self.origin_x) / NAV_GRID_CELL_M) as i32).clamp(0, self.width - 1),
-            (((position.z - self.origin_z) / NAV_GRID_CELL_M) as i32).clamp(0, self.height - 1),
-        )
-    }
-
-    pub(crate) fn cell_center(&self, cx: i32, cz: i32) -> Vec3 {
-        Vec3::new(
-            self.origin_x + (cx as f32 + 0.5) * NAV_GRID_CELL_M,
-            0.0,
-            self.origin_z + (cz as f32 + 0.5) * NAV_GRID_CELL_M,
-        )
-    }
-
-    pub(crate) fn is_blocked(&self, cx: i32, cz: i32) -> bool {
-        if cx < 0 || cz < 0 || cx >= self.width || cz >= self.height {
-            return true;
-        }
-        self.blocked[(cz * self.width + cx) as usize]
-    }
-
-    /// Supercover walk of the segment: true when no blocked cell is crossed.
-    pub(crate) fn line_clear(&self, from: Vec3, to: Vec3) -> bool {
-        if self.blocked.is_empty() {
-            return true;
-        }
-        let steps = (xz_distance(from, to) / (NAV_GRID_CELL_M * 0.5))
-            .ceil()
-            .max(1.0) as i32;
-        for i in 0..=steps {
-            let t = i as f32 / steps as f32;
-            let point = from.lerp(to, t);
-            let (cx, cz) = self.cell_of(point);
-            if self.is_blocked(cx, cz) {
-                return false;
+    fn measure_terrain(&self, terrain: &TerrainField) -> Vec<f32> {
+        const REACH: i32 = (FAR_M / NAV_CELL_M) as i32;
+        let outside = |x: i32, z: i32| x < 0 || z < 0 || x >= self.width || z >= self.depth;
+        let blocked = |x: i32, z: i32| {
+            outside(x, z) || (!terrain.is_empty() && !terrain.ground(x, z).is_passable())
+        };
+        let mut room = vec![FAR_M; (self.width * self.depth) as usize];
+        for z in -1..=self.depth {
+            for x in -1..=self.width {
+                if !blocked(x, z) {
+                    continue;
+                }
+                if !outside(x, z) {
+                    room[(z * self.width + x) as usize] = 0.0;
+                }
+                let edge = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+                if edge.iter().all(|(dx, dz)| blocked(x + dx, z + dz)) {
+                    continue;
+                }
+                for dz in -REACH..=REACH {
+                    for dx in -REACH..=REACH {
+                        if blocked(x + dx, z + dz) {
+                            continue;
+                        }
+                        // From the middle of the free cell to the square of the blocked one.
+                        let gap = vec2(dx.abs() as f32 - 0.5, dz.abs() as f32 - 0.5)
+                            .max(Vec2::ZERO)
+                            .length()
+                            * NAV_CELL_M;
+                        let room = &mut room[((z + dz) * self.width + x + dx) as usize];
+                        *room = room.min(gap);
+                    }
+                }
             }
         }
-        true
+        room
     }
 
-    /// Static footprints are checked continuously by construction escape logic;
-    /// this independent mask preserves cliffs along its initial outward leg.
-    pub(crate) fn terrain_line_clear(&self, from: Vec3, to: Vec3) -> bool {
-        if self.terrain_blocked.is_empty() {
-            return true;
+    fn find_regions(&self, size: f32) -> Vec<u16> {
+        let mut regions = vec![0u16; self.room.len()];
+        let mut count = 0;
+        let mut open = VecDeque::new();
+        for start in 0..self.room.len() {
+            if regions[start] != 0 || self.room[start] < size {
+                continue;
+            }
+            count += 1;
+            regions[start] = count;
+            open.push_back(start as i32);
+            while let Some(index) = open.pop_front() {
+                let (x, z) = (index % self.width, index / self.width);
+                for (nx, nz) in [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)] {
+                    if nx < 0 || nz < 0 || nx >= self.width || nz >= self.depth {
+                        continue;
+                    }
+                    let next = (nz * self.width + nx) as usize;
+                    if regions[next] == 0 && self.room[next] >= size {
+                        regions[next] = count;
+                        open.push_back(next as i32);
+                    }
+                }
+            }
         }
-        let steps = (xz_distance(from, to) / (NAV_GRID_CELL_M * 0.5))
-            .ceil()
-            .max(1.0) as i32;
-        (0..=steps).all(|step| {
-            let point = from.lerp(to, step as f32 / steps as f32);
-            let (x, z) = self.cell_of(point);
-            !self.terrain_blocked[(z * self.width + x) as usize]
+        regions
+    }
+
+    fn cell_of(&self, position: Vec3) -> Cell {
+        let cell = ((position.xz() + self.half) / NAV_CELL_M).floor();
+        (
+            (cell.x as i32).clamp(0, self.width - 1),
+            (cell.y as i32).clamp(0, self.depth - 1),
+        )
+    }
+
+    fn cell_centre(&self, (x, z): Cell) -> Vec3 {
+        let p = vec2(x as f32 + 0.5, z as f32 + 0.5) * NAV_CELL_M - self.half;
+        Vec3::new(p.x, 0.0, p.y)
+    }
+
+    fn room_of(&self, (x, z): Cell) -> f32 {
+        if x < 0 || z < 0 || x >= self.width || z >= self.depth {
+            return 0.0;
+        }
+        self.room[(z * self.width + x) as usize]
+    }
+
+    fn region_of(&self, class: usize, (x, z): Cell) -> u16 {
+        if x < 0 || z < 0 || x >= self.width || z >= self.depth {
+            return 0;
+        }
+        self.regions[class][(z * self.width + x) as usize]
+    }
+
+    /// Distance from a place to the nearest thing in the way; not above 0 inside of it.
+    pub(crate) fn room_at(&self, place: Vec2) -> f32 {
+        if self.room.is_empty() {
+            return FAR_M;
+        }
+        let p = (place + self.half) / NAV_CELL_M - 0.5;
+        let cell = p.floor();
+        let t = p - cell;
+        let at = |dx: i32, dz: i32| self.room_of((cell.x as i32 + dx, cell.y as i32 + dz));
+        let near = at(0, 0).lerp(at(1, 0), t.x);
+        let far = at(0, 1).lerp(at(1, 1), t.x);
+        near.lerp(far, t.y)
+    }
+
+    /// The direction in which there is more room.
+    pub(crate) fn away_from_walls(&self, place: Vec2) -> Vec2 {
+        const STEP: f32 = 0.2;
+        let slope = |offset: Vec2| self.room_at(place + offset) - self.room_at(place - offset);
+        vec2(slope(Vec2::X * STEP), slope(Vec2::Y * STEP)).normalize_or_zero()
+    }
+
+    /// Whether a body of this radius fits at a place.
+    pub(crate) fn fits(&self, place: Vec3, radius: f32) -> bool {
+        self.room.is_empty() || self.room_at(place.xz()) >= radius
+    }
+
+    /// Whether a body can go straight from one place to another. It may start in a tight spot.
+    fn is_straight(&self, from: Vec3, to: Vec3, size: f32) -> bool {
+        let length = xz_distance(from, to);
+        let samples = (length / (NAV_CELL_M * 0.5)).ceil().max(1.0) as i32;
+        let start = self.room_at(from.xz());
+        (1..=samples).all(|i| {
+            let t = i as f32 / samples as f32;
+            let room = self.room_at(from.lerp(to, t).xz());
+            room >= size || (t * length < 1.0 && room >= start)
         })
     }
 
-    /// Nearest walkable cell to `cell`, spiralling outward (targets inside a base
-    /// footprint resolve to its edge instead of failing).
-    pub(crate) fn nearest_open_cell(&self, cell: (i32, i32)) -> Option<(i32, i32)> {
-        if !self.is_blocked(cell.0, cell.1) {
+    /// The nearest cell for which `accept` holds, searched in growing squares.
+    fn nearest_cell(&self, cell: Cell, reach: i32, accept: impl Fn(Cell) -> bool) -> Option<Cell> {
+        if accept(cell) {
             return Some(cell);
         }
-        for ring in 1i32..=12 {
-            let mut best: Option<((i32, i32), i32)> = None;
-            for dz in -ring..=ring {
-                for dx in -ring..=ring {
-                    if dx.abs() != ring && dz.abs() != ring {
-                        continue;
-                    }
+        let mut best: Option<(i32, Cell)> = None;
+        for ring in 1..=reach {
+            if best.is_some_and(|(distance, _)| distance <= ring * ring) {
+                break;
+            }
+            for i in -ring..=ring {
+                for (dx, dz) in [(i, -ring), (i, ring), (-ring, i), (ring, i)] {
                     let candidate = (cell.0 + dx, cell.1 + dz);
-                    if !self.is_blocked(candidate.0, candidate.1) {
-                        let dist = dx * dx + dz * dz;
-                        if best.is_none_or(|(_, d)| dist < d) {
-                            best = Some((candidate, dist));
-                        }
+                    let distance = dx * dx + dz * dz;
+                    if best.is_none_or(|(least, _)| distance < least) && accept(candidate) {
+                        best = Some((distance, candidate));
                     }
                 }
             }
-            if let Some((found, _)) = best {
-                return Some(found);
-            }
         }
-        None
+        best.map(|(_, cell)| cell)
     }
 
-    /// A* over the grid (8-directional, no corner cutting), then string-pulled into
-    /// a short waypoint list (world positions). `None` when unreachable.
-    /// Single-goal navigation keeps the existing nearest-open endpoint policy.
-    pub(crate) fn find_path(&self, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
-        if self.blocked.is_empty() {
-            return None;
+    /// The nearest place to the wanted one where a body fits, that it can reach from `from` and
+    /// that keeps clear of `taken` ones.
+    pub(crate) fn free_place(&self, from: Vec3, wanted: Plot, taken: &[Plot]) -> Vec3 {
+        let place = wanted.at;
+        if self.room.is_empty() {
+            return place;
         }
-        let start = self.nearest_open_cell(self.cell_of(from))?;
-        let goal = self.nearest_open_cell(self.cell_of(to))?;
-        let mut path = self.find_path_cells(&[(start, 0.0)], &[goal])?;
-        if path.len() > 1 {
-            path.remove(0);
-        }
-        Some(path)
-    }
-
-    /// One search across validated physical escape starts and contact goals.
-    pub(crate) fn find_contact_path(
-        &self,
-        from: Vec3,
-        starts: &[Vec3],
-        goals: &[Vec3],
-    ) -> Option<(Vec3, Vec<Vec3>)> {
-        let starts = starts
-            .iter()
-            .map(|point| {
-                (
-                    self.cell_of(*point),
-                    xz_distance(from, *point) / NAV_GRID_CELL_M,
-                )
-            })
-            .collect::<Vec<_>>();
-        let goal_cells = goals
-            .iter()
-            .map(|point| self.cell_of(*point))
-            .collect::<Vec<_>>();
-        let path = self.find_path_cells(&starts, &goal_cells)?;
-        let goal_cell = self.cell_of(*path.last()?);
-        let target = *goals
-            .iter()
-            .find(|point| self.cell_of(**point) == goal_cell)?;
-        Some((target, path))
-    }
-
-    fn find_path_cells(
-        &self,
-        starts: &[((i32, i32), f32)],
-        goals: &[(i32, i32)],
-    ) -> Option<Vec<Vec3>> {
-        if starts.is_empty() || goals.is_empty() {
-            return None;
-        }
-        let index = |c: (i32, i32)| (c.1 * self.width + c.0) as usize;
-        let octile = |a: (i32, i32), b: (i32, i32)| {
-            let dx = (a.0 - b.0).abs() as f32;
-            let dz = (a.1 - b.1).abs() as f32;
-            dx.max(dz) + 0.414 * dx.min(dz)
-        };
-        let heuristic = |cell| {
-            goals
+        let radius = wanted.body.half_width();
+        let class = size_class(radius);
+        let clear = |at: Vec3| {
+            taken
                 .iter()
-                .map(|goal| octile(cell, *goal))
-                .fold(f32::INFINITY, f32::min)
+                .all(|other| Plot { at, ..wanted }.room_to(other) >= -0.01)
         };
-        let key = |f: f32| -((f * 1024.0) as i64);
-        let mut open = std::collections::BinaryHeap::new();
-        let mut g_cost = vec![f32::INFINITY; self.blocked.len()];
-        let mut came_from = vec![u32::MAX; self.blocked.len()];
-        for &(start, cost) in starts {
-            if self.is_blocked(start.0, start.1) || cost >= g_cost[index(start)] {
+        let here = self.nearest_cell(self.cell_of(from), 12, |cell| {
+            self.region_of(class, cell) != 0
+        });
+        let region = here.map(|cell| self.region_of(class, cell));
+        let accept = |cell: Cell| {
+            let found = self.region_of(class, cell);
+            found != 0 && region.is_none_or(|region| region == found)
+        };
+        let cell = self.cell_of(place);
+        if accept(cell) && self.room_at(place.xz()) >= radius && clear(place) {
+            return place;
+        }
+        self.nearest_cell(cell, self.width.max(self.depth), |cell| {
+            accept(cell) && clear(self.cell_centre(cell))
+        })
+        .map_or(place, |cell| self.cell_centre(cell).with_y(place.y))
+    }
+
+    /// The way of a body to a destination, or to the closest place it can reach. `others` are
+    /// bodies to go round. None if it stands where it cannot get out.
+    pub(crate) fn find_way(
+        &self,
+        search: &mut NavSearch,
+        from: Vec3,
+        to: Destination,
+        radius: f32,
+        others: &[Plot],
+    ) -> Option<Vec<Vec3>> {
+        let place = to.target.at;
+        if self.room.is_empty() {
+            return Some(vec![place]);
+        }
+        let class = size_class(radius);
+        let size = BODY_SIZES[class];
+        if others.is_empty() && to.within <= 0.0 && self.is_straight(from, place, size) {
+            return Some(vec![place]);
+        }
+        let start = self.nearest_cell(self.cell_of(from), 12, |cell| {
+            self.region_of(class, cell) != 0
+        })?;
+        let region = self.region_of(class, start);
+        let goal = self.cell_of(place);
+        let near_enough = |cell: Cell| to.target.gap(self.cell_centre(cell)) <= to.within - 0.05;
+        // Nobody who is near enough is further from the middle than this many cells.
+        let span = (to.within + to.target.body.reach()) / NAV_CELL_M;
+        let reach = span.ceil() as i32;
+        let can_touch = to.within > 0.0
+            && (-reach..=reach).any(|dz| {
+                (-reach..=reach).any(|dx| {
+                    let cell = (goal.0 + dx, goal.1 + dz);
+                    self.region_of(class, cell) == region && near_enough(cell)
+                })
+            });
+        let end = if can_touch {
+            goal
+        } else {
+            self.nearest_cell(goal, self.width.max(self.depth), |cell| {
+                self.region_of(class, cell) == region
+            })?
+        };
+        let done = |cell: Cell| {
+            if can_touch {
+                near_enough(cell)
+            } else {
+                cell == end
+            }
+        };
+        let left = |cell: Cell| {
+            let (dx, dz) = ((cell.0 - end.0).abs() as f32, (cell.1 - end.1).abs() as f32);
+            if can_touch {
+                (dx.hypot(dz) - span).max(0.0)
+            } else {
+                dx.max(dz) + 0.414 * dx.min(dz)
+            }
+        };
+        let open = |cell: Cell| {
+            self.region_of(class, cell) == region
+                && others
+                    .iter()
+                    .all(|other| other.gap(self.cell_centre(cell)) >= radius)
+        };
+        let cells = self.search(search, start, open, left, done, size)?;
+
+        let points = cells
+            .iter()
+            .map(|cell| self.cell_centre(*cell))
+            .collect::<Vec<_>>();
+        let mut way: Vec<Vec3> = Vec::new();
+        let mut anchor = from;
+        let mut i = 0;
+        while i < points.len() {
+            let clear = |point: Vec3| {
+                self.is_straight(anchor, point, size)
+                    && others
+                        .iter()
+                        .all(|other| other.gap_to_way(anchor, point) >= radius - 0.3)
+            };
+            let mut next = i;
+            while next + 1 < points.len() && clear(points[next + 1]) {
+                next += 1;
+            }
+            anchor = points[next];
+            way.push(anchor);
+            i = next + 1;
+        }
+        // The exact place instead of the middle of its cell.
+        if to.within <= 0.0
+            && end == goal
+            && self.room_at(place.xz()) >= radius
+            && let Some(last) = way.last_mut()
+        {
+            *last = place;
+        }
+        Some(way)
+    }
+
+    fn search(
+        &self,
+        memory: &mut NavSearch,
+        start: Cell,
+        open: impl Fn(Cell) -> bool,
+        left: impl Fn(Cell) -> f32,
+        done: impl Fn(Cell) -> bool,
+        size: f32,
+    ) -> Option<Vec<Cell>> {
+        let index = |cell: Cell| (cell.1 * self.width + cell.0) as usize;
+        let key = |cost: f32| -((cost * 1024.0) as i64);
+        if memory.seen.len() != self.room.len() {
+            memory.seen = vec![0; self.room.len()];
+            memory.cost = vec![0.0; self.room.len()];
+            memory.before = vec![0; self.room.len()];
+            memory.round = 0;
+        }
+        memory.round += 1;
+        memory.open.clear();
+        memory.seen[index(start)] = memory.round;
+        memory.cost[index(start)] = 0.0;
+        memory.before[index(start)] = u32::MAX;
+        memory.open.push((key(left(start)), start));
+        // The cell that came closest, for when bodies close off the rest.
+        let mut best = (left(start), start);
+        let mut reached = None;
+        while let Some((priority, cell)) = memory.open.pop() {
+            memory.effort += 1;
+            let cost = memory.cost[index(cell)];
+            let remaining = left(cell);
+            if priority < key(cost + remaining) - 1 {
                 continue;
             }
-            g_cost[index(start)] = cost;
-            open.push((key(cost + heuristic(start)), start));
-        }
-        let mut reached = None;
-        while let Some((_, cell)) = open.pop() {
-            if goals.contains(&cell) {
+            if remaining < best.0 {
+                best = (remaining, cell);
+            }
+            if done(cell) {
                 reached = Some(cell);
                 break;
             }
-            let cell_g = g_cost[index(cell)];
-            for (dx, dz, step_cost) in [
-                (1, 0, 1.0),
-                (-1, 0, 1.0),
-                (0, 1, 1.0),
-                (0, -1, 1.0),
-                (1, 1, 1.414),
-                (1, -1, 1.414),
-                (-1, 1, 1.414),
-                (-1, -1, 1.414),
-            ] {
-                let next = (cell.0 + dx, cell.1 + dz);
-                if self.is_blocked(next.0, next.1) {
-                    continue;
-                }
-                if dx != 0
-                    && dz != 0
-                    && (self.is_blocked(cell.0 + dx, cell.1)
-                        || self.is_blocked(cell.0, cell.1 + dz))
-                {
-                    continue;
-                }
-                let tentative = cell_g + step_cost;
-                if tentative < g_cost[index(next)] {
-                    g_cost[index(next)] = tentative;
-                    came_from[index(next)] = index(cell) as u32;
-                    open.push((key(tentative + heuristic(next)), next));
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let next = (cell.0 + dx, cell.1 + dz);
+                    if (dx, dz) == (0, 0)
+                        || !open(next)
+                        || (dx != 0
+                            && dz != 0
+                            && !(open((next.0, cell.1)) && open((cell.0, next.1))))
+                    {
+                        continue;
+                    }
+                    let length = if dx != 0 && dz != 0 { 1.414 } else { 1.0 };
+                    let tight = self.room[index(next)] < size + COMFORT_M;
+                    let total = cost + length * if tight { 1.0 + DISCOMFORT_COST } else { 1.0 };
+                    let i = index(next);
+                    if memory.seen[i] == memory.round && memory.cost[i] <= total {
+                        continue;
+                    }
+                    memory.seen[i] = memory.round;
+                    memory.cost[i] = total;
+                    memory.before[i] = index(cell) as u32;
+                    memory.open.push((key(total + left(next)), next));
                 }
             }
         }
-        let goal = reached?;
-        let mut cells = vec![goal];
-        let mut cursor = index(goal);
-        while came_from[cursor] != u32::MAX {
-            cursor = came_from[cursor] as usize;
+        let mut cells = vec![reached.unwrap_or(best.1)];
+        let mut cursor = memory.before[index(cells[0])];
+        while cursor != u32::MAX {
             cells.push((cursor as i32 % self.width, cursor as i32 / self.width));
+            cursor = memory.before[cursor as usize];
         }
         cells.reverse();
-        let world = cells
-            .iter()
-            .map(|&(x, z)| self.cell_center(x, z))
-            .collect::<Vec<_>>();
-        // Keep the validated physical start as a real first waypoint. A short
-        // initial overlap is escaped by normal movement, never a position write.
-        let mut waypoints = vec![world[0]];
-        let mut anchor = 0;
-        while anchor + 1 < world.len() {
-            let mut furthest = anchor + 1;
-            for probe in (anchor + 1..world.len()).rev() {
-                if self.line_clear(world[anchor], world[probe]) {
-                    furthest = probe;
-                    break;
-                }
-            }
-            waypoints.push(world[furthest]);
-            anchor = furthest;
-        }
-        Some(waypoints)
+        Some(cells)
+    }
+
+    /// Whether a body of this radius can get from one place to another.
+    #[cfg(test)]
+    pub(crate) fn connects(&self, from: Vec3, to: Vec3, radius: f32) -> bool {
+        let class = size_class(radius);
+        let region = self.region_of(class, self.cell_of(from));
+        region != 0 && region == self.region_of(class, self.cell_of(to))
     }
 }
 
-/// The A* waypoints a terrain unit is currently following toward `goal`.
-#[derive(Component)]
-pub(crate) struct PlannedPath {
-    pub(crate) goal: Vec3,
-    pub(crate) waypoints: Vec<Vec3>,
-    pub(crate) next: usize,
-}
-
-/// Rebuilds the nav grid when structures/resource nodes appear or disappear.
+/// Measures the grid anew when something that stands for good appears or disappears.
 pub(crate) fn rebuild_nav_grid(
-    map_bounds: Res<MapBounds>,
+    bounds: Res<MapBounds>,
     terrain: Res<TerrainField>,
     mut grid: ResMut<NavGrid>,
-    obstacles: Query<
-        (&Transform, &Selectable, Option<&Health>),
-        (
-            Or<(With<Structure>, With<ResourceNode>, With<TerrainWall>)>,
-            Without<Unit>,
-        ),
+    bodies: Query<
+        (&Transform, &Footprint, Option<&Health>),
+        (Or<(With<Structure>, With<ResourceNode>)>, Without<Unit>),
     >,
     added: Query<(), Or<(Added<Structure>, Added<ResourceNode>)>>,
     mut removed_structures: RemovedComponents<Structure>,
-    mut removed_resources: RemovedComponents<ResourceNode>,
+    mut removed_deposits: RemovedComponents<ResourceNode>,
 ) {
-    let removed = removed_structures.read().count() + removed_resources.read().count();
-    if grid.version > 0 && added.is_empty() && removed == 0 {
+    let removed = removed_structures.read().count() + removed_deposits.read().count();
+    let changed = terrain.is_changed() || bounds.is_changed() || !added.is_empty() || removed > 0;
+    if grid.version > 0 && !changed {
         return;
     }
-    let snapshot: Vec<(Vec3, f32)> = obstacles
+    let bodies = bodies
         .iter()
-        .filter(|(_, _, health)| !health.is_some_and(|health| health.current <= 0.0))
-        .map(|(transform, selectable, _)| (transform.translation, selectable.radius))
-        .collect();
-    grid.rebuild_with_terrain(*map_bounds, &snapshot, &terrain);
-}
-
-/// Gives terrain units whose straight line to the MoveOrder target is blocked an
-/// A* path; direct movers keep no path. Chasers re-insert MoveOrder every frame,
-/// so an existing path whose goal barely moved is kept as-is.
-pub(crate) fn plan_unit_paths(
-    mut commands: Commands,
-    grid: Res<NavGrid>,
-    changed: Query<
-        (
-            Entity,
-            &Transform,
-            &MoveOrder,
-            &MovementDomain,
-            Option<&PlannedPath>,
-        ),
-        Changed<MoveOrder>,
-    >,
-    stale: Query<Entity, (With<PlannedPath>, Without<MoveOrder>)>,
-) {
-    for entity in &stale {
-        commands.entity(entity).try_remove::<PlannedPath>();
-    }
-    for (entity, transform, order, domain, existing) in &changed {
-        if *domain != MovementDomain::Terrain {
-            continue;
-        }
-        if let Some(path) = existing {
-            if xz_distance(path.goal, order.target) < NAV_REPLAN_GOAL_TOLERANCE_M {
-                continue;
-            }
-        }
-        if grid.line_clear(transform.translation, order.target) {
-            if existing.is_some() {
-                commands.entity(entity).try_remove::<PlannedPath>();
-            }
-            continue;
-        }
-        match grid.find_path(transform.translation, order.target) {
-            Some(waypoints) if !waypoints.is_empty() => {
-                // try_insert: the unit can be killed between this system
-                // running and the command applying (combat's despawn queue
-                // drains first) — a bare insert panics on the dead entity.
-                commands.entity(entity).try_insert(PlannedPath {
-                    goal: order.target,
-                    waypoints,
-                    next: 0,
-                });
-            }
-            _ => {
-                commands.entity(entity).try_remove::<PlannedPath>();
-            }
-        }
-    }
+        .filter(|(_, _, health)| health.is_none_or(|health| health.current > 0.0))
+        .map(|(transform, footprint, _)| footprint.plot(transform))
+        .collect::<Vec<_>>();
+    grid.rebuild(*bounds, &terrain, &bodies);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn separation_pushes_overlapping_units_apart_evenly() {
-        let a = Vec3::new(0.0, 0.0, 0.0);
-        let b = Vec3::new(0.5, 0.0, 0.0);
-        let push = pair_separation_push(a, 0.4, b, 0.4).expect("overlapping pair must push");
-        // min distance = 0.4 + 0.4 + gap; each side moves half the shortfall, away from the other.
-        let min_dist = 0.8 + UNIT_SEPARATION_GAP_M;
-        assert!(push.x < 0.0, "a is pushed away from b (negative x)");
-        assert!((push.length() - (min_dist - 0.5) * 0.5).abs() < 1e-5);
-        assert_eq!(push.y, 0.0, "separation never changes height");
+    fn at(x: f32, z: f32) -> Vec3 {
+        Vec3::new(x, 0.0, z)
     }
 
-    #[test]
-    fn separation_ignores_clear_pairs_and_handles_coincident_units() {
-        assert!(
-            pair_separation_push(Vec3::ZERO, 0.3, Vec3::new(1.0, 0.0, 0.0), 0.3).is_none(),
-            "non-overlapping circles must not push"
-        );
-        let push = pair_separation_push(Vec3::ZERO, 0.3, Vec3::ZERO, 0.3)
-            .expect("coincident units must still separate");
-        assert!(
-            push.length() > 0.0,
-            "coincident pair gets a deterministic push"
-        );
-    }
-
-    #[test]
-    fn nav_grid_routes_around_a_wall() {
+    fn plain(bodies: &[Plot]) -> NavGrid {
         let mut grid = NavGrid::default();
-        // 10x10m map with a 3m-radius blocker in the middle: a straight crossing is
-        // blocked, A* must find a detour and string-pull it into few waypoints.
-        let bounds = MapBounds::from_size((10.0, 10.0));
-        let wall = vec![(Vec3::ZERO, 1.5)];
-        grid.rebuild_with_terrain(bounds, &wall, &TerrainField::default());
-        let from = Vec3::new(-4.0, 0.0, 0.0);
-        let to = Vec3::new(4.0, 0.0, 0.0);
-        assert!(
-            !grid.line_clear(from, to),
-            "wall must block the straight line"
-        );
-        let path = grid.find_path(from, to).expect("detour must exist");
-        assert!(!path.is_empty());
-        let last = *path.last().unwrap();
-        assert!(xz_distance(last, to) < 1.0, "path must end near the goal");
-        // Every leg of the pulled path must itself be clear.
-        let mut cursor = from;
-        for waypoint in &path {
-            assert!(
-                grid.line_clear(cursor, *waypoint),
-                "leg must not cross the wall"
-            );
-            cursor = *waypoint;
-        }
-    }
-
-    #[test]
-    fn terrain_wall_rocks_block_the_nav_grid() {
-        // A wall of rock obstacles across the middle must force A* detours,
-        // exactly like structures do.
-        let mut grid = NavGrid::default();
-        let bounds = MapBounds::from_size((20.0, 20.0));
-        let rocks: Vec<(Vec3, f32)> = (0..9)
-            .map(|i| (Vec3::new(-6.0 + i as f32 * 1.5, 0.0, 0.0), 0.8))
-            .collect();
-        grid.rebuild_with_terrain(bounds, &rocks, &TerrainField::default());
-        let from = Vec3::new(0.0, 0.0, -6.0);
-        let to = Vec3::new(0.0, 0.0, 6.0);
-        assert!(
-            !grid.line_clear(from, to),
-            "rock wall blocks the straight line"
-        );
-        let path = grid
-            .find_path(from, to)
-            .expect("gap around the wall must exist");
-        let mut cursor = from;
-        for waypoint in &path {
-            assert!(grid.line_clear(cursor, *waypoint));
-            cursor = *waypoint;
-        }
-    }
-
-    #[test]
-    fn nav_grid_open_map_needs_no_path() {
-        let mut grid = NavGrid::default();
-        grid.rebuild_with_terrain(
-            MapBounds::from_size((10.0, 10.0)),
-            &[],
+        grid.rebuild(
+            MapBounds::from_size((40.0, 40.0)),
             &TerrainField::default(),
+            bodies,
         );
-        assert!(grid.line_clear(Vec3::new(-4.0, 0.0, -4.0), Vec3::new(4.0, 0.0, 4.0)));
+        grid
+    }
+
+    fn square(x: f32, z: f32, half: f32, turn: f32) -> Plot {
+        let def = registry::EntityDef {
+            radius: half,
+            ..*registry::entity("Barracks").unwrap()
+        };
+        let place =
+            Transform::from_translation(at(x, z)).with_rotation(Quat::from_rotation_y(turn));
+        Footprint::of(&def).plot(&place)
+    }
+
+    fn way(grid: &NavGrid, from: Vec3, to: Vec3, within: f32, radius: f32) -> Vec<Vec3> {
+        way_to(grid, from, Plot::point(to), within, radius)
+    }
+
+    fn way_to(grid: &NavGrid, from: Vec3, target: Plot, within: f32, radius: f32) -> Vec<Vec3> {
+        let to = Destination { target, within };
+        grid.find_way(&mut NavSearch::default(), from, to, radius, &[])
+            .expect("a way")
+    }
+
+    fn assert_clear(grid: &NavGrid, from: Vec3, way: &[Vec3], radius: f32) {
+        let mut previous = from;
+        for point in way {
+            for i in 0..=40 {
+                let p = previous.lerp(*point, i as f32 / 40.0);
+                assert!(grid.room_at(p.xz()) >= radius * 0.97, "{p} is too tight");
+            }
+            previous = *point;
+        }
+    }
+
+    #[test]
+    fn nothing_in_between_is_one_straight_leg() {
+        let grid = plain(&[]);
+        assert_eq!(
+            way(&grid, at(-9.0, 0.0), at(9.0, 3.0), 0.0, 1.0),
+            [at(9.0, 3.0)]
+        );
+    }
+
+    #[test]
+    fn a_way_leads_round_a_building_with_room_for_the_body() {
+        for turn in [0.0, 0.35, 0.8] {
+            let house = square(0.0, 0.0, 2.5, turn);
+            let grid = plain(&[house]);
+            for radius in [0.32, 0.98, 1.2] {
+                let way = way(&grid, at(-9.0, 0.0), at(9.0, 0.0), 0.0, radius);
+                assert!(way.len() > 1);
+                assert_eq!(*way.last().unwrap(), at(9.0, 0.0));
+                assert_clear(&grid, at(-9.0, 0.0), &way, radius);
+                let mut before = at(-9.0, 0.0);
+                for point in way {
+                    assert!(
+                        house.gap_to_way(before, point) > radius * 0.93,
+                        "{turn} {radius}"
+                    );
+                    before = point;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_gap_lets_soldiers_through_but_not_tanks() {
+        // A row of buildings from edge to edge with 1.6 m between two of them.
+        let row = (-8..=8)
+            .map(|i| Plot::disc(at(i as f32 * 2.4 + if i > 0 { 2.0 } else { 0.0 }, 0.0), 1.4))
+            .collect::<Vec<_>>();
+        let grid = plain(&row);
+        let (south, north) = (at(2.2, 8.0), at(2.2, -8.0));
+        assert!(grid.connects(south, north, 0.32));
+        assert!(!grid.connects(south, north, 0.98));
+        let soldier = way(&grid, south, north, 0.0, 0.32);
+        assert_clear(&grid, south, &soldier, 0.32);
+        let tank = way(&grid, south, north, 0.0, 0.98);
+        assert_clear(&grid, south, &tank, 0.98);
+        assert!(tank.last().unwrap().z > 0.0, "it stops on its own side");
+    }
+
+    #[test]
+    fn a_way_to_a_building_ends_next_to_it() {
+        let house = square(0.0, 0.0, 2.0, 0.35);
+        let grid = plain(&[house, square(5.0, 0.0, 1.5, 0.0)]);
+        let end = *way_to(&grid, at(12.0, 0.0), house, 1.55, 0.95)
+            .last()
+            .unwrap();
+        assert!(house.gap(end) <= 1.55, "{end}");
+        assert!(grid.fits(end, 0.95));
+    }
+
+    #[test]
+    fn a_place_inside_a_building_is_moved_out_and_away_from_taken_ones() {
+        let grid = plain(&[square(0.0, 0.0, 2.0, 0.0)]);
+        let wanted = Plot::disc(Vec3::ZERO, 0.9);
+        let first = grid.free_place(at(9.0, 0.0), wanted, &[]);
+        let taken = [Plot::disc(first, 0.9)];
+        let second = grid.free_place(at(9.0, 0.0), wanted, &taken);
+        assert!(grid.fits(first, 0.9) && grid.fits(second, 0.9));
+        assert!(xz_distance(first, second) >= 1.79);
     }
 }
-
-#[cfg(test)]
-mod hold_tests;

@@ -47,11 +47,7 @@ impl SelectedSkirmishMap {
     }
 }
 
-pub(crate) fn random_map_label() -> &'static str {
-    t("随机地图", "Random Map")
-}
-
-pub(crate) fn localized_skirmish_map_name(map: &SkirmishMapDef) -> &'static str {
+pub(crate) fn localized_map_name(map: &SkirmishMapDef) -> &'static str {
     match map.id {
         "dust_basin" => t("沙尘盆地", "Dust Basin"),
         "four_corners" => t("四角战场", "Four Corners"),
@@ -65,48 +61,6 @@ pub(crate) fn localized_skirmish_map_name(map: &SkirmishMapDef) -> &'static str 
     }
 }
 
-pub(crate) fn is_random_map_index(index: usize) -> bool {
-    index == random_map_index()
-}
-
-/// A map with room for everybody, chosen by `seed`.
-pub(crate) fn random_map_for_required_slots(
-    required_player_slots: usize,
-    seed: u32,
-) -> &'static SkirmishMapDef {
-    let fitting = SKIRMISH_MAPS
-        .iter()
-        .filter(|map| map.players >= required_player_slots.max(2))
-        .collect::<Vec<_>>();
-    if fitting.is_empty() {
-        return largest_skirmish_map();
-    }
-    fitting[seed as usize % fitting.len()]
-}
-
-pub(crate) fn largest_skirmish_map() -> &'static SkirmishMapDef {
-    SKIRMISH_MAPS
-        .iter()
-        .max_by_key(|map| map.players)
-        .unwrap_or(&SKIRMISH_MAPS[0])
-}
-
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RandomMapCursor(pub(crate) u32);
-
-impl Default for RandomMapCursor {
-    fn default() -> Self {
-        Self(0x4f1b_2c3d)
-    }
-}
-
-impl RandomMapCursor {
-    pub(crate) fn next_seed(&mut self) -> u32 {
-        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        self.0
-    }
-}
-
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MapBounds {
     pub(crate) half_width: f32,
@@ -116,8 +70,8 @@ pub(crate) struct MapBounds {
 impl Default for MapBounds {
     fn default() -> Self {
         Self {
-            half_width: MAP_HALF_EXTENT,
-            half_depth: MAP_HALF_EXTENT,
+            half_width: 24.0,
+            half_depth: 24.0,
         }
     }
 }
@@ -150,55 +104,7 @@ impl MapBounds {
             point.z.clamp(-half_depth, half_depth),
         )
     }
-
-    pub(crate) fn minimap_local_position(self, world: Vec3) -> Vec2 {
-        let rect = self.minimap_content_rect();
-        let x = ((world.x + self.half_width) / (self.half_width * 2.0)).clamp(0.0, 1.0);
-        let z = ((world.z + self.half_depth) / (self.half_depth * 2.0)).clamp(0.0, 1.0);
-        // Minimap top = world -Z, matching the view convention (screen-up = -Z,
-        // same as the edge-pan / WASD fixes). Previously top mapped to +Z, so the
-        // minimap was inverted vs the world and clicks moved the camera the wrong way.
-        Vec2::new(rect.left + x * rect.width, rect.top + z * rect.height)
-    }
-
-    pub(crate) fn minimap_world_position(self, local: Vec2) -> Vec3 {
-        let rect = self.minimap_content_rect();
-        let x = ((local.x - rect.left) / rect.width).clamp(0.0, 1.0);
-        let z = ((local.y - rect.top) / rect.height).clamp(0.0, 1.0);
-        Vec3::new(
-            x * self.half_width * 2.0 - self.half_width,
-            0.0,
-            z * self.half_depth * 2.0 - self.half_depth,
-        )
-    }
-
-    pub(crate) fn minimap_world_position_checked(self, local: Vec2) -> Option<Vec3> {
-        let rect = self.minimap_content_rect();
-        (local.x >= rect.left
-            && local.x <= rect.left + rect.width
-            && local.y >= rect.top
-            && local.y <= rect.top + rect.height)
-            .then(|| self.minimap_world_position(local))
-    }
-
-    pub(crate) fn minimap_content_rect(self) -> MinimapContentRect {
-        let map_width = (self.half_width * 2.0).max(1.0);
-        let map_height = (self.half_depth * 2.0).max(1.0);
-        let scale = (MINIMAP_SIZE_PX / map_width).min(MINIMAP_SIZE_PX / map_height);
-        let width = map_width * scale;
-        let height = map_height * scale;
-        MinimapContentRect {
-            left: (MINIMAP_SIZE_PX - width) * 0.5,
-            top: (MINIMAP_SIZE_PX - height) * 0.5,
-            width,
-            height,
-        }
-    }
 }
-
-/// Marks a free-standing obstacle that is neither a building nor a resource.
-#[derive(Component)]
-pub(crate) struct TerrainWall;
 
 pub(crate) fn skirmish_map(id: &str) -> Option<&'static SkirmishMapDef> {
     SKIRMISH_MAPS.iter().find(|map| map.id == id)

@@ -1,0 +1,275 @@
+//! Battles for tests: the real rules at a fixed pace, without a window.
+
+use std::time::Duration;
+
+use bevy::time::TimeUpdateStrategy;
+
+use crate::*;
+
+/// Seconds of one frame.
+pub(crate) const FRAME: f32 = 1.0 / 30.0;
+
+pub(crate) const US: Team = Team::Player(0);
+pub(crate) const THEM: Team = Team::Player(1);
+
+pub(crate) fn at(x: f32, z: f32) -> Vec3 {
+    Vec3::new(x, 0.0, z)
+}
+
+/// Two players who are enemies, on a map.
+pub(crate) fn duel(
+    map_id: Id,
+    factions: [SkirmishFaction; 2],
+    controllers: [SkirmishPlayerController; 2],
+) -> MatchSetupSettings {
+    let controllers = controllers.to_vec();
+    let active_teams = vec![true, true];
+    MatchSetupSettings {
+        map_id,
+        ai_difficulties: skirmish_ai_difficulties_from_controllers(&controllers),
+        team_relations: skirmish_team_relations_from_team_ids(&active_teams, &[0, 1]),
+        active_teams,
+        player_factions: factions.to_vec(),
+        player_color_slots: vec![0, 1],
+        player_controllers: controllers,
+        player_spawn_slots: vec![0, 1],
+        ..default()
+    }
+}
+
+/// All news since the battle began.
+#[derive(Resource, Default)]
+struct Heard(Vec<News>);
+
+pub(crate) struct Battle {
+    pub(crate) app: App,
+}
+
+impl Battle {
+    pub(crate) fn start(settings: MatchSetupSettings) -> Self {
+        let mut app = build_game_app(GameAppMode::Headless);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            FRAME,
+        )))
+        .insert_resource(settings)
+        .init_resource::<Heard>()
+        .add_systems(
+            Last,
+            |mut news: MessageReader<News>, mut heard: ResMut<Heard>| {
+                heard.0.extend(news.read().copied());
+            },
+        );
+        app.world_mut()
+            .resource_mut::<NextState<AppScreen>>()
+            .set(AppScreen::InMatch);
+        let mut battle = Self { app };
+        battle.run(0.1);
+        battle
+    }
+
+    /// Flat, empty ground, 96 m wide. Two people lead the teams [`US`] and [`THEM`]. Each has only
+    /// a command center, far away in the north-west and in the south-east.
+    pub(crate) fn on_open_ground(factions: [SkirmishFaction; 2]) -> Self {
+        let people = [SkirmishPlayerController::Human; 2];
+        let mut battle = Self::start(duel("crossfire", factions, people));
+        let world = battle.app.world_mut();
+        let mut things = world.query_filtered::<(Entity, Option<&Structure>), With<StableId>>();
+        let others = things
+            .iter(world)
+            .filter(|(_, kind)| kind.is_none_or(|kind| kind.id != "CommandCenter"))
+            .map(|(entity, _)| entity)
+            .collect::<Vec<_>>();
+        for entity in others {
+            world.despawn(entity);
+        }
+        let mut homes = world.query_filtered::<(&Team, &mut Transform), With<Structure>>();
+        for (team, mut place) in homes.iter_mut(world) {
+            place.translation = if *team == US {
+                at(-42.0, -42.0)
+            } else {
+                at(42.0, 42.0)
+            };
+        }
+        world.insert_resource(TerrainField::default());
+        battle.run(FRAME);
+        battle
+    }
+
+    pub(crate) fn unit(&mut self, id: Id, team: Team, place: Vec3) -> Entity {
+        let spawn = |In((id, team, place)): In<(Id, Team, Vec3)>,
+                     mut commands: Commands,
+                     mut next_id: ResMut<NextSpawnId>,
+                     factions: Res<PlayerFactions>| {
+            let faction = factions.faction(team);
+            spawn_unit(&mut commands, &mut next_id, id, team, faction, place, 0, US)
+        };
+        let world = self.app.world_mut();
+        world
+            .run_system_cached_with(spawn, (id, team, place))
+            .unwrap()
+    }
+
+    /// Its gate looks to the south.
+    pub(crate) fn building(&mut self, id: Id, team: Team, place: Vec3) -> Entity {
+        let spawn = |In((id, team, place)): In<(Id, Team, Vec3)>,
+                     mut commands: Commands,
+                     mut next_id: ResMut<NextSpawnId>,
+                     factions: Res<PlayerFactions>| {
+            let faction = factions.faction(team);
+            let south = std::f32::consts::PI;
+            spawn_structure(
+                &mut commands,
+                &mut next_id,
+                id,
+                team,
+                faction,
+                place,
+                south,
+                US,
+            )
+        };
+        let world = self.app.world_mut();
+        world
+            .run_system_cached_with(spawn, (id, team, place))
+            .unwrap()
+    }
+
+    /// Enough power for everything.
+    pub(crate) fn power_plants(&mut self) {
+        for (team, x) in [(US, -42.0), (THEM, 42.0)] {
+            for i in 0..4 {
+                self.building(
+                    "PowerReactor",
+                    team,
+                    at(x, (i as f32 * 5.0 - 30.0) * -x.signum()),
+                );
+            }
+        }
+        self.run(FRAME);
+    }
+
+    pub(crate) fn deposit(&mut self, kind: ResourceKind, place: Vec3) -> Entity {
+        let spawn = |In((kind, place)): In<(ResourceKind, Vec3)>,
+                     mut commands: Commands,
+                     mut next_id: ResMut<NextSpawnId>| {
+            spawn_resource_node(&mut commands, &mut next_id, kind, 6000, place)
+        };
+        self.app
+            .world_mut()
+            .run_system_cached_with(spawn, (kind, place))
+            .unwrap()
+    }
+
+    pub(crate) fn run(&mut self, seconds: f32) {
+        for _ in 0..(seconds / FRAME).round().max(1.0) as usize {
+            self.app.update();
+        }
+    }
+
+    /// Lets the battle go on until something is the case. Says how many seconds it took.
+    pub(crate) fn until(
+        &mut self,
+        limit: f32,
+        mut is_done: impl FnMut(&mut World) -> bool,
+    ) -> Option<f32> {
+        (0..(limit / FRAME) as usize).find_map(|i| {
+            self.app.update();
+            is_done(self.app.world_mut()).then_some((i + 1) as f32 * FRAME)
+        })
+    }
+
+    pub(crate) fn tell(&mut self, team: Team, command: PlayerCommand) {
+        self.app
+            .world_mut()
+            .write_message(TeamCommand { team, command });
+        self.run(FRAME);
+    }
+
+    pub(crate) fn order(&mut self, unit: Entity, order: UnitQueuedOrder) {
+        self.order_with(unit, order, false);
+    }
+
+    /// Behind the orders that the unit already has.
+    pub(crate) fn then(&mut self, unit: Entity, order: UnitQueuedOrder) {
+        self.order_with(unit, order, true);
+    }
+
+    fn order_with(&mut self, unit: Entity, order: UnitQueuedOrder, queue: bool) {
+        let team = *self.get::<Team>(unit).expect("it is alive");
+        self.tell(
+            team,
+            PlayerCommand::Orders {
+                orders: vec![(unit, order)],
+                queue,
+            },
+        );
+    }
+
+    pub(crate) fn get<C: Component>(&self, thing: Entity) -> Option<&C> {
+        self.app.world().get::<C>(thing)
+    }
+
+    pub(crate) fn place(&self, thing: Entity) -> Vec3 {
+        self.get::<Transform>(thing)
+            .expect("it is alive")
+            .translation
+    }
+
+    /// 0 when it is gone.
+    pub(crate) fn health(&self, thing: Entity) -> f32 {
+        self.get::<Health>(thing)
+            .map_or(0.0, |health| health.current)
+    }
+
+    pub(crate) fn is_alive(&self, thing: Entity) -> bool {
+        self.health(thing) > 0.0
+    }
+
+    /// Units and buildings of a team of one kind.
+    pub(crate) fn all(&mut self, team: Team, id: &str) -> Vec<Entity> {
+        let world = self.app.world_mut();
+        let mut things = world.query::<(Entity, &Team, Option<&Unit>, Option<&Structure>)>();
+        things
+            .iter(world)
+            .filter(|(_, owner, unit, structure)| {
+                **owner == team
+                    && (unit.is_some_and(|unit| unit.id == id)
+                        || structure.is_some_and(|structure| structure.id == id))
+            })
+            .map(|item| item.0)
+            .collect()
+    }
+
+    pub(crate) fn economy(&mut self, team: Team) -> Mut<'_, TeamEconomy> {
+        self.app
+            .world_mut()
+            .resource_mut::<Economies>()
+            .map_unchanged(|economies| economies.get_mut(team))
+    }
+
+    pub(crate) fn resource<R: Resource>(&self) -> &R {
+        self.app.world().resource::<R>()
+    }
+
+    pub(crate) fn heard(&self, team: Team, what: Happening) -> usize {
+        self.news()
+            .iter()
+            .filter(|news| news.team == team && news.what == what)
+            .count()
+    }
+
+    pub(crate) fn news(&self) -> &[News] {
+        &self.resource::<Heard>().0
+    }
+
+    pub(crate) fn press(&mut self, key: KeyCode) {
+        self.app
+            .world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(key);
+        self.run(FRAME);
+        let mut keys = self.app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(key);
+        keys.clear();
+    }
+}

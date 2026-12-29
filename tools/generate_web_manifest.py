@@ -12,7 +12,7 @@ EXCLUDED = {'sw.js', 'asset-manifest.json', 'build.json', 'release-index.json', 
 def resource_group(path: str):
     if path.startswith(('THIRD_PARTY_NOTICES/', 'assets/licenses/')) or path.endswith(('.md', '.txt', '.d.ts', '.br')):
         return 'optional'
-    if not path.startswith('assets/') or path.startswith(('assets/fonts/', 'assets/ui/', 'assets/campaign/', 'assets/data/', 'assets/migration/', 'assets/translations/', 'assets/logos/')):
+    if not path.startswith('assets/') or path.startswith(('assets/fonts/', 'assets/ui/', 'assets/shaders/', 'assets/campaign/')):
         return 'core'
     return 'combat'
 

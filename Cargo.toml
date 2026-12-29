@@ -15,15 +15,14 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95.0"
 license = "MIT OR Apache-2.0"
-description = "A Bevy 0.19/WebGPU porting foundation for godot-open-rts."
+description = "A real-time strategy game for the desktop and the browser."
 default-run = "bevy-open-rts"
 
 [features]
 default = ["audio"]
-# wav for the UI/sfx samples, vorbis for the .ogg unit/announcer voice lines —
-# without vorbis the .ogg voices fail to decode and acknowledgments stay silent.
+# wav for the short sounds, vorbis for music, voices and everything longer.
 audio = ["bevy/audio", "bevy/wav", "bevy/vorbis"]
-webgpu = ["bevy/web", "bevy/webgpu", "bevy/touch"]
+webgpu = ["bevy/web", "bevy/webgpu"]
 
 [dependencies]
 bevy = { version = "0.19.1", default-features = false, features = [
@@ -39,18 +38,10 @@ bevy = { version = "0.19.1", default-features = false, features = [
   "custom_cursor",
   "keyboard",
   "mouse",
+  "touch",
   "png",
   "jpeg",
 ] }
-bevy_asset_loader = { version = "0.27.0", default-features = false }
-bevy_cursor_kit = { version = "0.9.0", default-features = false, features = ["serde_ron_asset"] }
-bevy_fluent = "0.15.0"
-bevy_common_assets = { version = "0.17.0", default-features = false, features = [
-  "json",
-  "ron",
-] }
-iyes_progress = { version = "0.17.0", default-features = false, features = ["assets"] }
-moonshine-kind = "0.5.1"
 open-bevy-net = { path = "crates/open-bevy-net" }
 open-bevy-protocol = { path = "crates/open-bevy-protocol" }
 postcard = { version = "1.1.3", features = ["alloc"] }

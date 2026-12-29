@@ -1,0 +1,302 @@
+//! What the player has to know all the time: stores, goals, news, and the buttons of the match.
+
+use super::*;
+
+/// Messages on the screen at the same time.
+const LINES: usize = 4;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Stores {
+    ore: i32,
+    crystal: i32,
+    used: i32,
+    capacity: i32,
+    army: usize,
+    clock: u32,
+    is_low: bool,
+    accent: Color,
+    text: f32,
+}
+
+type RegionItem<'a, M> = (Entity, &'a Region, Option<&'a Shown<M>>);
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn show_stores(
+    mut commands: Commands,
+    screen: Res<Screen>,
+    visible: Res<VisiblePlayer>,
+    factions: Res<PlayerFactions>,
+    economies: Res<Economies>,
+    state: Res<MatchState>,
+    units: Query<(&Team, &Unit)>,
+    regions: Query<RegionItem<Stores>>,
+) {
+    let Some((place, _, shown)) = regions.iter().find(|item| *item.1 == Region::Stores) else {
+        return;
+    };
+    let economy = economies.get(visible.team);
+    let army = units
+        .iter()
+        .filter(|(team, unit)| {
+            **team == visible.team
+                && registry::entity(unit.id).is_some_and(|def| def.weapon.is_some())
+        })
+        .count();
+    let stores = Stores {
+        ore: economy.ore,
+        crystal: economy.crystal,
+        used: economy.power_used,
+        capacity: economy.power_capacity,
+        army,
+        clock: state.clock as u32,
+        is_low: economy.low_power(),
+        accent: accent(factions.faction(visible.team)),
+        text: Measures::of(&screen).text,
+    };
+    redraw(&mut commands, place, shown, stores, |parent, stores| {
+        let strip = Node {
+            padding: UiRect::axes(px(14), px(5)),
+            ..row(18.0)
+        };
+        let plate = Plate::new(PlateKind::Panel).light(stores.accent);
+        parent.spawn((strip, plate)).with_children(|strip| {
+            let mut fact = |glyph: Glyph, text: String, tint: Color, colour: Color, hint: Hint| {
+                let control = Control::new(Act::Nothing).hint(hint);
+                strip.spawn((row(5.0), control)).with_children(|pair| {
+                    pair.spawn(glyph_of(glyph, (stores.text * 1.15).round(), tint));
+                    pair.spawn(words(text, Letters::Strong(stores.text), colour));
+                });
+            };
+            let hint = Hint::new(t("矿石", "Ore")).text(t(
+                "建造一切都需要矿石。工程车从矿脉运回精炼厂或指挥中心。",
+                "Pays for everything. Workers bring it from the fields to a refinery or the command center.",
+            ));
+            fact(Glyph::Ore, stores.ore.to_string(), ink::GOLD, ink::TEXT, hint);
+            let hint = Hint::new(t("水晶", "Crystal")).text(t(
+                "用于高级单位与科技建筑。",
+                "Needed for advanced units and technology.",
+            ));
+            fact(Glyph::Crystal, stores.crystal.to_string(), ink::CRYSTAL, ink::TEXT, hint);
+            let mut hint = Hint::new(t("电力", "Power")).text(t(
+                "已用 / 可用。电力不足时生产变慢,雷达与重型炮塔停止工作。",
+                "Used / available. With too little of it production slows down, and radar and heavy guns stop.",
+            ));
+            if stores.is_low {
+                hint.problem = Some(t("电力不足:建造发电站", "Low power: build a reactor").into());
+            }
+            let colour = if stores.is_low { ink::BAD } else { ink::TEXT };
+            let tint = if stores.is_low { ink::BAD } else { ink::POWER };
+            fact(Glyph::Energy, format!("{}/{}", stores.used, stores.capacity), tint, colour, hint);
+            let hint = Hint::new(t("部队", "Army")).text(t("作战单位的数量。", "Your fighting units."));
+            fact(Glyph::Army, stores.army.to_string(), ink::MUTED, ink::TEXT, hint);
+            let hint = Hint::new(t("时间", "Time")).text(t("战斗已进行的时间。", "How long the battle has lasted."));
+            fact(Glyph::Clock, clock_text(stores.clock as f32), ink::MUTED, ink::TEXT, hint);
+        });
+    });
+}
+
+/// One goal of the mission.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Goal {
+    text: String,
+    /// Time that is left, for a goal that is about time.
+    left: Option<u32>,
+}
+
+pub(super) fn show_goals(
+    mut commands: Commands,
+    mission: Res<ActiveMission>,
+    state: Res<MatchState>,
+    regions: Query<RegionItem<Option<Goal>>>,
+) {
+    let Some((place, _, shown)) = regions.iter().find(|item| *item.1 == Region::Goals) else {
+        return;
+    };
+    let goal = mission.def().map(|mission| Goal {
+        text: mission.objective().to_string(),
+        left: match mission.victory {
+            MissionVictory::SurviveFor(seconds) => Some((seconds - state.clock).max(0.0) as u32),
+            _ => None,
+        },
+    });
+    redraw(&mut commands, place, shown, goal, |parent, goal| {
+        let Some(goal) = goal else {
+            return;
+        };
+        let strip = Node {
+            padding: UiRect::axes(px(10), px(6)),
+            ..row(8.0)
+        };
+        parent
+            .spawn((strip, Plate::new(PlateKind::Panel)))
+            .with_children(|strip| {
+                strip.spawn(glyph_of(Glyph::Objective, 22.0, ink::GOLD));
+                let text = Node {
+                    flex_shrink: 1.0,
+                    ..default()
+                };
+                strip.spawn((text, words(&goal.text, Letters::Plain(15.0), ink::TEXT)));
+                if let Some(left) = goal.left {
+                    let left = clock_text(left as f32);
+                    strip.spawn(words(left, Letters::Strong(20.0), ink::GOLD));
+                }
+            });
+    });
+}
+
+/// A message as it is shown.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Line {
+    text: String,
+    tone: Tone,
+    place: Option<Vec3>,
+    /// Shortly before it goes it becomes faint.
+    is_old: bool,
+}
+
+pub(super) fn show_alerts(
+    mut commands: Commands,
+    log: Res<BattleLog>,
+    screen: Res<Screen>,
+    regions: Query<RegionItem<Vec<Line>>>,
+) {
+    let Some((place, _, shown)) = regions.iter().find(|item| *item.1 == Region::Alerts) else {
+        return;
+    };
+    let count = if screen.is_phone { LINES - 1 } else { LINES };
+    let lines = log
+        .lines
+        .iter()
+        .rev()
+        .take(count)
+        .rev()
+        .map(|line| Line {
+            text: if line.count > 1 {
+                format!("{} ×{}", line.text, line.count)
+            } else {
+                line.text.clone()
+            },
+            tone: line.tone,
+            place: line.place,
+            is_old: line.left < 0.8,
+        })
+        .collect::<Vec<_>>();
+    redraw(&mut commands, place, shown, lines, |parent, lines| {
+        for line in lines {
+            let (glyph, colour) = match line.tone {
+                Tone::Alarm => (Glyph::Alarm, ink::BAD),
+                Tone::Bad => (Glyph::Cancel, ink::GOLD),
+                Tone::Good => (Glyph::Good, ink::GOOD),
+                Tone::Plain => (Glyph::Right, ink::MUTED),
+            };
+            let faint = if line.is_old { 0.4 } else { 1.0 };
+            let strip = Node {
+                padding: UiRect::axes(px(8), px(3)),
+                ..row(6.0)
+            };
+            let act = line
+                .place
+                .map_or(Act::Nothing, |place| HudAct::Look(place).into());
+            let hint = Hint::new(line.text.clone())
+                .text(t("点击查看地点。", "Click to look at the place."));
+            let mut strip = parent.spawn((
+                strip,
+                BackgroundColor(Color::srgba(0.02, 0.03, 0.04, 0.55 * faint)),
+            ));
+            if line.place.is_some() {
+                strip.insert(Control::new(act).hint(hint.key("Space")));
+            }
+            strip.with_children(|strip| {
+                strip.spawn(glyph_of(glyph, 15.0, colour.with_alpha(faint)));
+                let ink = ink::TEXT.with_alpha(faint);
+                strip.spawn(words(&line.text, Letters::Plain(15.0), ink));
+            });
+        }
+    });
+}
+
+/// How the clock of the battle runs, and what waits for attention.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Controls {
+    is_paused: bool,
+    speed: MatchSpeedPreset,
+    idle_workers: usize,
+    has_army: bool,
+    /// The clock belongs to everybody in an online match.
+    is_online: bool,
+    size: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn show_buttons(
+    mut commands: Commands,
+    screen: Res<Screen>,
+    visible: Res<VisiblePlayer>,
+    speed: Res<MatchSpeed>,
+    pause: Res<TacticalPause>,
+    online: Res<OnlineSession>,
+    idle: Query<(&Team, &Unit), IdleUnitOrderFilter>,
+    fighters: Query<(&Team, &Unit), With<Weapon>>,
+    regions: Query<RegionItem<Controls>>,
+) {
+    let Some((place, _, shown)) = regions.iter().find(|item| *item.1 == Region::Buttons) else {
+        return;
+    };
+    let controls = Controls {
+        is_paused: pause.0,
+        speed: speed.preset,
+        idle_workers: idle
+            .iter()
+            .filter(|(team, unit)| **team == visible.team && can_unit_collect_resources(unit))
+            .count(),
+        has_army: fighters.iter().any(|(team, _)| *team == visible.team),
+        is_online: online.phase == OnlinePhase::InMatch,
+        size: if screen.is_phone { 40.0 } else { 36.0 },
+    };
+    redraw(&mut commands, place, shown, controls, |parent, controls| {
+        if controls.idle_workers > 0 {
+            let hint = Hint::new(t("空闲工程车", "Idle worker")).key("F1");
+            let mut cell = Cell::new(HudAct::IdleWorker, Face::Sign(Glyph::IdleWorker), hint);
+            cell.count = controls.idle_workers;
+            cell.is_lit = true;
+            cell.draw(parent, controls.size, None);
+        }
+        if controls.has_army {
+            let hint = Hint::new(t("选择全部部队", "Select the army"))
+                .key("F2")
+                .text(t(
+                    "右键只选择屏幕上的部队。",
+                    "With the right button only those on the screen.",
+                ));
+            Cell::new(HudAct::Army, Face::Sign(Glyph::SelectArmy), hint).draw(
+                parent,
+                controls.size,
+                None,
+            );
+        }
+        if !controls.is_online {
+            let hint = Hint::new(t("暂停", "Pause")).key("F10").text(t(
+                "暂停时仍可下达命令。",
+                "The battle stands still, but you can give orders.",
+            ));
+            let glyph = if controls.is_paused {
+                Glyph::Play
+            } else {
+                Glyph::Pause
+            };
+            let mut cell = Cell::new(HudAct::Pause, Face::Sign(glyph), hint);
+            cell.is_lit = controls.is_paused;
+            cell.draw(parent, controls.size, None);
+            let hint = Hint::new(t("游戏速度", "Speed"))
+                .fact(Glyph::Faster, controls.speed.label(), ink::GOLD)
+                .text(t("右键减慢。", "The right button slows it down."));
+            let mut cell = Cell::new(HudAct::Speed, Face::Sign(Glyph::Faster), hint);
+            let scale = controls.speed.scale();
+            cell.is_lit = scale > 1.0;
+            cell.note = (scale != 1.0).then(|| (format!("×{scale}"), ink::GOLD));
+            cell.draw(parent, controls.size, None);
+        }
+        let hint = Hint::new(t("菜单", "Menu")).key("Esc");
+        Cell::new(HudAct::Menu, Face::Sign(Glyph::Menu), hint).draw(parent, controls.size, None);
+    });
+}

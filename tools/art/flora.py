@@ -101,7 +101,7 @@ def foliage(dark, light, size, count, wide=.55, spread=.44, stems='5a4632'):
     return c.done()
 
 
-def blades(dark, light, count, height, lean, width, heads=None):
+def blades(dark, light, count, height, lean, width):
     c = Card(); dark, light = rgb(dark), rgb(light)
     for i in range(count):
         x = .5 + rng.normal() * .13; h = height * rng.uniform(.5, 1); bend = (x - .5) * lean * 2 + rng.normal() * lean * .5
@@ -110,11 +110,21 @@ def blades(dark, light, count, height, lean, width, heads=None):
         tint = dark + (light - dark) * np.clip(i / count * .8 + rng.random() * .3, 0, 1)
         c.poly(np.vstack([path - np.c_[w, 0 * w], (path + np.c_[w, 0 * w])[::-1]]), tint * .92)
         c.poly(np.vstack([path - np.c_[w, 0 * w], path[::-1]]), tint * 1.08)
-        if heads and rng.random() < heads[1]:
+    return c.done()
+
+
+def meadow():
+    """Flower heads and leaves, seen from above."""
+    own = np.random.default_rng(3); c = Card()
+    def spot(): r, a = .44 * np.sqrt(own.random()), own.uniform(0, 2 * np.pi); return .5 + r * np.array([np.cos(a), np.sin(a)])
+    for _ in range(90):
+        c.leaf(spot(), own.uniform(0, 2 * np.pi), own.uniform(.05, .1), .016, rgb('47662b') * own.uniform(.8, 1.3), .1)
+    for tint, count in (('ece6d8', 26), ('e3b63c', 20), ('9b78c4', 12)):
+        for _ in range(count):
+            at, r = spot(), own.uniform(.016, .026)
             for k in range(6):
-                a = k * np.pi / 3 + rng.random(); r = heads[2]
-                c.leaf(path[-1], a, r, r * .6, rgb(heads[0]) * rng.uniform(.85, 1.1), .06)
-            c.poly(path[-1] + .3 * heads[2] * np.c_[np.cos(np.arange(6)), np.sin(np.arange(6))], rgb('d9a640'))
+                c.leaf(at, k * np.pi / 3 + own.random() * .3, r, r * .75, rgb(tint) * own.uniform(.85, 1.08), .05)
+            c.poly(at + .3 * r * np.c_[np.cos(np.arange(6)), np.sin(np.arange(6))], rgb('b98a2e'))
     return c.done()
 
 
@@ -159,7 +169,7 @@ def atlas():
         'leaf_red': foliage('5a2a16', 'c07a3a', .07, 560), 'acacia': foliage('4a522a', '9a9c5c', .038, 1500, .42),
         'shrub_dry': foliage('6a5834', 'b7a06a', .045, 520, .3), 'twigs': twigs('4b4038'), 'fern': fern(),
         'grass': blades('3a5526', '93a855', 95, .92, .30, .026), 'grass_dry': blades('7a6236', 'd2b677', 85, .85, .34, .020),
-        'grass_snow': blades('6f6a4c', 'd8dccf', 60, .7, .34, .022), 'flowers': blades('3a5526', '86a050', 70, .75, .30, .022, ('e8dfe9', .35, .05)),
+        'grass_snow': blades('6f6a4c', 'd8dccf', 60, .7, .34, .022), 'flowers': meadow(),
         'reed': blades('4c5a2c', 'a3a45e', 60, .97, .16, .024), 'bark': bark('8a7560'), 'bark_dark': bark('4a3c33'),
     }
     sheet = np.zeros((CELL * GRID, CELL * GRID, 4), np.uint8)
@@ -293,6 +303,13 @@ def tuft(name, size, count=4, lean=.18):
     return plant.mesh()
 
 
+def carpet(name, size, high):
+    """A card that lies on the grass, a little hollow."""
+    plant = Plant(); s = size / 2
+    plant.strip(name, [(0, -s, high * 1.4), (0, 0, high), (0, s, high * 1.4)], (1, 0, 0), size, [0, 0, 1], [1., 1., 1.], [.4, .3, .4])
+    return plant.mesh()
+
+
 if __name__ == '__main__':
     out = sys.argv[1]; os.makedirs(out, exist_ok=True)
     cv2.imwrite(f'{out}/flora.png', atlas())
@@ -303,7 +320,7 @@ if __name__ == '__main__':
         'acacia_a': acacia(3.2, 1.7), 'acacia_b': acacia(2.7, 1.4),
         'dead_a': dead(3.6, 'bark_dark', 'twigs'), 'dead_b': dead(3.0, 'bark_dark', None), 'dead_c': dead(2.6, 'bark', 'twigs'),
         'shrub_a': bush('leaf', .55, .8, 16, .6), 'shrub_dry': bush('shrub_dry', .5, .7, 15, .6), 'shrub_b': bush('acacia', .5, .7, 15, .6),
-        'grass': tuft('grass', .55), 'grass_dry': tuft('grass_dry', .5), 'grass_snow': tuft('grass_snow', .42), 'flowers': tuft('flowers', .5),
+        'grass': tuft('grass', .55), 'grass_dry': tuft('grass_dry', .5), 'grass_snow': tuft('grass_snow', .42), 'flowers': carpet('flowers', 1.3, .09),
         'reed': tuft('reed', .95, 4, .1), 'fern': tuft('fern', .7, 4, .45), 'twigs': tuft('twigs', .6, 3, .3),
     }
     glb.write(f'{out}/flora.glb', plants)

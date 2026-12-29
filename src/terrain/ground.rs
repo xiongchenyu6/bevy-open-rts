@@ -152,12 +152,13 @@ pub(crate) fn picture_array(pictures: &[&Image], colour: bool) -> Image {
 }
 
 /// An RGBA picture at half the size. Colours are averaged as light, not as stored values.
-pub(crate) fn halved(pixels: &[u8], side: usize, colour: bool) -> Vec<u8> {
-    let half = side / 2;
-    let mut out = Vec::with_capacity(half * half * 4);
-    for y in 0..half {
-        for x in 0..half {
-            let at = |dx: usize, dy: usize| ((y * 2 + dy) * side + x * 2 + dx) * 4;
+pub(crate) fn halved(pixels: &[u8], width: usize, colour: bool) -> Vec<u8> {
+    let rows = pixels.len() / 4 / width / 2;
+    let columns = width / 2;
+    let mut out = Vec::with_capacity(rows * columns * 4);
+    for y in 0..rows {
+        for x in 0..columns {
+            let at = |dx: usize, dy: usize| ((y * 2 + dy) * width + x * 2 + dx) * 4;
             let corners = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
             for channel in 0..4 {
                 let values = corners.map(|i| pixels[i + channel] as u32);
@@ -341,9 +342,14 @@ fn weights(field: &TerrainField, p: Vec3, normal: Vec3, s: Sample) -> Vec4 {
     )
 }
 
-/// The ground's own rock, for loose boulders.
+/// The ground's own rock for what stands on it.
 #[derive(Resource)]
-pub(crate) struct BoulderMaterial(pub(crate) Handle<GroundMaterial>);
+pub(crate) struct RockMaterials {
+    /// Like the ground itself, with earth on the ledges.
+    pub(crate) wall: Handle<GroundMaterial>,
+    /// Bare rock.
+    pub(crate) boulder: Handle<GroundMaterial>,
+}
 
 pub(crate) fn lay_ground(
     mut commands: Commands,
@@ -353,6 +359,7 @@ pub(crate) fn lay_ground(
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<GroundMaterial>>,
+    mut arrivals: ResMut<Arrivals>,
 ) {
     if field.is_empty() {
         return;
@@ -401,8 +408,11 @@ pub(crate) fn lay_ground(
         },
         ..material.clone()
     });
-    commands.insert_resource(BoulderMaterial(boulders.clone()));
     let material = materials.add(material);
+    commands.insert_resource(RockMaterials {
+        wall: material.clone(),
+        boulder: boulders.clone(),
+    });
     let low = -(spec.half + RIM_M);
     let count = ((spec.half + RIM_M) * 2.0 / TILE_M).ceil().as_ivec2();
     for z in 0..count.y {
@@ -428,11 +438,15 @@ pub(crate) fn lay_ground(
             ));
         }
     }
-    commands.insert_resource(GroundPictures {
+    let pictures = GroundPictures {
         colours: load_pictures(&server, spec.biome, "colour"),
         reliefs: load_pictures(&server, spec.biome, "relief"),
         materials: vec![material, boulders],
-    });
+    };
+    for picture in pictures.colours.iter().chain(&pictures.reliefs) {
+        arrivals.expect(picture);
+    }
+    commands.insert_resource(pictures);
 }
 
 pub(crate) struct GroundPlugin;

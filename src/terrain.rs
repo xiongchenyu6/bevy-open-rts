@@ -16,7 +16,7 @@ mod overview;
 mod scatter;
 mod spec;
 mod water;
-pub(crate) use ground::GroundPlugin;
+pub(crate) use ground::{GroundPlugin, halved};
 pub(crate) use overview::*;
 pub(crate) use scatter::ScatterPlugin;
 pub(crate) use spec::*;
@@ -37,6 +37,8 @@ pub(crate) enum Ground {
     Water,
     Rock,
     Wood,
+    /// Under a wreck, a ruin or the like.
+    Relic,
 }
 
 impl Ground {
@@ -79,11 +81,14 @@ impl TerrainField {
                 spec.sample(corner - spec.half).height
             })
             .collect();
-        let ground = (0..width * depth)
+        let corners_of = |x: i32, z: i32| {
+            [(0, 0), (1, 0), (0, 1), (1, 1)]
+                .map(|(dx, dz)| heights[((z + dz) * row + x + dx) as usize])
+        };
+        let mut ground = (0..width * depth)
             .map(|i| {
                 let (x, z) = (i % width, i / width);
-                let corners = [(0, 0), (1, 0), (0, 1), (1, 1)]
-                    .map(|(dx, dz)| heights[((z + dz) * row + x + dx) as usize]);
+                let corners = corners_of(x, z);
                 let low = corners.into_iter().fold(f32::INFINITY, f32::min);
                 let high = corners.into_iter().fold(f32::NEG_INFINITY, f32::max);
                 let centre = vec2(x as f32 + 0.5, z as f32 + 0.5) * TERRAIN_CELL_M - spec.half;
@@ -96,19 +101,44 @@ impl TerrainField {
                     Ground::Rock
                 } else if sample.wood < 0.0 {
                     Ground::Wood
+                } else if spec
+                    .relics
+                    .iter()
+                    .any(|relic| relic.distance(centre) < 0.12)
+                {
+                    Ground::Relic
                 } else if sample.ramp > 0.5 {
                     Ground::Ramp
                 } else {
                     Ground::Open
                 }
             })
-            .collect();
+            .collect::<Vec<_>>();
+        // The rock walls stand a step in front of the slope that they dress.
+        let level = |x: i32, z: i32| corners_of(x, z).into_iter().sum::<f32>() / 4.0;
+        let is_foot = |i: i32| {
+            let (x, z) = (i % width, i / width);
+            let own = level(x, z);
+            (0..9).any(|k| {
+                let (x, z) = (x + k % 3 - 1, z + k / 3 - 1);
+                (0..width).contains(&x)
+                    && (0..depth).contains(&z)
+                    && ground[(z * width + x) as usize] == Ground::Cliff
+                    && level(x, z) > own + 0.15
+            })
+        };
+        let feet = (0..width * depth)
+            .filter(|&i| ground[i as usize].is_passable() && is_foot(i))
+            .collect::<Vec<_>>();
+        for i in feet {
+            ground[i as usize] = Ground::Cliff;
+        }
         Self {
             spec,
             width,
             depth,
             heights,
-            ground,
+            ground: ground.into(),
         }
     }
 
@@ -202,17 +232,17 @@ impl TerrainField {
         })
     }
 
-    /// True when a building of this radius stands on open ground all around.
-    pub(crate) fn is_buildable(&self, centre: Vec3, radius: f32) -> bool {
+    /// True when all of a building stands on open ground.
+    pub(crate) fn is_buildable(&self, plan: &Plot) -> bool {
         if self.is_empty() {
             return true;
         }
-        let low = (centre.xz() - radius + self.spec.half) / TERRAIN_CELL_M;
-        let high = (centre.xz() + radius + self.spec.half) / TERRAIN_CELL_M;
+        let reach = vec2(plan.extent(Vec2::X), plan.extent(Vec2::Y));
+        let low = (plan.at.xz() - reach + self.spec.half) / TERRAIN_CELL_M;
+        let high = (plan.at.xz() + reach + self.spec.half) / TERRAIN_CELL_M;
         (low.y.floor() as i32..=high.y.floor() as i32).all(|z| {
             (low.x.floor() as i32..=high.x.floor() as i32).all(|x| {
-                xz_distance(self.cell_centre(x, z), centre) > radius
-                    || self.ground(x, z) == Ground::Open
+                plan.gap(self.cell_centre(x, z)) > 0.0 || self.ground(x, z) == Ground::Open
             })
         })
     }
@@ -256,7 +286,6 @@ pub(crate) fn settle_new_entities_on_terrain(
                 Added<Unit>,
                 Added<Structure>,
                 Added<ResourceNode>,
-                Added<TerrainWall>,
                 Added<SupplyCrate>,
             )>,
             Without<MainCamera>,
@@ -281,7 +310,7 @@ pub(crate) fn clear_open_ground(app: &mut App) {
     app.insert_resource(TerrainField::default());
     let neutral = app
         .world_mut()
-        .query_filtered::<(Entity, &Team), With<Selectable>>()
+        .query_filtered::<(Entity, &Team), With<Footprint>>()
         .iter(app.world())
         .filter_map(|(entity, team)| (*team == Team::Neutral).then_some(entity))
         .collect::<Vec<_>>();
@@ -333,10 +362,16 @@ mod tests {
     #[test]
     fn buildings_need_open_level_ground() {
         let field = field();
-        assert!(field.is_buildable(at(14.0, 0.0), 2.0));
-        assert!(!field.is_buildable(at(2.5, 0.0), 1.5), "ramp");
-        assert!(!field.is_buildable(at(-8.0, 9.0), 2.0), "shore");
-        assert!(!field.is_buildable(at(19.5, 0.0), 2.0), "map edge");
+        assert!(field.is_buildable(&Plot::disc(at(14.0, 0.0), 2.0)));
+        assert!(!field.is_buildable(&Plot::disc(at(2.5, 0.0), 1.5)), "ramp");
+        assert!(
+            !field.is_buildable(&Plot::disc(at(-8.0, 9.0), 2.0)),
+            "shore"
+        );
+        assert!(
+            !field.is_buildable(&Plot::disc(at(19.5, 0.0), 2.0)),
+            "map edge"
+        );
     }
 
     #[test]

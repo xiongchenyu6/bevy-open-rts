@@ -1,5 +1,4 @@
-//! Fog of war: per-entity visibility state, the shroud overlay texture, and
-//! fog memory (last-seen enemy structure remnants).
+//! Fog of war: what the viewing player sees now, has seen before, and has never seen.
 
 use crate::*;
 
@@ -14,11 +13,6 @@ pub(crate) struct VisibilityState {
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FogMemoryVisible;
-
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
-pub(crate) struct FogMemoryStructureRemnant {
-    pub(crate) radius: f32,
-}
 
 #[derive(Component)]
 pub(crate) struct VisionRadius(pub(crate) f32);
@@ -48,17 +42,36 @@ impl Default for FogOfWar {
     }
 }
 
-pub(crate) fn initial_visibility_state(team: Team, visible_team: Team) -> VisibilityState {
-    VisibilityState {
-        visible: team == visible_team,
+impl FogOfWar {
+    fn cell(place: Vec3, bounds: MapBounds) -> usize {
+        let half = Vec2::new(bounds.half_width, bounds.half_depth);
+        let cell = ((place.xz() + half) / (2.0 * half) * FOG_TEXELS as f32)
+            .clamp(Vec2::ZERO, Vec2::splat(FOG_TEXELS as f32 - 1.0))
+            .as_usizevec2();
+        cell.y * FOG_TEXELS + cell.x
+    }
+
+    pub(crate) fn is_explored(&self, place: Vec3, bounds: MapBounds) -> bool {
+        self.explored[Self::cell(place, bounds)] || self.is_seen(place, bounds)
+    }
+
+    /// What has been seen now and before as it is drawn, 0..=1, at a share of the way over the map.
+    pub(crate) fn shown_at(&self, share: Vec2) -> Vec2 {
+        let cell = (share * FOG_TEXELS as f32)
+            .clamp(Vec2::ZERO, Vec2::splat(FOG_TEXELS as f32 - 1.0))
+            .as_usizevec2();
+        self.shown[cell.y * FOG_TEXELS + cell.x]
+    }
+
+    /// Whether the player sees the place now.
+    pub(crate) fn is_seen(&self, place: Vec3, bounds: MapBounds) -> bool {
+        self.shown[Self::cell(place, bounds)].x > 0.5
     }
 }
 
-pub(crate) fn initial_visibility(team: Team, visible_team: Team) -> Visibility {
-    if team == visible_team {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
+pub(crate) fn initial_visibility_state(team: Team, visible_team: Team) -> VisibilityState {
+    VisibilityState {
+        visible: team == visible_team,
     }
 }
 
@@ -189,140 +202,37 @@ pub(crate) fn update_visibility(
             Option<&Structure>,
             Option<&FogMemoryVisible>,
             &mut VisibilityState,
-            &mut Visibility,
         )>,
-        Query<(Entity, &Transform, &FogMemoryStructureRemnant)>,
     )>,
 ) {
     let visible_team = visible_player.team;
     let all_players_visible = visible_player.all_players_visible();
-    let mut revealers = Vec::new();
-    if !all_players_visible {
-        {
-            let visible_revealers = visibility_params.p0();
-            for (team, transform, vision_radius, visibility_state) in &visible_revealers {
-                // Allies share vision: any allied unit/structure reveals fog for the
-                // viewing player (godot `is_allied_with(visible_player)`).
-                if relations.are_allied(visible_team, *team) && visibility_state.visible {
-                    revealers.push((transform.translation, vision_radius.0));
-                }
-            }
-        }
-    }
+    // Allies share what they see.
+    let revealers = visibility_params
+        .p0()
+        .iter()
+        .filter(|(team, .., state)| relations.are_allied(visible_team, **team) && state.visible)
+        .map(|(_, transform, sight, _)| (transform.translation, sight.0))
+        .collect::<Vec<_>>();
 
-    {
-        let mut tracked_entities = visibility_params.p1();
-        for (
-            entity,
-            team,
-            transform,
-            structure,
-            fog_memory,
-            mut visibility_state,
-            mut visibility,
-        ) in &mut tracked_entities
-        {
-            let should_be_visible = if all_players_visible
-                || relations.are_allied(visible_team, *team)
-            {
-                true
-            } else {
-                revealers.iter().any(|(source, source_radius)| {
-                    xz_distance(transform.translation, *source) <= *source_radius + FOG_COMPENSATION
-                })
-            };
-            let was_visible = visibility_state.visible;
-            let is_known_structure = structure.is_some() && (fog_memory.is_some() || was_visible);
-
-            visibility_state.visible = should_be_visible;
-            *visibility = if should_be_visible {
-                if fog_memory.is_some() {
-                    commands.entity(entity).try_remove::<FogMemoryVisible>();
-                }
-                Visibility::Visible
-            } else {
-                commands.entity(entity).try_remove::<Selected>();
-                if structure.is_some() && was_visible {
-                    commands.entity(entity).try_insert(FogMemoryVisible);
-                }
-                if is_known_structure {
-                    Visibility::Visible
-                } else {
-                    Visibility::Hidden
-                }
-            };
-        }
-    }
-
-    let remnant_entities = visibility_params.p2();
-    for (entity, transform, _remnant) in &remnant_entities {
-        let is_rescouted = all_players_visible
-            || revealers.iter().any(|(source, source_radius)| {
-                xz_distance(transform.translation, *source) <= *source_radius + FOG_COMPENSATION
+    for (entity, team, transform, structure, remembered, mut state) in &mut visibility_params.p1() {
+        let is_seen = all_players_visible
+            || relations.are_allied(visible_team, *team)
+            || revealers.iter().any(|(source, radius)| {
+                xz_distance(transform.translation, *source) <= *radius + FOG_COMPENSATION
             });
-        if is_rescouted {
-            commands.entity(entity).try_despawn();
+        let was_seen = std::mem::replace(&mut state.visible, is_seen);
+        if is_seen {
+            if remembered.is_some() {
+                commands.entity(entity).try_remove::<FogMemoryVisible>();
+            }
+            continue;
+        }
+        commands.entity(entity).try_remove::<Selected>();
+        if structure.is_some() && was_seen {
+            commands.entity(entity).try_insert(FogMemoryVisible);
         }
     }
-}
-
-pub(crate) fn spawn_fog_memory_structure_remnant(
-    commands: &mut Commands,
-    asset_server: Option<&AssetServer>,
-    position: Vec3,
-    radius: f32,
-) {
-    let radius = radius.max(0.45);
-    let parent = commands
-        .spawn((
-            Name::new("Fog memory structure remnant"),
-            Transform::from_translation(Vec3::new(position.x, 0.02, position.z)),
-            Visibility::Visible,
-            FogMemoryStructureRemnant { radius },
-            MatchScopedEntity,
-        ))
-        .id();
-    let Some(asset_server) = asset_server else {
-        return;
-    };
-    commands.entity(parent).with_children(|remnant| {
-        remnant.spawn((
-            Name::new("Fog memory scorch mark"),
-            WorldAssetRoot(asset_server.load(
-                GltfAssetLabel::Scene(0).from_asset("models/kenney-spacekit/craterLarge.glb"),
-            )),
-            Transform::from_scale(Vec3::splat((radius * 0.45).clamp(0.28, 0.8))),
-            ScorchMark,
-        ));
-        for (index, (asset, offset, scale)) in [
-            (
-                "models/kenney-spacekit/rocks_smallA.glb",
-                Vec3::new(0.42, 0.03, 0.18),
-                0.22,
-            ),
-            (
-                "models/kenney-spacekit/rocks_smallB.glb",
-                Vec3::new(-0.34, 0.02, 0.28),
-                0.2,
-            ),
-            (
-                "models/kenney-spacekit/meteor_half.glb",
-                Vec3::new(0.12, 0.04, -0.36),
-                0.16,
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let spread = radius * 0.62;
-            remnant.spawn((
-                WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(asset))),
-                Transform::from_translation(offset * spread)
-                    .with_rotation(Quat::from_rotation_y(index as f32 * 1.9))
-                    .with_scale(Vec3::splat(scale * radius)),
-            ));
-        }
-    });
 }
 
 #[cfg(test)]

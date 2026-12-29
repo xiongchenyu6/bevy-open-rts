@@ -1,0 +1,199 @@
+//! The first page, and who made the game.
+
+use super::*;
+
+/// What the first page shows.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Title {
+    paper: Paper,
+    missions_done: usize,
+    has_save: bool,
+}
+
+pub(super) fn show(
+    mut commands: Commands,
+    screen: Res<Screen>,
+    memory: Res<MenuMemory>,
+    progress: Res<CampaignProgress>,
+    bodies: Query<BodyItem<Title>, With<PageBody>>,
+) {
+    let Ok((body, shown)) = bodies.single() else {
+        return;
+    };
+    let title = Title {
+        paper: Paper::of(&screen),
+        missions_done: (0..CAMPAIGN_MISSIONS.len())
+            .filter(|i| progress.completed(*i))
+            .count(),
+        has_save: memory.has_save,
+    };
+    redraw(&mut commands, body, shown, title, |parent, title| {
+        title.draw(parent)
+    });
+}
+
+impl Title {
+    fn draw(&self, parent: &mut ChildSpawnerCommands) {
+        let paper = &self.paper;
+        let (size, left) = if paper.is_phone {
+            (46.0, 26.0)
+        } else {
+            (104.0, 84.0)
+        };
+        let whole = Node {
+            width: percent(100),
+            height: percent(100),
+            padding: UiRect::axes(px(left), px(paper.margin)),
+            justify_content: JustifyContent::Center,
+            ..column(paper.gap)
+        };
+        parent.spawn(whole).with_children(|page| {
+            page.spawn((
+                words("OPEN RTS", Letters::Title(size), ink::TEXT),
+                TextShadow {
+                    offset: Vec2::splat(size * 0.03),
+                    color: Color::srgba(0., 0., 0., 0.6),
+                },
+            ));
+            // The colours of the three factions.
+            page.spawn(row(6.0)).with_children(|line| {
+                for faction in SkirmishFaction::ALL {
+                    let stripe = Node {
+                        width: px(size * 1.02),
+                        height: px(size * 0.06),
+                        ..default()
+                    };
+                    line.spawn((stripe, BackgroundColor(accent(Some(faction)))));
+                }
+            });
+            page.spawn(Node {
+                height: px(paper.gap * 1.2),
+                ..default()
+            });
+
+            let columns = if paper.is_phone { 2 } else { 1 };
+            let width = if paper.is_phone { 226.0 } else { 372.0 };
+            let list = Node {
+                width: px(width * columns as f32 + paper.gap + 1.0),
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: px(paper.gap),
+                row_gap: px(paper.gap * 0.8),
+                ..default()
+            };
+            page.spawn(list).with_children(|list| {
+                let mut button = |bar: Bar| bar.draw(list, px(width), paper.button * 1.14);
+                let done = format!("{} / {}", self.missions_done, CAMPAIGN_MISSIONS.len());
+                let campaign = Bar::new(
+                    MenuAct::Go(AppScreen::CampaignMenu),
+                    Glyph::Campaign,
+                    t("战役", "Campaign"),
+                );
+                button(campaign.note(done, ink::TEXT).call());
+                button(Bar::new(
+                    MenuAct::Go(AppScreen::SkirmishSetup),
+                    Glyph::Skirmish,
+                    t("遭遇战", "Skirmish"),
+                ));
+                button(Bar::new(
+                    MenuAct::Go(AppScreen::OnlineLobby),
+                    Glyph::Online,
+                    t("联机对战", "Online"),
+                ));
+                if self.has_save {
+                    button(Bar::new(
+                        MenuAct::Continue,
+                        Glyph::Load,
+                        t("继续存档", "Continue"),
+                    ));
+                }
+                button(Bar::new(
+                    MenuAct::Go(AppScreen::OptionsMenu),
+                    Glyph::Options,
+                    t("选项", "Options"),
+                ));
+                button(Bar::new(
+                    MenuAct::Go(AppScreen::CreditsMenu),
+                    Glyph::Credits,
+                    t("制作名单", "Credits"),
+                ));
+                #[cfg(target_arch = "wasm32")]
+                button(Bar::new(
+                    MenuAct::Downloads,
+                    Glyph::Save,
+                    t("离线游玩", "Play offline"),
+                ));
+                #[cfg(not(target_arch = "wasm32"))]
+                button(Bar::new(MenuAct::Quit, Glyph::Quit, t("退出", "Quit")));
+            });
+        });
+        let corner = Node {
+            position_type: PositionType::Absolute,
+            right: px(paper.margin),
+            bottom: px(paper.margin * 0.6),
+            ..default()
+        };
+        let version = concat!("v", env!("CARGO_PKG_VERSION"));
+        parent.spawn((corner, words(version, Letters::Plain(14.0), ink::MUTED)));
+    }
+}
+
+/// Everything in the game that others have made, with its licence.
+const CREDITS: [(&str, &str); 6] = [
+    ("Engine", "Bevy and the Rust community (MIT / Apache 2.0)"),
+    ("Online play", "Matchbox (MIT / Apache 2.0)"),
+    (
+        "Movement of the soldiers",
+        "Mesh2Motion animation library (CC0)",
+    ),
+    ("Ground materials", "ambientCG and Poly Haven (CC0)"),
+    (
+        "Letters",
+        "Barlow by The Barlow Project Authors (SIL OFL), WenQuanYi Micro Hei (Apache 2.0)",
+    ),
+    (
+        "Everything else",
+        "Made for this game: rules, maps, models, effects, interface and sound",
+    ),
+];
+
+pub(super) fn show_credits(
+    mut commands: Commands,
+    screen: Res<Screen>,
+    bodies: Query<BodyItem<Paper>, With<PageBody>>,
+) {
+    let Ok((body, shown)) = bodies.single() else {
+        return;
+    };
+    redraw(
+        &mut commands,
+        body,
+        shown,
+        Paper::of(&screen),
+        |parent, paper| {
+            let back = Some(MenuAct::Go(AppScreen::MainMenu).into());
+            let title = t("制作名单", "Credits");
+            frame(
+                parent,
+                paper,
+                title,
+                back,
+                |_| {},
+                |page| {
+                    let node = Node {
+                        width: percent(100),
+                        flex_grow: 1.0,
+                        ..default()
+                    };
+                    section(page, paper, "", node, |section| {
+                        for (what, who) in CREDITS {
+                            section.spawn(column(1.0)).with_children(|entry| {
+                                entry.spawn(words(what, Letters::Strong(paper.text), ink::GOLD));
+                                entry.spawn(words(who, Letters::Plain(paper.text), ink::TEXT));
+                            });
+                        }
+                    });
+                },
+            );
+        },
+    );
+}

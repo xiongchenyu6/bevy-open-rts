@@ -78,6 +78,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let occlusion = 1.0;
 #endif
 
+    // The edges of tracks and patches fray.
+    let fray = value_noise(p.xz * 1.9 + 3.0) * 0.6 + value_noise(p.xz * 5.3 + 21.0) * 0.4 - 0.5;
+    weights.y = smoothstep(0.12, 0.88, weights.y + fray * 0.8 * smoothstep(0.0, 0.3, weights.y));
+    weights.z = smoothstep(0.16, 0.84, weights.z + fray * 1.1 * smoothstep(0.0, 0.25, weights.z));
+
     // from above
     var colour = vec3(0.0);
     var tilt = vec2(0.0);
@@ -124,12 +129,29 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let rock = smoothstep(ground.cliff.z, ground.cliff.w, n.y + ragged * 0.16);
     if rock > 0.004 {
         let s = ground.cliff.x;
-        var side = pow(abs(n.xz), vec2(4.0));
-        side /= side.x + side.y + 1e-5;
-        let x = layer(CLIFF, vec2(p.z, -p.y) * s, vec2(dx.z, -dx.y) * s, vec2(dy.z, -dy.y) * s);
-        let z = layer(CLIFF, vec2(p.x, -p.y) * s + 0.37, vec2(dx.x, -dx.y) * s, vec2(dy.x, -dy.y) * s);
-        let face = (x.colour * side.x + z.colour * side.y) * (0.82 + 0.36 * value_noise(p.xz * 0.4 + 9.0));
-        let bump = vec3(z.tilt.x * side.y, (x.tilt.y * side.x + z.tilt.y * side.y), x.tilt.x * side.x);
+        // Seen along the three axes; what looks away from all of them takes a little of each.
+        var side = pow(abs(n), vec3(5.0));
+        side = max(side / (side.x + side.y + side.z) - 0.03, vec3(0.0));
+        side /= side.x + side.y + side.z;
+        var face = vec3(0.0);
+        var bump = vec3(0.0);
+        if side.x > 0.0 {
+            let l = layer(CLIFF, vec2(p.z, -p.y) * s, vec2(dx.z, -dx.y) * s, vec2(dy.z, -dy.y) * s);
+            face += l.colour * side.x;
+            bump += vec3(0.0, l.tilt.y, l.tilt.x) * side.x;
+        }
+        if side.y > 0.0 {
+            let l = layer(CLIFF, p.xz * s + 0.71, dx.xz * s, dy.xz * s);
+            face += l.colour * side.y;
+            bump += vec3(l.tilt.x, 0.0, -l.tilt.y) * side.y;
+        }
+        if side.z > 0.0 {
+            let l = layer(CLIFF, vec2(p.x, -p.y) * s + 0.37, vec2(dx.x, -dx.y) * s, vec2(dy.x, -dy.y) * s);
+            face += l.colour * side.z;
+            bump += vec3(l.tilt.x, l.tilt.y, 0.0) * side.z;
+        }
+        // Worn edges are pale, clefts keep the dirt.
+        face *= (0.82 + 0.36 * value_noise(p.xz * 0.4 + 9.0)) * mix(0.55, 1.08, occlusion);
         colour = mix(colour, face, rock);
         normal = normalize(mix(normal, normalize(n + bump * 0.9), rock));
         rough = mix(rough, ground.cliff.y, rock);

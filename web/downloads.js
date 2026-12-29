@@ -3,7 +3,7 @@ export function createDownloadUI({worker, request, language}) {
   const dialog = document.createElement('dialog');
   dialog.id = 'downloads-dialog';
   dialog.setAttribute('aria-labelledby', 'downloads-title');
-  dialog.innerHTML = `<h2 id="downloads-title"></h2><p id="downloads-summary" aria-live="polite"></p><progress id="downloads-meter" hidden></progress><div id="downloads-groups"></div><p id="downloads-note"></p><div class="downloads-actions"><button id="downloads-confirm" type="button"></button><button id="downloads-remove" type="button"></button><button id="downloads-close" type="button"></button></div>`;
+  dialog.innerHTML = `<h2 id="downloads-title"></h2><p id="downloads-summary" aria-live="polite"></p><progress id="downloads-meter" hidden></progress><div id="downloads-groups"></div><p id="downloads-note"></p><div class="actions"><button id="downloads-confirm" class="main" type="button"></button><button id="downloads-remove" type="button"></button><button id="downloads-close" type="button"></button></div>`;
   document.body.append(dialog);
   window.rtsDownloadsOpen = false;
   dialog.addEventListener('close', () => { window.rtsDownloadsOpen = false; });
@@ -12,28 +12,28 @@ export function createDownloadUI({worker, request, language}) {
   const note = dialog.querySelector('#downloads-note'), confirm = dialog.querySelector('#downloads-confirm');
   const remove = dialog.querySelector('#downloads-remove'), close = dialog.querySelector('#downloads-close');
   const text = {
-    en: {chapter: 'Prepare battlefield', manage: 'Downloads & offline play', checking: 'Checking saved resources…',
-      size: n => `${n} to download`, decoding: 'Preparing battlefield models…', ready: 'These resources are saved and ready to play offline.',
-      shared: 'Skirmishes and campaign missions share this battle pack. Offline play supports single-player; online rooms still need a connection.',
-      optional: 'Download everything for offline play. Saved files are reused; only missing content is fetched.',
-      progress: (a,b) => `Saving resources · ${a} / ${b}`, error: 'Download incomplete. Check your connection and free storage, then retry. Saved files will be reused.',
-      unavailable: 'Offline storage is unavailable. This match will load online.',
-      online: 'Continue online', download: 'Download & play', all: 'Download all for offline play', retry: 'Retry download',
-      close: 'Back', cancel: 'Cancel download', clear: 'Remove downloaded extras',
-      protected: 'Resources in an open match cannot be removed. Close other game windows and return to the main menu first.',
-      removed: 'Extra downloads removed. Your progress and launcher are safe.',
-      core: 'Launcher & shared interface', combat: 'Shared battlefield pack', optionalGroup: 'Credits & supporting files',
-      saved: 'Saved', missing: 'Not downloaded', used: n => `Saved content: ${n}`},
-    'zh-CN': {chapter: '准备战场', manage: '下载与离线游玩', checking: '正在检查已保存的资源…',
-      size: n => `需要下载 ${n}`, decoding: '正在准备战场模型…', ready: '资源已保存，可以离线游玩。',
-      shared: '遭遇战与战役共用战场资源。单人模式支持离线，联机房间仍然需要网络。',
-      optional: '可下载全部内容供离线游玩。已有文件会复用，只下载缺少的内容。',
-      progress: (a,b) => `正在保存资源 · ${a} / ${b}`, error: '下载未完成。请检查网络和可用空间后重试，已保存文件会继续复用。',
-      unavailable: '当前无法保存离线资源，本次战斗将联网加载。',
-      online: '联网继续', download: '下载并开始', all: '下载全部离线内容', retry: '重试下载', close: '返回', cancel: '取消下载',
-      clear: '移除已下载的额外内容', protected: '正在使用的战场资源无法移除。请关闭其他游戏窗口，并先返回主菜单。',
-      removed: '额外下载已移除，游戏进度和启动资源已保留。',
-      core: '启动与公共界面', combat: '共用战场资源包', optionalGroup: '制作名单与附属文件', saved: '已保存', missing: '未下载', used: n => `已保存内容：${n}`},
+    en: {chapter: 'Get the battlefields', manage: 'Play offline', checking: 'Looking at what is saved…',
+      size: n => `${n} to download`, decoding: 'Setting up the battlefield…', ready: 'Everything is saved. You can play without a connection.',
+      shared: 'Needed once for all maps, units and missions. After that, battles against the computer work without a connection.',
+      optional: 'Save the whole game on this device to play it without a connection. Only what is missing is downloaded.',
+      progress: (a,b) => `Downloading · ${a} / ${b}`, error: 'The download stopped. Check your connection and free space, then try again: it continues where it was.',
+      unavailable: 'This browser cannot save the game. The battle loads from the net each time.',
+      online: 'Continue', download: 'Download and play', all: 'Download everything', retry: 'Try again',
+      close: 'Back', cancel: 'Stop', clear: 'Free the space',
+      protected: 'A battle is still open. Close other windows of the game and return to the main menu first.',
+      removed: 'The battlefields are removed. Your progress is kept.',
+      core: 'Game and menus', combat: 'Battlefields and units', optionalGroup: 'Licences',
+      saved: 'saved', missing: 'not saved'},
+    'zh-CN': {chapter: '下载战场', manage: '离线游玩', checking: '正在检查已保存的内容…',
+      size: n => `需要下载 ${n}`, decoding: '正在布置战场…', ready: '已全部保存，可以离线游玩。',
+      shared: '所有地图、单位和任务只需下载一次，之后对战电脑无需联网。',
+      optional: '把整个游戏保存到本机，无需联网也能游玩。只下载缺少的部分。',
+      progress: (a,b) => `正在下载 · ${a} / ${b}`, error: '下载中断。请检查网络和可用空间后重试，会从中断处继续。',
+      unavailable: '当前浏览器无法保存游戏，每次战斗都需联网加载。',
+      online: '继续', download: '下载并开始', all: '全部下载', retry: '重试', close: '返回', cancel: '停止',
+      clear: '释放空间', protected: '仍有战斗在进行。请关闭其他游戏窗口，并先返回主菜单。',
+      removed: '战场内容已移除，游戏进度已保留。',
+      core: '游戏与菜单', combat: '战场与单位', optionalGroup: '许可文件', saved: '已保存', missing: '未保存'},
   };
   const bytes = n => n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
   let mode = 'manage', stage = 0, status = null, phase = 'checking', busy = false;

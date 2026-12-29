@@ -89,6 +89,27 @@ impl Shape {
         }
     }
 
+    /// A path that turns in bends instead of corners.
+    fn bent(&self) -> Shape {
+        const BEND_M: f32 = 3.2;
+        let Shape::Path(points, half_width) = self else {
+            return self.clone();
+        };
+        let mut bent = vec![points[0]];
+        for corner in points.windows(3) {
+            let (from, at, to) = (corner[0], corner[1], corner[2]);
+            let size = (at.distance(from).min(at.distance(to)) * 0.45).min(BEND_M);
+            let start = at + (from - at).normalize_or_zero() * size;
+            let end = at + (to - at).normalize_or_zero() * size;
+            bent.extend((0..=4).map(|i| {
+                let t = i as f32 / 4.0;
+                start.lerp(at, t).lerp(at.lerp(end, t), t)
+            }));
+        }
+        bent.push(points[points.len() - 1]);
+        Shape::Path(bent, *half_width)
+    }
+
     fn turned(&self, m: Mat2) -> Shape {
         let all = |points: &[Vec2]| points.iter().map(|&p| m * p).collect();
         match self {
@@ -97,6 +118,57 @@ impl Shape {
             Shape::Path(points, half_width) => Shape::Path(all(points), *half_width),
             Shape::Poly(points) => Shape::Poly(all(points)),
         }
+    }
+}
+
+/// Something that people have left behind: a model of `assets/units/`, and the ground it blocks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Relic {
+    pub(crate) model: &'static str,
+    pub(crate) at: Vec2,
+    /// Where its front points.
+    pub(crate) ahead: Vec2,
+}
+
+/// What a model covers at the height of a vehicle: from left to right, from front to back.
+const FOOTPRINTS: [(&str, [f32; 4]); 14] = [
+    ("ne_barrels", [-0.65, 0.82, -0.80, 0.58]),
+    ("ne_barrier", [-1.01, 0.60, -1.60, 1.50]),
+    ("ne_container", [-0.84, 0.60, -1.32, 1.30]),
+    ("ne_container_open", [-0.97, 0.91, -2.09, 1.41]),
+    ("ne_crates", [-0.98, 0.83, -0.78, 0.88]),
+    ("ne_pipes", [-0.69, 0.82, -2.00, 2.00]),
+    ("ne_pylon", [-0.45, 0.45, -0.45, 0.45]),
+    ("ne_ruin_1", [-1.46, 1.40, -1.33, 1.44]),
+    ("ne_ruin_2", [-1.42, 1.44, -1.36, 1.28]),
+    ("ne_skeleton", [-1.04, 1.07, -1.83, 1.85]),
+    ("ne_tower", [-1.21, 1.21, -1.19, 0.93]),
+    ("ne_truck", [-1.01, 0.76, -1.30, 1.23]),
+    ("ne_windmill", [-0.95, 1.49, -0.71, 1.30]),
+    ("ne_wreck", [-1.33, 1.06, -1.22, 1.26]),
+];
+
+/// A relic whose front is turned by so many degrees from the south towards the east.
+pub(crate) fn relic(model: &'static str, x: f32, y: f32, turn: f32) -> Relic {
+    let ahead = Vec2::from_angle(-turn.to_radians()).rotate(Vec2::Y);
+    Relic {
+        model,
+        at: vec2(x, y),
+        ahead,
+    }
+}
+
+impl Relic {
+    /// Signed distance to the ground it covers, negative inside.
+    pub(crate) fn distance(&self, p: Vec2) -> f32 {
+        let footprint = FOOTPRINTS.iter().find(|entry| entry.0 == self.model);
+        let [left, right, front, back] = footprint.map_or([-1.0, 1.0, -1.0, 1.0], |entry| entry.1);
+        let d = p - self.at;
+        // Seen from above with the front ahead, the right side lies clockwise of it.
+        let own = vec2(d.dot(self.ahead.perp()), -d.dot(self.ahead));
+        let middle = vec2(left + right, front + back) / 2.0;
+        let q = (own - middle).abs() - vec2(right - left, back - front) / 2.0;
+        q.max(Vec2::ZERO).length() + q.max_element().min(0.0)
     }
 }
 
@@ -160,6 +232,7 @@ pub(crate) struct TerrainSpec {
     pub(crate) rocks: Vec<Shape>,
     pub(crate) woods: Vec<Shape>,
     pub(crate) roads: Vec<Shape>,
+    pub(crate) relics: Vec<Relic>,
 }
 
 /// The ground at one point.
@@ -191,7 +264,17 @@ impl TerrainSpec {
         self.fords = all(&self.fords);
         self.rocks = all(&self.rocks);
         self.woods = all(&self.woods);
-        self.roads = all(&self.roads);
+        self.roads = all(&self.roads.iter().map(Shape::bent).collect::<Vec<_>>());
+        self.relics = copies
+            .iter()
+            .flat_map(|m| {
+                self.relics.iter().map(|r| Relic {
+                    at: *m * r.at,
+                    ahead: *m * r.ahead,
+                    ..*r
+                })
+            })
+            .collect();
         self.high = copies
             .iter()
             .flat_map(|m| self.high.iter().map(|(level, s)| (*level, s.turned(*m))))
@@ -261,11 +344,12 @@ impl TerrainSpec {
         if !self.water.is_empty() {
             let shore = nearest(&self.water, 0.8);
             if shore < 1.5 {
-                let into = smooth((1.2 - shore) / 3.4);
-                height += (BED_HEIGHT - height) * into;
+                let sunk = |depth: f32, into: f32| height + (depth - height) * smooth(into);
+                let bed = sunk(BED_HEIGHT, (1.2 - shore) / 3.4);
+                // The banks of a ford slope gently.
+                let shallow = sunk(FORD_HEIGHT, (1.5 - shore) / 3.0).max(bed);
                 let ford = nearest(&self.fords, 0.4);
-                let on = smooth(0.5 - ford / 1.6);
-                height = height.max(FORD_HEIGHT * on + BED_HEIGHT * (1.0 - on));
+                height = bed + (shallow - bed) * smooth(0.5 - ford / 1.6);
             }
         }
 
@@ -334,4 +418,21 @@ pub(crate) fn noise(p: Vec2, seed: u32) -> f32 {
     let top = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * u.x;
     let bottom = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * u.x;
     (top + (bottom - top) * u.y) * 1.25
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relics_block_everything_that_a_vehicle_would_drive_through() {
+        for (model, _) in FOOTPRINTS {
+            let relic = relic(model, 0.0, 0.0, 180.0);
+            let through = crate::corners_of(model)
+                .into_iter()
+                .filter(|corner| (0.1..0.9).contains(&corner.y))
+                .find(|corner| relic.distance(vec2(corner.x, corner.z)) > 0.1);
+            assert_eq!(through, None, "{model}");
+        }
+    }
 }

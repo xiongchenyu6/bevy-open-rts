@@ -9,7 +9,7 @@
     view_transformations::position_world_to_clip,
 }
 #ifndef PREPASS_PIPELINE
-#import "shaders/world.wgsl"::{light, veil}
+#import "shaders/world.wgsl"::{light, veil, world}
 #endif
 
 struct Part {
@@ -27,7 +27,7 @@ struct Figure {
     drive: vec4<f32>,   // way of the left side, of the right side, steering, walking cycles
     state: vec4<f32>,   // open, damage, flash of a hit, built
     fate: vec4<f32>,    // burnt (1 hot, 2 cold), charge, own number, plan (1 allowed, 2 not allowed)
-    shape: vec4<f32>,   // height, style of construction, pieces (1 only the turret, 2 without it)
+    shape: vec4<f32>,   // height, style of construction, pieces (1 only the turret, 2 without it), how far it has fallen to pieces
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var paint_map: texture_2d<f32>;    // paint, team colour
@@ -127,6 +127,28 @@ fn pose_of(position: vec3<f32>, normal: vec3<f32>, first: u32, mirrored: bool, f
     return Posed(p, n);
 }
 
+fn hash33(p: vec3<f32>) -> vec3<f32> {
+    var q = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yxz + 33.33);
+    return fract((q.xxy + q.yxx) * q.zyx);
+}
+
+// A building that comes down: its blocks tilt, slide apart and end in a heap.
+fn crumbled(posed: Posed, amount: f32, own: f32) -> Posed {
+    let size = 0.62;
+    let block = floor(posed.position / size + own * 7.0);
+    let middle = (block + 0.5 - own * 7.0) * size;
+    let chance = hash33(block + 3.0);
+    let axis = normalize(chance - 0.5 + vec3(0.001));
+    let fall = clamp(amount * (1.5 - 0.5 * chance.x), 0.0, 1.0);
+    var p = turned(posed.position - middle, axis, fall * (chance.y - 0.3) * 1.9);
+    let heap = middle.y * 0.10 + 0.02 + chance.z * 0.16;
+    var centre = middle;
+    centre.y = mix(middle.y, heap, fall);
+    centre += vec3(chance.x - 0.5, 0.0, chance.z - 0.5) * fall * (0.25 + middle.y * 0.5);
+    return Posed(vec3(centre.x + p.x, max(centre.y + p.y * mix(1.0, 0.55, fall), 0.0), centre.z + p.z), turned(posed.normal, axis, fall * (chance.y - 0.3) * 1.9));
+}
+
 @vertex
 fn vertex(v: Vertex) -> Seen {
     var out: Seen;
@@ -135,6 +157,9 @@ fn vertex(v: Vertex) -> Seen {
     let first = v.part.x;
     let mirrored = (v.part.y & 2u) != 0u;
     var posed = pose_of(v.position, v.normal, first, mirrored, figure);
+    if figure.shape.w > 0.0 {
+        posed = crumbled(posed, figure.shape.w, figure.fate.z);
+    }
     let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
 #ifdef PREPASS_PIPELINE
     // Only what is built throws a shadow.
@@ -199,6 +224,12 @@ fn noise3(p: vec3<f32>) -> f32 {
     return mix(low, high, u.z);
 }
 
+// The colour of the owner as paint on steel: darker and less pure than on a screen.
+fn livery(team: vec3<f32>) -> vec3<f32> {
+    let grey = dot(team, vec3(0.3, 0.5, 0.2));
+    return mix(vec3(grey), team, 0.86) * 0.58;
+}
+
 // Colour of the energy a faction builds with.
 fn craft(style: f32) -> vec3<f32> {
     if style < 0.5 { return vec3(0.16, 0.62, 1.0); }
@@ -248,10 +279,21 @@ fn fragment(in: Seen) -> @location(0) vec4<f32> {
         glow_from_below = hue * (exp(above * depth) * 2.4 + exp(above * 60.0) * 6.0);
     }
 
-    var colour = paint.rgb * mix(vec3(1.0), figure.team.rgb, paint.a);
+    var colour = paint.rgb * mix(vec3(1.0), livery(figure.team.rgb), paint.a);
     var roughness = surface.r;
     var metal = surface.g;
     var shade = surface.b;
+    // Weather: faded patches, dirt that has run down the walls, dust from the ground.
+    let level_face = smoothstep(0.35, 0.95, pbr.N.y);
+    let run = noise3(vec3(in.rest.x * 5.3, in.rest.y * 0.8, in.rest.z * 5.3) + own * 17.0);
+    let dirt = 0.34 * smoothstep(0.45, 0.85, run) * (1.0 - level_face) + 0.24 * smoothstep(0.52, 0.80, rough_noise);
+    colour *= (0.96 - dirt) * mix(0.72, 1.0, shade);
+    let near_ground = smoothstep(0.62, 0.0, in.rest.y);
+    let settled = world.dust.w * level_face * smoothstep(0.30, 0.72, rough_noise);
+    let dusty = clamp(near_ground * near_ground * (0.35 + 0.7 * rough_noise) + settled, 0.0, 0.85) * (1.0 - surface.a);
+    colour = mix(colour, world.dust.rgb, dusty);
+    roughness = mix(roughness, 0.95, dusty);
+    metal *= 1.0 - dusty;
     var glow = surface.a * (1.0 + 2.5 * figure.fate.y);
 
     if in.belt.z > 0.5 {
@@ -273,9 +315,11 @@ fn fragment(in: Seen) -> @location(0) vec4<f32> {
     roughness = mix(roughness, 0.92, sooty);
     metal *= 1.0 - 0.8 * sooty;
     glow *= 1.0 - sooty;
-    let crack = 1.0 - smoothstep(0.0, 0.035, abs(noise3(in.rest * 4.1 + own * 13.0) - 0.5));
-    let heat = max(smoothstep(0.55, 0.95, damage), clamp(2.0 - burnt, 0.0, 1.0) * min(burnt, 1.0));
-    let ember = crack * sooty * heat * (0.6 + 0.4 * sin(globals.time * 5.0 + rough_noise * 40.0));
+    // Seams that still glow in a fresh wreck.
+    let seam = 1.0 - smoothstep(0.0, 0.014, abs(noise3(in.rest * 5.3 + own * 13.0) - 0.5));
+    let patches = smoothstep(0.48, 0.70, noise3(in.rest * 1.9 + own * 7.0));
+    let heat = clamp(2.0 - burnt, 0.0, 1.0) * min(burnt, 1.0);
+    let ember = seam * patches * sooty * heat * (0.6 + 0.4 * sin(globals.time * 4.0 + rough_noise * 40.0));
 
     pbr.material.base_color = vec4(colour, 1.0);
     pbr.material.perceptual_roughness = clamp(roughness, 0.08, 1.0);

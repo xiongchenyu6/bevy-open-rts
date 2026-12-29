@@ -1,6 +1,8 @@
 //! The battlefield camera: a long lens looking down from the south. Input moves the goal in
 //! [`RtsCamera`]; the picture glides after it.
 
+use bevy::input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel};
+
 use crate::*;
 
 /// Vertical field of view. A long lens keeps sizes comparable across the screen.
@@ -26,7 +28,7 @@ pub(crate) const CAMERA_PAN_SPEED_STEP: f32 = 4.0;
 /// The view centre stays this far inside the map.
 const CAMERA_BOUNDS_MARGIN: f32 = 6.0;
 /// Share of the window's width and height along the border that pans.
-pub(crate) const CAMERA_EDGE_PAN_WIDTH: f32 = 0.012;
+const CAMERA_EDGE_PAN_WIDTH: f32 = 0.012;
 const ROTATE_KEYS_PER_SECOND: f32 = 1.4;
 const ROTATE_PER_PIXEL: f32 = 0.006;
 const ZOOM_PER_LINE: f32 = 0.12;
@@ -157,20 +159,11 @@ pub(crate) fn steer_camera(
     mut motion: MessageReader<MouseMotion>,
     mut wheel: MessageReader<MouseWheel>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    options: Res<MenuOptionsState>,
+    preferences: Res<Preferences>,
     menu: Res<MatchMenuState>,
-    zones: Res<HudHitZones>,
+    pointer: BattlePointer,
     bounds: Res<MapBounds>,
     field: Res<TerrainField>,
-    buttons: Query<
-        (
-            &ComputedNode,
-            &UiGlobalTransform,
-            Option<&InheritedVisibility>,
-        ),
-        With<Button>,
-    >,
-    views: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     mut camera: ResMut<RtsCamera>,
 ) {
     let Ok(window) = windows.single() else {
@@ -186,18 +179,20 @@ pub(crate) fn steer_camera(
         held(KeyCode::ArrowLeft, KeyCode::ArrowRight),
         held(KeyCode::ArrowUp, KeyCode::ArrowDown),
     );
-    let on_button = cursor_is_over_interactive_button(window, &buttons);
-    let edge = edge_pan_width(&options, &menu, on_button);
-    if edge > 0.0
+    let input = &pointer.input;
+    if preferences.camera_edge_pan
         && window.focused
-        && let Some(cursor) = window.cursor_position()
+        && !menu.visible
+        && !input.is_finger
+        && let Some(at) = input.at
     {
-        let share = cursor / Vec2::new(window.width(), window.height());
+        let share = at / Vec2::new(window.width(), window.height());
+        let edge = CAMERA_EDGE_PAN_WIDTH;
         pan.x += f32::from(share.x > 1.0 - edge) - f32::from(share.x < edge);
         pan.y += f32::from(share.y > 1.0 - edge) - f32::from(share.y < edge);
     }
     let turn = Quat::from_rotation_y(goal.yaw);
-    let speed = options.camera_pan_speed * goal.distance / CAMERA_DEFAULT_DISTANCE;
+    let speed = preferences.camera_pan_speed * goal.distance / CAMERA_DEFAULT_DISTANCE;
     goal.focus += turn * Vec3::new(pan.x, 0.0, pan.y).clamp_length_max(1.0) * speed * dt;
 
     goal.yaw += held(KeyCode::BracketLeft, KeyCode::BracketRight) * ROTATE_KEYS_PER_SECOND * dt;
@@ -213,18 +208,29 @@ pub(crate) fn steer_camera(
             MouseScrollUnit::Pixel => event.y / 60.0,
         })
         .sum();
-    if lines != 0.0 && !menu.visible && !cursor_is_over_hud(window, &zones) {
+    if lines != 0.0 && !menu.visible && !input.covered {
         let before = goal.distance;
         goal.distance = safe_camera_distance(before * (-lines * ZOOM_PER_LINE).exp());
-        // Zooming in moves towards what is under the cursor.
+        // Zooming in moves towards what is under the pointer.
         if goal.distance < before
-            && let Some(cursor) = window.cursor_position()
-            && let Ok((lens, view)) = views.single()
-            && let Ok(ray) = lens.viewport_to_world(view, cursor)
-            && let Some(target) = field.raycast(ray.origin, *ray.direction)
+            && let Some(target) = pointer.ground(&field)
         {
             goal.focus += (target - goal.focus).with_y(0.0) * (1.0 - goal.distance / before);
         }
+    }
+
+    // Fingers hold the ground.
+    if input.pan != Vec2::ZERO {
+        let metres = 2.0 * goal.distance * (CAMERA_FOV * 0.5).tan() / window.height();
+        let away = Vec3::new(
+            input.pan.x,
+            0.0,
+            input.pan.y / preferences.camera_tilt.cos(),
+        );
+        goal.focus -= turn * away * metres;
+    }
+    if input.spread != 0.0 {
+        goal.distance = safe_camera_distance(goal.distance / (1.0 + input.spread));
     }
 
     let goal = goal.clamped(*bounds);
@@ -236,7 +242,7 @@ pub(crate) fn steer_camera(
 /// Moves the camera entity after its goal.
 pub(crate) fn place_camera(
     time: Res<Time<Real>>,
-    options: Res<MenuOptionsState>,
+    preferences: Res<Preferences>,
     field: Res<TerrainField>,
     mut camera: ResMut<RtsCamera>,
     mut cameras: Query<&mut Transform, With<MainCamera>>,
@@ -255,23 +261,7 @@ pub(crate) fn place_camera(
         shown.yaw = shown.yaw.lerp(goal.yaw, t);
     }
     for mut transform in &mut cameras {
-        *transform = camera.shown.transform(options.camera_tilt);
-    }
-}
-
-pub(crate) fn edge_pan_width(
-    options: &MenuOptionsState,
-    menu: &MatchMenuState,
-    on_button: bool,
-) -> f32 {
-    #[cfg(target_arch = "wasm32")]
-    if crate::web_delivery::touch_device() {
-        return 0.0;
-    }
-    if !options.camera_edge_pan || menu.visible || on_button {
-        0.0
-    } else {
-        CAMERA_EDGE_PAN_WIDTH
+        *transform = camera.shown.transform(preferences.camera_tilt);
     }
 }
 
@@ -281,14 +271,14 @@ pub(crate) struct CameraBookmarks {
 }
 
 /// Ctrl+Alt+number stores the view, Alt+number returns to it.
-pub(crate) fn handle_camera_bookmark_hotkeys(
-    keyboard: &ButtonInput<KeyCode>,
-    bookmarks: &mut CameraBookmarks,
-    camera: &mut RtsCamera,
-    bounds: MapBounds,
-    alt: bool,
-    ctrl: bool,
+pub(crate) fn use_camera_bookmarks(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    bounds: Res<MapBounds>,
+    mut bookmarks: ResMut<CameraBookmarks>,
+    mut camera: ResMut<RtsCamera>,
 ) {
+    let alt = keyboard.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    let ctrl = keyboard.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     for (slot, key) in bookmarks.slots.iter_mut().zip(CAMERA_BOOKMARK_KEYS) {
         if !alt || !keyboard.just_pressed(key) {
             continue;
@@ -296,7 +286,7 @@ pub(crate) fn handle_camera_bookmark_hotkeys(
         if ctrl {
             *slot = Some(camera.goal);
         } else if let Some(view) = slot {
-            camera.jump_to(view.clamped(bounds));
+            camera.jump_to(view.clamped(*bounds));
         }
     }
 }

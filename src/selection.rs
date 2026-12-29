@@ -1,973 +1,361 @@
-//! Selection: click/box select, control groups, Tab subgroup cycling,
-//! idle-worker cycling, double-click select-same-type, and the pointer→terrain
-//! helpers the selection/drag code shares with order issuing.
+//! What the player has selected: by click, by frame, by kind, by group number.
 
 use crate::*;
 
-#[derive(Resource)]
+/// Two clicks on the same thing within this time select everybody of its kind on the screen.
+const DOUBLE_CLICK_SECONDS: f32 = 0.35;
+
+pub(crate) const GROUP_KEYS: [KeyCode; 9] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+    KeyCode::Digit5,
+    KeyCode::Digit6,
+    KeyCode::Digit7,
+    KeyCode::Digit8,
+    KeyCode::Digit9,
+];
+
+#[derive(Component)]
+pub(crate) struct Selected;
+
+/// Groups the player has put on the number keys.
+#[derive(Resource, Default)]
 pub(crate) struct UnitGroups {
     pub(crate) slots: [Vec<Entity>; 9],
-    pub(crate) last_accessed: Option<usize>,
+    last: Option<(usize, f32)>,
 }
 
-impl Default for UnitGroups {
-    fn default() -> Self {
-        Self {
-            slots: std::array::from_fn(|_| Vec::new()),
-            last_accessed: None,
-        }
-    }
+/// Something that changes the selection from outside the battlefield.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SelectionRequest {
+    Nothing,
+    /// One thing, with the view on it.
+    Visit(Entity),
+    /// Only those of the selection that are of this kind.
+    OnlyKind(&'static str),
+    NextIdleWorker,
+    /// All fighting units, or only those on the screen.
+    Army {
+        on_screen: bool,
+    },
+    /// The next building of this kind.
+    Next(&'static str),
+    Group(usize),
+    SetGroup(usize),
+    AddToGroup(usize),
 }
 
-#[derive(Resource, Debug)]
-pub(crate) struct DoubleClickState {
-    pub(crate) last_click_time: f32,
-    pub(crate) last_unit: Option<Entity>,
-    pub(crate) last_unit_type: Option<&'static str>,
-}
+pub(crate) type SelectionItem<'a> = (
+    Entity,
+    &'a Transform,
+    &'a Footprint,
+    &'a Team,
+    &'a VisibilityState,
+    Option<&'a Unit>,
+    Option<&'a Structure>,
+    Has<Selected>,
+);
 
-#[derive(Resource, Default)]
-pub(crate) struct IdleWorkerCycleState {
-    pub(crate) request_for: Option<Team>,
-    pub(crate) last_selected: Option<Entity>,
-}
+/// The last click on one thing: when, and on what.
+#[derive(Default)]
+pub(crate) struct LastClick(f32, Option<Entity>);
 
-impl Default for DoubleClickState {
-    fn default() -> Self {
-        Self {
-            last_click_time: -1000.0,
-            last_unit: None,
-            last_unit_type: None,
-        }
-    }
-}
-
-pub(crate) fn select_entities(
+/// Clicks and frames on the battlefield. A touch that does not select becomes an order.
+pub(crate) fn select_by_pointer(
     mut commands: Commands,
-    terrain: Res<TerrainField>,
-    support_fire_guard: Res<SupportFireClickGuard>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    time: Res<Time<Real>>,
     keyboard: Res<ButtonInput<KeyCode>>,
-    time: Res<Time>,
     visible_player: Res<VisiblePlayer>,
-    command_mode: ResMut<CommandMode>,
-    hud_zones: Res<HudHitZones>,
-    window_q: Query<&Window, With<PrimaryWindow>>,
-    camera_q: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
-    mut drag_state: ResMut<SelectionDragState>,
-    mut double_click_state: ResMut<DoubleClickState>,
+    command_mode: Res<CommandMode>,
+    mut pointer: BattlePointer,
+    mut last_click: Local<LastClick>,
     mut audio_feedback: ResMut<AudioFeedback>,
-    selectable_q: Query<(
-        Entity,
-        &Transform,
-        &Selectable,
-        &Team,
-        &VisibilityState,
-        Option<&Unit>,
-        Option<&ResourceNode>,
-        Option<&Selected>,
-    )>,
+    things: Query<SelectionItem<'_>>,
 ) {
-    if command_mode.pending_structure_placement.is_some() {
-        return;
-    }
-    let Some(visible_team) = controlled_player_team(Some(&*visible_player)) else {
-        for (entity, _, _, _, _, _, _, _) in &selectable_q {
-            commands.entity(entity).try_remove::<Selected>();
-        }
-        drag_state.active = false;
-        drag_state.dragging = false;
-        double_click_state.last_unit = None;
-        double_click_state.last_unit_type = None;
+    let Some(team) = controlled_player_team(Some(&*visible_player)) else {
+        select_only(&mut commands, &things, &[]);
         return;
     };
-    let Ok(window) = window_q.single() else {
-        return;
-    };
-    let Some(cursor) = window.cursor_position() else {
-        drag_state.active = false;
-        drag_state.dragging = false;
-        return;
-    };
-
-    // A left-click that just fired an armed support power is consumed here so
-    // it doesn't also start a selection.
-    if support_fire_guard.0 && mouse.just_pressed(MouseButton::Left) {
-        drag_state.active = false;
-        drag_state.dragging = false;
+    if command_mode.has_pending_interaction() {
         return;
     }
-
-    if mouse.just_pressed(MouseButton::Left) {
-        drag_state.active = true;
-        drag_state.dragging = false;
-        drag_state.start = cursor;
-        drag_state.started_in_hud = cursor_is_over_hud(window, &hud_zones);
-        if selection_drag_should_interrupt(&drag_state, cursor, window_size(window)) {
-            cancel_selection_drag(&mut drag_state);
-        }
-        return;
-    }
-    if !drag_state.active {
-        return;
-    }
-    let additive = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-
-    if mouse.pressed(MouseButton::Left) {
-        if selection_drag_should_interrupt(&drag_state, cursor, window_size(window)) {
-            cancel_selection_drag(&mut drag_state);
-            return;
-        }
-        if !drag_state.started_in_hud
-            && (cursor - drag_state.start).length() >= DRAG_SELECT_THRESHOLD
-        {
-            drag_state.dragging = true;
-        }
-        return;
-    }
-
-    if drag_state.started_in_hud {
-        if std::env::var_os("RTS_SELECT_DIAG").is_some() {
-            eprintln!("[select-diag] click swallowed: started_in_hud at {cursor:?}");
-        }
-        drag_state.active = false;
-        drag_state.dragging = false;
-        return;
-    }
-
-    if drag_state.dragging {
-        let Some(screen_polygon) = screen_polygon_for_drag(drag_state.start, cursor) else {
-            if !additive {
-                for (entity, _, _, _, _, _, _, _) in &selectable_q {
-                    commands.entity(entity).try_remove::<Selected>();
-                }
-            }
-            drag_state.active = false;
-            drag_state.dragging = false;
-            return;
-        };
-        let Ok((camera, camera_transform)) = camera_q.single() else {
-            drag_state.active = false;
-            drag_state.dragging = false;
-            return;
-        };
-        if !additive {
-            for (entity, _, _, _, _, _, _, _) in &selectable_q {
-                commands.entity(entity).try_remove::<Selected>();
-            }
-        }
-        let mut selected_owned = false;
-        let mut selected_owned_voice_unit = false;
-        for (entity, transform, _, team, visibility, unit, resource_node, _) in &selectable_q {
-            if !visibility.visible {
-                continue;
-            }
-            if *team != visible_team || resource_node.is_some() {
-                continue;
-            }
-            let Ok(screen_position) =
-                camera.world_to_viewport(camera_transform, transform.translation)
-            else {
-                continue;
-            };
-            if point_in_polygon(screen_position, &screen_polygon) {
-                commands.entity(entity).try_insert(Selected);
-                selected_owned = true;
-                selected_owned_voice_unit |= unit.is_some_and(is_voice_unit);
-            } else if !additive {
-                commands.entity(entity).try_remove::<Selected>();
-            }
-        }
-        record_selection_audio_feedback(
-            &mut audio_feedback,
-            selected_owned,
-            selected_owned_voice_unit,
-        );
-        drag_state.active = false;
-        drag_state.dragging = false;
-        return;
-    }
-
-    let Some(point) = pointer_ground(window, &camera_q, &terrain) else {
-        if std::env::var_os("RTS_SELECT_DIAG").is_some() {
-            eprintln!("[select-diag] pointer_ground=None at {cursor:?}");
-        }
-        drag_state.active = false;
-        drag_state.dragging = false;
-        return;
-    };
-    if std::env::var_os("RTS_SELECT_DIAG").is_some() {
-        eprintln!(
-            "[select-diag] click at {cursor:?} ground=({:.2},{:.2})",
-            point.x, point.z
-        );
-    }
-    let Ok((camera, camera_transform)) = camera_q.single() else {
-        drag_state.active = false;
-        drag_state.dragging = false;
-        return;
-    };
-
-    if !additive {
-        for (entity, _, _, _, _, _, _, _) in &selectable_q {
-            commands.entity(entity).try_remove::<Selected>();
-        }
-    }
-
-    let mut nearest = None;
-    let mut nearest_distance = f32::MAX;
-    for (entity, transform, selectable, team, visibility, unit, resource_node, selected) in
-        &selectable_q
-    {
-        if !visibility.visible {
-            continue;
-        }
-        if *team != visible_team && resource_node.is_none() {
-            continue;
-        }
-        if resource_node.is_some_and(|resource| resource.amount <= 0) {
-            continue;
-        }
-        let ground_distance = xz_distance(transform.translation, point);
-        // Resources are clicked on their visible (tall) model, so use the same
-        // screen-capsule hit-test as harvest targeting instead of a circle around
-        // the ground point — otherwise clicking the crystal body misses.
-        let (screen_distance, screen_pick) = if let Some(resource) = resource_node {
-            match resource_cursor_pick_distance(
-                cursor,
-                camera,
-                camera_transform,
-                transform.translation,
-                resource.kind,
-                RESOURCE_ORDER_SCREEN_PICK_MAX_RADIUS_PX,
-            ) {
-                Some((distance, pick_radius)) => (Some(distance), distance <= pick_radius),
-                None => (None, false),
-            }
-        } else {
-            let screen_distance = camera
-                .world_to_viewport(camera_transform, transform.translation)
-                .ok()
-                .map(|screen_position| screen_position.distance(cursor));
-            let screen_pick = screen_distance.is_some_and(|distance| {
-                distance <= single_click_selection_screen_radius(selectable.radius)
-            });
-            (screen_distance, screen_pick)
-        };
-        // Ground-proximity fallback only for non-resource units (resources rely on
-        // the model-capsule test; their ground raycast lands behind the crystal).
-        let ground_pick = resource_node.is_none() && ground_distance <= selectable.radius + 0.35;
-        if std::env::var_os("RTS_SELECT_DIAG").is_some() && unit.is_some() && ground_distance < 3.0
-        {
-            eprintln!(
-                "[select-diag] cand unit={:?} vis={} gdist={ground_distance:.2} sdist={screen_distance:?} gpick={ground_pick} spick={screen_pick}",
-                unit.map(|u| u.id),
-                visibility.visible
-            );
-        }
-        let distance = screen_distance.unwrap_or(ground_distance * 64.0);
-        if (ground_pick || screen_pick) && distance < nearest_distance {
-            nearest = Some((
-                entity,
-                unit.map(|unit| unit.id),
-                unit.is_some_and(is_voice_unit),
-                selected.is_some(),
-            ));
-            nearest_distance = distance;
-        }
-    }
-
-    if let Some((entity, target_unit, target_voice_unit, target_selected)) = nearest {
-        let current_time = time.elapsed_secs();
-        if double_click_state.last_unit == Some(entity)
-            && double_click_state.last_unit_type == target_unit
-            && (current_time - double_click_state.last_click_time) >= DOUBLE_CLICK_MIN_SECONDS
-            && (current_time - double_click_state.last_click_time) <= DOUBLE_CLICK_MAX_SECONDS
-            && let Some(target_id) = target_unit
-        {
-            for (entity, _, _, _, _, _, _, _) in &selectable_q {
-                commands.entity(entity).try_remove::<Selected>();
-            }
-            let Ok((camera, camera_transform)) = camera_q.single() else {
-                drag_state.active = false;
-                drag_state.dragging = false;
-                return;
-            };
-            let mut selected_owned = false;
-            let mut selected_owned_voice_unit = false;
-            for (entity, transform, _, team, visibility, same_unit, resource_node, _) in
-                &selectable_q
-            {
-                if !visibility.visible {
-                    continue;
-                }
-                if *team != visible_team || resource_node.is_some() {
-                    continue;
-                }
-                if let Some(candidate_unit) = same_unit {
-                    if candidate_unit.id == target_id
-                        && point_is_on_screen(
-                            window,
-                            camera,
-                            camera_transform,
-                            transform.translation,
-                        )
-                    {
-                        commands.entity(entity).try_insert(Selected);
-                        selected_owned = true;
-                        selected_owned_voice_unit |= is_voice_unit(candidate_unit);
-                    }
-                }
-            }
-            record_selection_audio_feedback(
-                &mut audio_feedback,
-                selected_owned,
-                selected_owned_voice_unit,
-            );
-        } else {
-            if single_click_selection_action(additive, target_selected)
-                == SingleClickSelectionAction::ToggleDeselect
-            {
-                commands.entity(entity).try_remove::<Selected>();
-                double_click_state.last_click_time = time.elapsed_secs();
-                double_click_state.last_unit = None;
-                double_click_state.last_unit_type = None;
-                drag_state.active = false;
-                drag_state.dragging = false;
-                return;
-            }
-            commands.entity(entity).try_insert(Selected);
-            record_selection_audio_feedback(&mut audio_feedback, true, target_voice_unit);
-        }
-        double_click_state.last_click_time = current_time;
-        double_click_state.last_unit = Some(entity);
-        double_click_state.last_unit_type = target_unit;
-    } else {
-        double_click_state.last_click_time = time.elapsed_secs();
-        double_click_state.last_unit = None;
-        double_click_state.last_unit_type = None;
-    }
-
-    drag_state.active = false;
-    drag_state.dragging = false;
-}
-
-pub(crate) fn single_click_selection_screen_radius(selectable_radius: f32) -> f32 {
-    (SINGLE_CLICK_SELECTION_SCREEN_RADIUS_PX
-        + selectable_radius.max(0.0) * SINGLE_CLICK_SELECTION_SCREEN_RADIUS_PER_METER_PX)
-        .clamp(24.0, 72.0)
-}
-
-pub(crate) fn cancel_selection_drag(drag_state: &mut SelectionDragState) {
-    drag_state.active = false;
-    drag_state.dragging = false;
-}
-
-pub(crate) fn selection_drag_should_interrupt(
-    drag_state: &SelectionDragState,
-    cursor: Vec2,
-    window_size: Vec2,
-) -> bool {
-    drag_state.active
-        && !drag_state.started_in_hud
-        && selection_drag_hits_screen_margin(cursor, window_size)
-}
-
-pub(crate) fn selection_drag_hits_screen_margin(cursor: Vec2, window_size: Vec2) -> bool {
-    cursor.x <= SELECTION_DRAG_INTERRUPT_MARGIN_PX
-        || cursor.x >= window_size.x - SELECTION_DRAG_INTERRUPT_MARGIN_PX
-        || cursor.y <= SELECTION_DRAG_INTERRUPT_MARGIN_PX
-        || cursor.y >= window_size.y - SELECTION_DRAG_INTERRUPT_MARGIN_PX
-}
-
-pub(crate) fn active_selection_drag_box_rect(
-    window_q: &Query<&Window, With<PrimaryWindow>>,
-    drag_state: &SelectionDragState,
-) -> Option<ScreenRect> {
-    if !drag_state.active || !drag_state.dragging || drag_state.started_in_hud {
-        return None;
-    }
-    let window = window_q.single().ok()?;
-    selection_drag_box_rect(drag_state.start, window.cursor_position()?)
-}
-
-pub(crate) fn selection_drag_box_rect(start: Vec2, end: Vec2) -> Option<ScreenRect> {
-    let min = start.min(end);
-    let max = start.max(end);
-    let width = max.x - min.x;
-    let height = max.y - min.y;
-    if width < 1.0 || height < 1.0 {
-        return None;
-    }
-    Some(ScreenRect {
-        left: min.x,
-        top: min.y,
-        width,
-        height,
-    })
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SingleClickSelectionAction {
-    Select,
-    ToggleDeselect,
-}
-
-pub(crate) fn single_click_selection_action(
-    additive: bool,
-    already_selected: bool,
-) -> SingleClickSelectionAction {
-    if additive && already_selected {
-        SingleClickSelectionAction::ToggleDeselect
-    } else {
-        SingleClickSelectionAction::Select
-    }
-}
-
-pub(crate) fn selection_hotkeys(
-    mut commands: Commands,
-    keyboard: Res<ButtonInput<KeyCode>>,
-    visible_player: Res<VisiblePlayer>,
-    map_bounds: Res<MapBounds>,
-    window_q: Query<&Window, With<PrimaryWindow>>,
-    camera_q: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
-    selected_q: Query<(Entity, &Team, Option<&Structure>), With<Selected>>,
-    selectable_q: Query<
-        (Entity, &Transform, &Team, Option<&Unit>, Option<&Structure>),
-        With<Selectable>,
-    >,
-    army_selectable_q: Query<
-        (Entity, &Transform, &Team, &Unit, &VisibilityState),
-        With<Selectable>,
-    >,
-    production_structure_q: Query<ProductionHotkeyStructureItem<'_>, With<Selectable>>,
-    mut unit_groups: ResMut<UnitGroups>,
-    mut bookmarks: ResMut<CameraBookmarks>,
-    mut camera_state: ResMut<RtsCamera>,
-    mut battle_log: ResMut<BattleLog>,
-    mut idle_worker_cycle: ResMut<IdleWorkerCycleState>,
-) {
-    let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-    let ctrl = keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight);
-    let alt = keyboard.pressed(KeyCode::AltLeft) || keyboard.pressed(KeyCode::AltRight);
-    handle_camera_bookmark_hotkeys(
-        &keyboard,
-        &mut bookmarks,
-        &mut camera_state,
-        *map_bounds,
-        alt,
-        ctrl,
-    );
-    let Some(visible_team) = controlled_player_team(Some(&*visible_player)) else {
-        return;
-    };
-
-    let selected_visible: Vec<Entity> = selected_q
-        .iter()
-        .filter_map(|(entity, team, _structure)| (*team == visible_team).then_some(entity))
-        .collect();
-
-    if !alt {
-        for (index, key) in GROUP_SLOT_KEYS.iter().enumerate() {
-            if !keyboard.just_pressed(*key) {
-                continue;
-            }
-            if ctrl {
-                if shift {
-                    let mut target = valid_group_entities(
-                        &selectable_q,
-                        visible_team,
-                        &unit_groups.slots[index],
-                    );
-                    for entity in selected_visible.iter().copied() {
-                        if !target.contains(&entity) {
-                            target.push(entity);
-                        }
-                    }
-                    if !target.is_empty() {
-                        record_control_group_assigned_battle_log(
-                            &mut battle_log,
-                            index,
-                            target.len(),
-                            selected_entities_focus(&selectable_q, visible_team, &target),
-                        );
-                    }
-                    unit_groups.slots[index] = target;
-                } else {
-                    let previous = unit_groups.slots[index].clone();
-                    unit_groups.slots[index] = selected_visible.clone();
-                    if selected_visible.is_empty() {
-                        if !previous.is_empty() {
-                            record_control_group_cleared_battle_log(&mut battle_log, index);
-                        }
-                    } else {
-                        record_control_group_assigned_battle_log(
-                            &mut battle_log,
-                            index,
-                            selected_visible.len(),
-                            selected_entities_focus(&selectable_q, visible_team, &selected_visible),
-                        );
-                    }
-                }
-                unit_groups.last_accessed = None;
-                continue;
-            }
-
-            let group =
-                valid_group_entities(&selectable_q, visible_team, &unit_groups.slots[index]);
-            unit_groups.slots[index] = group.clone();
-            let should_focus = unit_groups.last_accessed == Some(index)
-                && is_exact_current_selection(&selected_visible, &group);
-            apply_selected_from_ids(&mut commands, &selectable_q, &group, shift, visible_team);
-            unit_groups.last_accessed = if group.is_empty() { None } else { Some(index) };
-            if should_focus {
-                focus_entities(
-                    &mut camera_state,
-                    &selectable_q,
-                    visible_team,
-                    &group,
-                    *map_bounds,
-                );
-            }
-        }
-    }
-
-    if let Some(select_all) = production_structure_hotkey_select_all(
-        alt,
-        ctrl,
-        shift,
-        keyboard.just_pressed(KeyCode::KeyC),
-    ) {
-        select_production_structures_for_hotkey(
-            &mut commands,
-            &selectable_q,
-            &production_structure_q,
-            &selected_q,
-            visible_team,
-            select_all,
-            &["CommandCenter"],
-            &mut camera_state,
-            *map_bounds,
-        );
-        return;
-    }
-    if let Some(select_all) = production_structure_hotkey_select_all(
-        alt,
-        ctrl,
-        shift,
-        keyboard.just_pressed(KeyCode::KeyB),
-    ) {
-        select_production_structures_for_hotkey(
-            &mut commands,
-            &selectable_q,
-            &production_structure_q,
-            &selected_q,
-            visible_team,
-            select_all,
-            &["Barracks"],
-            &mut camera_state,
-            *map_bounds,
-        );
-        return;
-    }
-    if let Some(select_all) = production_structure_hotkey_select_all(
-        alt,
-        ctrl,
-        shift,
-        keyboard.just_pressed(KeyCode::KeyV),
-    ) {
-        select_production_structures_for_hotkey(
-            &mut commands,
-            &selectable_q,
-            &production_structure_q,
-            &selected_q,
-            visible_team,
-            select_all,
-            &["VehicleFactory"],
-            &mut camera_state,
-            *map_bounds,
-        );
-        return;
-    }
-    if let Some(select_all) = production_structure_hotkey_select_all(
-        alt,
-        ctrl,
-        shift,
-        keyboard.just_pressed(KeyCode::KeyF),
-    ) {
-        select_production_structures_for_hotkey(
-            &mut commands,
-            &selectable_q,
-            &production_structure_q,
-            &selected_q,
-            visible_team,
-            select_all,
-            &["AircraftFactory"],
-            &mut camera_state,
-            *map_bounds,
-        );
-        return;
-    }
-
-    if alt && keyboard.just_pressed(KeyCode::KeyA) {
-        if ctrl {
-            let ids = army_selectable_q
-                .iter()
-                .filter_map(|(entity, _, team, unit, visibility)| {
-                    is_visible_army_selection_candidate(*team, visible_team, unit, visibility)
-                        .then_some(entity)
-                })
-                .collect::<Vec<_>>();
-            apply_selected_from_ids(&mut commands, &selectable_q, &ids, false, visible_team);
-            return;
-        }
-
-        let Some(window) = window_q.single().ok() else {
-            return;
-        };
-        let Ok((camera, camera_transform)) = camera_q.single() else {
-            return;
-        };
-        let ids = army_selectable_q
+    let shown = || {
+        things
             .iter()
-            .filter_map(|(entity, transform, team, unit, visibility)| {
-                (is_visible_army_selection_candidate(*team, visible_team, unit, visibility)
-                    && point_is_on_screen(window, camera, camera_transform, transform.translation))
-                .then_some(entity)
+            .filter(|(_, _, _, _, visibility, ..)| visibility.visible)
+    };
+    let adds = keyboard.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+
+    let mut chosen = Vec::new();
+    if let Some(frame) = pointer.input.framed.take() {
+        let inside = shown()
+            .filter(|(_, transform, _, owner, ..)| {
+                **owner == team
+                    && pointer
+                        .on_screen(transform.translation + Vec3::Y * 0.4)
+                        .is_some_and(|at| frame.contains(at))
             })
             .collect::<Vec<_>>();
-        apply_selected_from_ids(&mut commands, &selectable_q, &ids, false, visible_team);
+        let has_units = inside
+            .iter()
+            .any(|(_, _, _, _, _, unit, ..)| unit.is_some());
+        chosen.extend(
+            inside
+                .iter()
+                .filter(|(_, _, _, _, _, unit, ..)| unit.is_some() || !has_units)
+                .map(|item| item.0),
+        );
+    } else if let Some(at) = pointer.input.click {
+        let hit = pointer.pick(
+            at,
+            shown().map(|item| (item, item.1.translation, item.2.size())),
+        );
+        let is_own = hit.is_some_and(|(_, _, _, owner, ..)| *owner == team);
+        let commands_units = things.iter().any(|(_, _, _, owner, _, unit, _, selected)| {
+            selected && *owner == team && unit.is_some()
+        });
+        if pointer.input.is_finger && commands_units && !is_own {
+            pointer.input.order = pointer.input.click.take();
+            return;
+        }
+        pointer.input.click = None;
+        let now = time.elapsed_secs();
+        if let Some((entity, _, _, owner, _, unit, structure, selected)) = hit {
+            let again = last_click.1 == Some(entity) && now - last_click.0 <= DOUBLE_CLICK_SECONDS;
+            let whole_kind =
+                again || keyboard.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+            *last_click = LastClick(now, Some(entity));
+            let kind = |unit: Option<&Unit>, structure: Option<&Structure>| {
+                unit.map(|unit| unit.id)
+                    .or(structure.map(|structure| structure.id))
+            };
+            let id = kind(unit, structure);
+            if whole_kind && is_own && id.is_some() {
+                chosen.extend(
+                    shown()
+                        .filter(|(_, transform, _, other, _, unit, structure, _)| {
+                            *other == owner
+                                && kind(*unit, *structure) == id
+                                && pointer.on_screen(transform.translation).is_some()
+                        })
+                        .map(|item| item.0),
+                );
+            } else if adds && selected {
+                commands.entity(entity).try_remove::<Selected>();
+                return;
+            } else {
+                chosen.push(entity);
+            }
+        } else {
+            *last_click = LastClick::default();
+        }
+    } else {
         return;
     }
 
-    if alt && keyboard.just_pressed(KeyCode::KeyI) {
-        idle_worker_cycle.request_for = Some(visible_team);
+    if adds {
+        for entity in &chosen {
+            commands.entity(*entity).try_insert(Selected);
+        }
+    } else {
+        select_only(&mut commands, &things, &chosen);
+    }
+    greet(&mut audio_feedback, team, &things, &chosen);
+}
+
+/// Number keys: select, with Ctrl set, with Shift add to it. Twice shows the group.
+pub(crate) fn press_group_keys(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut requests: MessageWriter<SelectionRequest>,
+) {
+    if keyboard.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]) {
+        return;
+    }
+    for (slot, key) in GROUP_KEYS.iter().enumerate() {
+        if !keyboard.just_pressed(*key) {
+            continue;
+        }
+        requests.write(
+            if keyboard.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+                SelectionRequest::SetGroup(slot)
+            } else if keyboard.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+                SelectionRequest::AddToGroup(slot)
+            } else {
+                SelectionRequest::Group(slot)
+            },
+        );
     }
 }
 
-pub(crate) fn process_idle_worker_selection_requests(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn serve_selection_requests(
     mut commands: Commands,
+    time: Res<Time<Real>>,
     visible_player: Res<VisiblePlayer>,
-    map_bounds: Res<MapBounds>,
-    mut idle_worker_cycle: ResMut<IdleWorkerCycleState>,
-    mut camera_state: ResMut<RtsCamera>,
-    selectable_q: Query<
-        (Entity, &Transform, &Team, Option<&Unit>, Option<&Structure>),
-        With<Selectable>,
-    >,
-    idle_workers: Query<IdleWorkerSelectionItem<'_>, With<Unit>>,
-    unit_transforms: Query<&Transform, With<Unit>>,
+    bounds: Res<MapBounds>,
+    pointer: BattlePointer,
+    mut requests: MessageReader<SelectionRequest>,
+    mut groups: ResMut<UnitGroups>,
+    mut camera: ResMut<RtsCamera>,
     mut audio_feedback: ResMut<AudioFeedback>,
-    mut battle_log: ResMut<BattleLog>,
+    mut last_worker: Local<Option<Entity>>,
+    things: Query<SelectionItem<'_>>,
+    idle: Query<(), (With<Unit>, IdleUnitOrderFilter, Without<OrderQueue>)>,
 ) {
-    let Some(requested_team) = idle_worker_cycle.request_for.take() else {
+    let Some(team) = controlled_player_team(Some(&*visible_player)) else {
+        requests.clear();
         return;
     };
-    if controlled_player_team(Some(&*visible_player)) != Some(requested_team) {
-        return;
-    }
-
-    let mut candidates = idle_workers
-        .iter()
-        .filter_map(|item| {
-            if !is_idle_worker_item(requested_team, item) {
-                return None;
+    let own = || things.iter().filter(|(_, _, _, owner, ..)| **owner == team);
+    let place_of = |entity: Entity| things.get(entity).ok().map(|item| item.1.translation);
+    for request in requests.read() {
+        let mut focus = None;
+        let chosen = match *request {
+            SelectionRequest::Nothing => Vec::new(),
+            SelectionRequest::Visit(entity) => {
+                focus = place_of(entity);
+                vec![entity]
             }
-            let (entity, ..) = item;
-            unit_transforms
-                .get(entity)
-                .ok()
-                .map(|transform| (entity, transform.translation))
-        })
+            SelectionRequest::OnlyKind(id) => own()
+                .filter(|(_, _, _, _, _, unit, structure, selected)| {
+                    *selected
+                        && (unit.is_some_and(|unit| unit.id == id)
+                            || structure.is_some_and(|structure| structure.id == id))
+                })
+                .map(|item| item.0)
+                .collect(),
+            SelectionRequest::NextIdleWorker => {
+                let mut workers = own()
+                    .filter(|(_, _, _, _, _, unit, ..)| unit.is_some_and(is_worker))
+                    .map(|item| item.0)
+                    .collect::<Vec<_>>();
+                // Without an idle one a busy one has to do.
+                if workers.iter().any(|worker| idle.contains(*worker)) {
+                    workers.retain(|worker| idle.contains(*worker));
+                }
+                workers.sort_unstable();
+                let next = workers
+                    .iter()
+                    .find(|worker| last_worker.is_none_or(|last| **worker > last))
+                    .or(workers.first())
+                    .copied();
+                *last_worker = next;
+                let Some(worker) = next else {
+                    record_sound_audio_feedback(&mut audio_feedback, SoundEffectKind::Error);
+                    continue;
+                };
+                focus = place_of(worker);
+                vec![worker]
+            }
+            SelectionRequest::Army { on_screen } => own()
+                .filter(|(_, transform, _, _, _, unit, ..)| {
+                    unit.is_some_and(|unit| !is_worker(unit))
+                        && (!on_screen || pointer.on_screen(transform.translation).is_some())
+                })
+                .map(|item| item.0)
+                .collect(),
+            SelectionRequest::Next(id) => {
+                let mut buildings = own()
+                    .filter(|(_, _, _, _, _, _, structure, _)| {
+                        structure.is_some_and(|structure| structure.id == id)
+                    })
+                    .map(|item| (item.0, item.7))
+                    .collect::<Vec<_>>();
+                buildings.sort_unstable();
+                let now = buildings.iter().position(|(_, selected)| *selected);
+                let next = now.map_or(0, |now| (now + 1) % buildings.len());
+                let Some((building, _)) = buildings.get(next).copied() else {
+                    record_sound_audio_feedback(&mut audio_feedback, SoundEffectKind::Error);
+                    continue;
+                };
+                focus = place_of(building);
+                vec![building]
+            }
+            SelectionRequest::SetGroup(slot) | SelectionRequest::AddToGroup(slot) => {
+                let mut group = own()
+                    .filter(|item| item.7)
+                    .map(|item| item.0)
+                    .collect::<Vec<_>>();
+                if matches!(request, SelectionRequest::AddToGroup(_)) {
+                    let before = std::mem::take(&mut groups.slots[slot]);
+                    group.extend(before.into_iter().filter(|entity| {
+                        things
+                            .get(*entity)
+                            .is_ok_and(|item| *item.3 == team && !item.7)
+                    }));
+                }
+                groups.slots[slot] = group;
+                continue;
+            }
+            SelectionRequest::Group(slot) => {
+                let group = groups.slots[slot]
+                    .iter()
+                    .copied()
+                    .filter(|entity| things.get(*entity).is_ok_and(|item| *item.3 == team))
+                    .collect::<Vec<_>>();
+                groups.slots[slot].clone_from(&group);
+                if group.is_empty() {
+                    continue;
+                }
+                let now = time.elapsed_secs();
+                if groups
+                    .last
+                    .is_some_and(|(last, at)| last == slot && now - at <= DOUBLE_CLICK_SECONDS)
+                {
+                    let places = group.iter().copied().filter_map(place_of);
+                    focus = Some(places.sum::<Vec3>() / group.len() as f32);
+                }
+                groups.last = Some((slot, now));
+                group
+            }
+        };
+        select_only(&mut commands, &things, &chosen);
+        greet(&mut audio_feedback, team, &things, &chosen);
+        if let Some(focus) = focus {
+            camera.look_at(focus, *bounds);
+        }
+    }
+}
+
+fn select_only(commands: &mut Commands, things: &Query<SelectionItem<'_>>, chosen: &[Entity]) {
+    for (entity, .., selected) in things {
+        match (chosen.contains(&entity), selected) {
+            (true, false) => _ = commands.entity(entity).try_insert(Selected),
+            (false, true) => _ = commands.entity(entity).try_remove::<Selected>(),
+            _ => {}
+        }
+    }
+}
+
+/// The voice or the sound of those who have been selected.
+fn greet(
+    audio_feedback: &mut AudioFeedback,
+    team: Team,
+    things: &Query<SelectionItem<'_>>,
+    chosen: &[Entity],
+) {
+    let own = chosen
+        .iter()
+        .filter_map(|entity| things.get(*entity).ok())
+        .filter(|item| *item.3 == team)
         .collect::<Vec<_>>();
-    candidates.sort_by_key(|(entity, _)| entity.index());
-    if candidates.is_empty() {
-        idle_worker_cycle.last_selected = None;
-        record_sound_audio_feedback(&mut audio_feedback, SoundEffectKind::Error);
-        push_battle_log(
-            &mut battle_log,
-            t("没有闲置工人", "No idle workers").to_string(),
-            None,
-        );
-        return;
-    }
-
-    let next_index = idle_worker_cycle
-        .last_selected
-        .and_then(|last| candidates.iter().position(|(entity, _)| *entity == last))
-        .map(|index| (index + 1) % candidates.len())
-        .unwrap_or(0);
-    let (target, position) = candidates[next_index];
-    idle_worker_cycle.last_selected = Some(target);
-    apply_selected_from_ids(
-        &mut commands,
-        &selectable_q,
-        &[target],
-        false,
-        requested_team,
-    );
-    camera_state.look_at(position, *map_bounds);
-    record_selection_audio_feedback(&mut audio_feedback, true, true);
-    push_battle_log(
-        &mut battle_log,
-        t("闲置工人", "Idle worker").to_string(),
-        Some(position),
-    );
+    let speaks = own.iter().any(|item| item.5.is_some_and(is_voice_unit));
+    record_selection_audio_feedback(audio_feedback, !own.is_empty(), speaks);
 }
 
-pub(crate) fn valid_group_entities(
-    selectable_q: &Query<
-        (Entity, &Transform, &Team, Option<&Unit>, Option<&Structure>),
-        With<Selectable>,
-    >,
-    team: Team,
-    entities: &[Entity],
-) -> Vec<Entity> {
-    entities
-        .iter()
-        .filter_map(|target| {
-            selectable_q
-                .iter()
-                .any(|(entity, _, entity_team, _, _)| entity == *target && *entity_team == team)
-                .then_some(*target)
-        })
-        .collect()
-}
-
-pub(crate) fn focus_entities(
-    camera_state: &mut RtsCamera,
-    selectable_q: &Query<
-        (Entity, &Transform, &Team, Option<&Unit>, Option<&Structure>),
-        With<Selectable>,
-    >,
-    team: Team,
-    entities: &[Entity],
-    bounds: MapBounds,
-) {
-    let mut focus = Vec3::ZERO;
-    let mut count = 0usize;
-
-    for (entity, transform, entity_team, _, _) in selectable_q.iter() {
-        if *entity_team != team {
-            continue;
-        }
-        if !entities.contains(&entity) {
-            continue;
-        }
-        focus += transform.translation;
-        count += 1;
-    }
-
-    if count > 0 {
-        camera_state.look_at(focus / count as f32, bounds);
-    }
-}
-
-pub(crate) fn selected_entities_focus(
-    selectable_q: &Query<
-        (Entity, &Transform, &Team, Option<&Unit>, Option<&Structure>),
-        With<Selectable>,
-    >,
-    team: Team,
-    entities: &[Entity],
-) -> Option<Vec3> {
-    let mut focus = Vec3::ZERO;
-    let mut count = 0usize;
-    for (entity, transform, entity_team, _, _) in selectable_q.iter() {
-        if *entity_team == team && entities.contains(&entity) {
-            focus += transform.translation;
-            count += 1;
-        }
-    }
-    (count > 0).then_some(focus / count as f32)
-}
-
-pub(crate) fn is_unit_idle(
-    order_queue: Option<&OrderQueue>,
-    move_order: Option<&MoveOrder>,
-    follow_order: Option<&FollowOrder>,
-    attack_order: Option<&AttackOrder>,
-    capture_order: Option<&CaptureOrder>,
-    garrison_order: Option<&GarrisonOrder>,
-    harvest_order: Option<&HarvestOrder>,
-    repair_order: Option<&RepairOrder>,
-    construct_order: Option<&ConstructOrder>,
-    attack_move_order: Option<&AttackMoveOrder>,
-    patrol_order: Option<&PatrolOrder>,
-) -> bool {
-    if let Some(queue) = order_queue
-        && !queue.orders.is_empty()
-    {
-        return false;
-    }
-    move_order.is_none()
-        && follow_order.is_none()
-        && attack_order.is_none()
-        && capture_order.is_none()
-        && garrison_order.is_none()
-        && harvest_order.is_none()
-        && repair_order.is_none()
-        && construct_order.is_none()
-        && attack_move_order.is_none()
-        && patrol_order.is_none()
-}
-
-pub(crate) fn is_idle_worker_item(team: Team, item: IdleWorkerSelectionItem<'_>) -> bool {
-    let (
-        _entity,
-        unit_team,
-        unit,
-        order_queue,
-        move_order,
-        follow_order,
-        attack_order,
-        capture_order,
-        garrison_order,
-        harvest_order,
-        repair_order,
-        construct_order,
-        attack_move_order,
-        patrol_order,
-        visibility,
-    ) = item;
-    *unit_team == team
-        && visibility.visible
-        && is_builder_worker_selection_unit(unit)
-        && is_unit_idle(
-            order_queue,
-            move_order,
-            follow_order,
-            attack_order,
-            capture_order,
-            garrison_order,
-            harvest_order,
-            repair_order,
-            construct_order,
-            attack_move_order,
-            patrol_order,
-        )
-}
-
-pub(crate) fn has_idle_worker_for_team(
-    team: Team,
-    idle_workers: &Query<IdleWorkerSelectionItem<'_>, With<Unit>>,
-) -> bool {
-    idle_workers
-        .iter()
-        .any(|item| is_idle_worker_item(team, item))
-}
-
-pub(crate) fn apply_selected_from_ids(
-    commands: &mut Commands,
-    selectable_q: &Query<
-        (Entity, &Transform, &Team, Option<&Unit>, Option<&Structure>),
-        With<Selectable>,
-    >,
-    target: &[Entity],
-    additive: bool,
-    team: Team,
-) {
-    if !additive {
-        for (entity, _, entity_team, _, _) in selectable_q.iter() {
-            if *entity_team == team {
-                commands.entity(entity).try_remove::<Selected>();
-            }
-        }
-    }
-    for (entity, _, entity_team, ..) in selectable_q.iter() {
-        if *entity_team != team {
-            continue;
-        }
-        if target.contains(&entity) {
-            commands.entity(entity).try_insert(Selected);
-        }
-    }
-}
-
-pub(crate) fn exact_control_group_slot(
-    unit_groups: &UnitGroups,
-    selected_entities: &[Entity],
-) -> Option<usize> {
-    if selected_entities.is_empty() {
-        return None;
-    }
-    unit_groups
-        .slots
-        .iter()
-        .position(|slot| is_exact_current_selection(selected_entities, slot))
-        .map(|index| index + 1)
-}
-
-pub(crate) fn pointer_ground(
-    window: &Window,
-    camera_q: &Query<(&Camera, &GlobalTransform), With<MainCamera>>,
-    terrain: &TerrainField,
-) -> Option<Vec3> {
-    let cursor = window.cursor_position()?;
-    let (camera, camera_transform) = camera_q.single().ok()?;
-    let ray = camera.viewport_to_world(camera_transform, cursor).ok()?;
-    terrain.raycast(ray.origin, *ray.direction)
-}
-
-pub(crate) fn screen_polygon_for_drag(start: Vec2, end: Vec2) -> Option<Vec<Vec2>> {
-    let min = start.min(end);
-    let max = start.max(end);
-    if (max.x - min.x).abs() < 0.001 || (max.y - min.y).abs() < 0.001 {
-        return None;
-    }
-
-    Some(vec![
-        Vec2::new(min.x, min.y),
-        Vec2::new(max.x, min.y),
-        Vec2::new(max.x, max.y),
-        Vec2::new(min.x, max.y),
-    ])
-}
-
-pub(crate) fn point_in_polygon(point: Vec2, polygon: &[Vec2]) -> bool {
-    if polygon.len() < 3 {
-        return false;
-    }
-
-    let mut inside = false;
-    for i in 0..polygon.len() {
-        let a = polygon[i];
-        let b = polygon[(i + 1) % polygon.len()];
-
-        let intersects = (a.y > point.y) != (b.y > point.y);
-        if intersects {
-            let x_at_y = (b.x - a.x) * ((point.y - a.y) / (b.y - a.y)) + a.x;
-            if point.x <= x_at_y {
-                inside = !inside;
-            }
-        }
-    }
-    inside
-}
-
-/// Remembers the full mixed selection while Tab cycles its unit-type subgroups
-/// (Tab: full selection -> type A only -> type B only -> ... -> full selection).
+/// The kinds of units in the full selection, while Tab goes through them one by one.
 #[derive(Resource, Default)]
 pub(crate) struct TabSubgroupState {
-    pub(crate) full: Vec<Entity>,
-    pub(crate) cursor: Option<usize>,
+    full: Vec<Entity>,
+    cursor: Option<usize>,
 }
 
-/// Cursor sequence: None (full selection) -> 0 -> 1 -> ... -> count-1 -> None.
-pub(crate) fn next_subgroup_cursor(cursor: Option<usize>, type_count: usize) -> Option<usize> {
-    match cursor {
-        None if type_count > 0 => Some(0),
-        Some(index) if index + 1 < type_count => Some(index + 1),
-        _ => None,
-    }
-}
-
-/// Stable (alphabetical) distinct unit-type order for subgroup cycling.
-pub(crate) fn distinct_subgroup_types(ids: &[&str]) -> Vec<String> {
-    let mut types: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
-    types.sort();
-    types.dedup();
-    types
+/// Everybody, the first kind, the second kind, ..., everybody.
+fn next_kind(cursor: Option<usize>, kinds: usize) -> Option<usize> {
+    let next = cursor.map_or(0, |cursor| cursor + 1);
+    (next < kinds).then_some(next)
 }
 
 pub(crate) fn cycle_selection_subgroup(
@@ -975,8 +363,8 @@ pub(crate) fn cycle_selection_subgroup(
     keyboard: Res<ButtonInput<KeyCode>>,
     visible_player: Res<VisiblePlayer>,
     mut state: ResMut<TabSubgroupState>,
-    selected_units: Query<(Entity, &Team, &Unit), With<Selected>>,
-    all_units: Query<(&Team, &Unit, &Health), With<Selectable>>,
+    selected: Query<(Entity, &Team), (With<Selected>, With<Unit>)>,
+    units: Query<(&Team, &Unit)>,
 ) {
     if !keyboard.just_pressed(KeyCode::Tab) {
         return;
@@ -984,132 +372,106 @@ pub(crate) fn cycle_selection_subgroup(
     let Some(team) = controlled_player_team(Some(&*visible_player)) else {
         return;
     };
-    let current: Vec<Entity> = selected_units
+    let kind_of = |entity: Entity| {
+        let (owner, unit) = units.get(entity).ok()?;
+        (*owner == team).then_some(unit.id)
+    };
+    let current = selected
         .iter()
-        .filter(|(_, unit_team, _)| **unit_team == team)
-        .map(|(entity, _, _)| entity)
-        .collect();
-
-    // The remembered full set, dropping anything dead/despawned since last Tab.
-    let full_alive: Vec<(Entity, &'static str)> = state
+        .filter(|(_, owner)| **owner == team)
+        .map(|(entity, _)| entity)
+        .collect::<Vec<_>>();
+    // A selection that is not part of the remembered one is a new one.
+    if current.is_empty() || !current.iter().all(|entity| state.full.contains(entity)) {
+        state.full = current;
+        state.cursor = None;
+    }
+    state.full.retain(|entity| kind_of(*entity).is_some());
+    let mut kinds = state
         .full
         .iter()
-        .filter_map(|&entity| {
-            all_units
-                .get(entity)
-                .ok()
-                .filter(|(unit_team, _, health)| **unit_team == team && health.current > 0.0)
-                .map(|(_, unit, _)| (entity, unit.id))
-        })
-        .collect();
-
-    // Continue cycling only while the selection is still a subset of the
-    // remembered set; any fresh player selection restarts the cycle from it.
-    let continuing = !current.is_empty()
-        && !full_alive.is_empty()
-        && current.iter().all(|entity| {
-            full_alive
-                .iter()
-                .any(|(full_entity, _)| full_entity == entity)
-        });
-    let (full_pairs, cursor) = if continuing {
-        (full_alive, state.cursor)
-    } else {
-        let fresh: Vec<(Entity, &'static str)> = selected_units
-            .iter()
-            .filter(|(_, unit_team, _)| **unit_team == team)
-            .map(|(entity, _, unit)| (entity, unit.id))
-            .collect();
-        (fresh, None)
-    };
-    if full_pairs.is_empty() {
+        .copied()
+        .filter_map(kind_of)
+        .collect::<Vec<_>>();
+    kinds.sort_unstable();
+    kinds.dedup();
+    if kinds.len() < 2 {
         return;
     }
-
-    let ids: Vec<&str> = full_pairs.iter().map(|(_, id)| *id).collect();
-    let types = distinct_subgroup_types(&ids);
-    let next = next_subgroup_cursor(cursor, types.len());
-
-    for (entity, id) in &full_pairs {
-        let keep = match next {
-            None => true,
-            Some(index) => *id == types[index],
-        };
-        if keep {
+    state.cursor = next_kind(state.cursor, kinds.len());
+    let kind = state.cursor.map(|cursor| kinds[cursor]);
+    for entity in &state.full {
+        if kind.is_none() || kind_of(*entity) == kind {
             commands.entity(*entity).try_insert(Selected);
         } else {
             commands.entity(*entity).try_remove::<Selected>();
         }
     }
-    state.full = full_pairs.iter().map(|(entity, _)| *entity).collect();
-    state.cursor = next;
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
 
     #[test]
-    fn tab_cursor_cycles_full_then_each_type_then_full() {
-        assert_eq!(next_subgroup_cursor(None, 3), Some(0));
-        assert_eq!(next_subgroup_cursor(Some(0), 3), Some(1));
-        assert_eq!(
-            next_subgroup_cursor(Some(2), 3),
-            None,
-            "wraps back to the full selection"
-        );
-        assert_eq!(
-            next_subgroup_cursor(None, 0),
-            None,
-            "empty selection never enters a subgroup"
-        );
+    fn tab_shows_each_kind_and_then_everybody() {
+        assert_eq!(next_kind(None, 2), Some(0));
+        assert_eq!(next_kind(Some(0), 2), Some(1));
+        assert_eq!(next_kind(Some(1), 2), None);
+    }
+
+    fn world_with_units() -> (App, Vec<Entity>) {
+        let mut app = App::new();
+        app.init_resource::<UnitGroups>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<MapBounds>()
+            .init_resource::<RtsCamera>()
+            .init_resource::<AudioFeedback>()
+            .init_resource::<PointerInput>()
+            .insert_resource(VisiblePlayer::per_player(Team::Player(0)))
+            .add_message::<SelectionRequest>();
+        let units = ["Worker", "Tank", "Tank"]
+            .into_iter()
+            .map(|id| {
+                app.world_mut()
+                    .spawn((
+                        Unit::of(registry::entity(id).unwrap()),
+                        Team::Player(0),
+                        Transform::default(),
+                        Footprint::disc(0.5),
+                        VisibilityState { visible: true },
+                    ))
+                    .id()
+            })
+            .collect();
+        (app, units)
+    }
+
+    fn ask(app: &mut App, request: SelectionRequest) -> Vec<Entity> {
+        app.world_mut().write_message(request);
+        app.world_mut()
+            .run_system_once(serve_selection_requests)
+            .unwrap();
+        app.world_mut().clear_trackers();
+        let mut selected = app.world_mut().query_filtered::<Entity, With<Selected>>();
+        selected.iter(app.world()).collect()
     }
 
     #[test]
-    fn subgroup_type_order_is_stable_and_deduped() {
-        let types = distinct_subgroup_types(&["Tank", "Worker", "Tank", "Drone"]);
-        assert_eq!(
-            types,
-            vec![
-                "Drone".to_string(),
-                "Tank".to_string(),
-                "Worker".to_string()
-            ]
-        );
+    fn the_army_leaves_workers_at_work() {
+        let (mut app, units) = world_with_units();
+        let army = ask(&mut app, SelectionRequest::Army { on_screen: false });
+        assert_eq!(army, units[1..]);
     }
-}
 
-/// Display footprint only: click tolerance and navigation keep their own radius.
-pub(crate) fn unit_selection_marker_radius(unit: &Unit, pick_radius: f32) -> f32 {
-    if unit.id == "Worker" || is_infantry_id(unit.id) {
-        (pick_radius * 0.5 + 0.04).clamp(0.18, 0.42)
-    } else {
-        (pick_radius + 0.1).max(0.22)
-    }
-}
-
-pub(crate) fn draw_unit_selection_marker(
-    gizmos: &mut Gizmos,
-    position: Vec3,
-    radius: f32,
-    color: Color,
-) {
-    let center = position + Vec3::Y * 0.05;
-    // Four short corner arcs leave the footprint readable without a debug disc.
-    for quadrant in 0..4 {
-        let middle = std::f32::consts::FRAC_PI_4 + quadrant as f32 * std::f32::consts::FRAC_PI_2;
-        let half_arc = 0.24;
-        let mut previous = center
-            + Vec3::new(
-                (middle - half_arc).cos() * radius,
-                0.0,
-                (middle - half_arc).sin() * radius,
-            );
-        for segment in 1..=6 {
-            let angle = middle - half_arc + half_arc * 2.0 * segment as f32 / 6.0;
-            let next = center + Vec3::new(angle.cos() * radius, 0.0, angle.sin() * radius);
-            gizmos.line(previous, next, color);
-            previous = next;
-        }
+    #[test]
+    fn a_group_comes_back_without_its_dead() {
+        let (mut app, units) = world_with_units();
+        app.world_mut().resource_mut::<UnitGroups>().slots[2] = units.clone();
+        app.world_mut().despawn(units[1]);
+        let group = ask(&mut app, SelectionRequest::Group(2));
+        assert_eq!(group, [units[0], units[2]]);
     }
 }

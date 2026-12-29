@@ -20,13 +20,15 @@ async function main() {
   for (const revision of ['v1', 'v2', 'v3']) {
     const directory = path.join(temporary, revision);
     await fs.mkdir(directory, {recursive:true});
-    for (const name of ['index.html','styles.css','game-cache.js','game-cache.css','downloads.js','pwa.js','pwa.css','touch.js','manifest.webmanifest','icons']) await fs.cp(path.join(ROOT,'web',name),path.join(directory,name),{recursive:true});
+    for (const name of ['index.html','styles.css','game-cache.js','downloads.js','pwa.js','manifest.webmanifest','icons']) await fs.cp(path.join(ROOT,'web',name),path.join(directory,name),{recursive:true});
     await fs.mkdir(path.join(directory,'pkg'),{recursive:true});
     await fs.mkdir(path.join(directory, 'assets/fonts'), {recursive: true});
-    await fs.copyFile(path.join(ROOT, 'assets/fonts/wqy-microhei-ui.ttf'), path.join(directory, 'assets/fonts/wqy-microhei-ui.ttf'));
+    for (const name of ['BarlowCondensed-Medium.ttf', 'BarlowCondensed-SemiBold.ttf']) await fs.copyFile(path.join(ROOT, 'assets/fonts', name), path.join(directory, 'assets/fonts', name));
+    await fs.mkdir(path.join(directory, 'assets/ui'), {recursive: true});
+    await fs.copyFile(path.join(ROOT, 'assets/ui/title.jpg'), path.join(directory, 'assets/ui/title.jpg'));
     await fs.writeFile(path.join(directory, 'changed.json'), revision);
-    await fs.mkdir(path.join(directory, 'assets/models'), {recursive: true});
-    await fs.writeFile(path.join(directory, 'assets/models/test.glb'), 'shared-combat-fixture');
+    await fs.mkdir(path.join(directory, 'assets/units'), {recursive: true});
+    await fs.writeFile(path.join(directory, 'assets/units/test.model'), 'shared-combat-fixture');
     await fs.mkdir(path.join(directory, 'THIRD_PARTY_NOTICES'), {recursive: true});
     await fs.writeFile(path.join(directory, 'THIRD_PARTY_NOTICES/test.txt'), 'optional-notice');
     await fs.writeFile(path.join(directory, 'pkg/bevy_open_rts.js'), `export default async function init(options) { if (!options?.module_or_path) throw Error('Missing prepared WASM'); window.fixtureEngineVersion = '${revision}'; const c=document.querySelector('canvas'); c.dataset.assetsTotal='1';c.dataset.assetsDone='1';c.dataset.gameAssetsReady='true'; }`);
@@ -62,7 +64,7 @@ async function main() {
       response.end('<!doctype html><h1>Legacy network-only game</h1>'); return;
     }
     if (relative === 'changed.json' && current === 'v1') await downloadGate;
-    if (relative === 'assets/models/test.glb' && holdCombat) { combatHeld = true; await combatGate; }
+    if (relative === 'assets/units/test.model' && holdCombat) { combatHeld = true; await combatGate; }
     try {
       const body = await fs.readFile(path.join(immutable?.directory || fixtures[current].directory, relative));
       const type = relative.endsWith('.js') ? 'text/javascript' : relative.endsWith('.html') ? 'text/html' : relative.endsWith('.css') ? 'text/css' : relative.endsWith('.png') ? 'image/png' : relative.endsWith('.ttf') ? 'font/ttf' : relative.endsWith('.webmanifest') ? 'application/manifest+json' : 'application/octet-stream';
@@ -87,7 +89,7 @@ async function main() {
     context = await launch();
     let page = await context.newPage(); observe(page);
     await page.goto(base);
-    await page.locator('#cache-status').filter({hasText: 'Save the launcher first'}).waitFor();
+    await page.locator('#cache-status').filter({hasText: 'downloaded once'}).waitFor();
     await page.locator('[data-language="zh-CN"]').click();
     assert.equal(await page.locator('#start').innerText(), '开始游戏');
     await page.locator('[data-language="en"]').click();
@@ -115,7 +117,7 @@ async function main() {
 
     requests.length = 0;
     await page.reload();
-    await page.locator('#cache-status').filter({hasText: 'Launcher saved'}).waitFor();
+    await page.locator('#cache-status').filter({hasText: 'Saved on this device'}).waitFor();
     await page.locator('#start').click();
     await page.waitForFunction(() => document.body.classList.contains('playing'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v1');
@@ -127,7 +129,7 @@ async function main() {
     await page.locator('#downloads-confirm').waitFor({state: 'visible'});
     await page.waitForFunction(() => !document.querySelector('#downloads-confirm').disabled);
     assert.equal(await page.evaluate(() => window.rtsMatchDownload.status), 'downloading');
-    assert.equal(requests.filter(r => r.path.startsWith('assets/models/')).length, 0);
+    assert.equal(requests.filter(r => r.path.startsWith('assets/units/')).length, 0);
     await page.locator('#downloads-close').click();
     assert.equal(await page.evaluate(() => window.rtsMatchDownload.status), 'cancelled');
     pass('chapter preview reports required download without fetching combat and Back cancels before starting');
@@ -151,7 +153,7 @@ async function main() {
     await page.waitForFunction(() => window.rtsMatchDownload.status === 'ready' || (document.querySelector('#downloads-dialog').open && !document.querySelector('#downloads-confirm').disabled));
     await page.setViewportSize({width: 844, height: 390});
     await page.evaluate(() => window.rtsSetLanguage('zh-CN'));
-    assert.equal(await page.locator('#downloads-title').innerText(), '准备战场');
+    assert.equal(await page.locator('#downloads-title').innerText(), '下载战场');
     const bounds = await page.locator('#downloads-dialog').boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 845 && bounds.y + bounds.height <= 391, JSON.stringify(bounds));
     await page.screenshot({path: path.join(OUTPUT, 'chapter-download-mobile.png')});
@@ -187,7 +189,7 @@ async function main() {
     await page.evaluate(() => window.rtsOpenDownloads());
     await page.waitForFunction(() => !document.querySelector('#downloads-remove').disabled);
     await page.locator('#downloads-remove').click();
-    await page.locator('#downloads-summary').filter({hasText: 'Resources in an open match cannot be removed'}).waitFor();
+    await page.locator('#downloads-summary').filter({hasText: 'A battle is still open'}).waitFor();
     await page.locator('#downloads-close').click();
     pass('delayed unawaited chapter release cannot clear the next chapter resource protection');
 
@@ -199,10 +201,10 @@ async function main() {
     assert.equal(requests.filter(r => r.path === 'THIRD_PARTY_NOTICES/test.txt').length, 1);
     await page.screenshot({path: path.join(OUTPUT, 'offline-manager-mobile.png')});
     await page.locator('#downloads-remove').click();
-    await page.locator('#downloads-summary').filter({hasText: 'Resources in an open match cannot be removed'}).waitFor();
+    await page.locator('#downloads-summary').filter({hasText: 'A battle is still open'}).waitFor();
     await page.evaluate(() => window.rtsReleaseMatch());
     await page.locator('#downloads-remove').click();
-    await page.locator('#downloads-summary').filter({hasText: 'Extra downloads removed'}).waitFor();
+    await page.locator('#downloads-summary').filter({hasText: 'The battlefields are removed'}).waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem('fixture-progress')), 'preserve-me');
     const storage = await page.evaluate(async () => {
       const worker = navigator.serviceWorker.controller;
@@ -245,7 +247,7 @@ async function main() {
     await page.evaluate(() => window.rtsOpenDownloads());
     await page.waitForFunction(() => !document.querySelector('#downloads-remove').disabled);
     await page.locator('#downloads-remove').click();
-    await page.locator('#downloads-summary').filter({hasText: 'Extra downloads removed'}).waitFor();
+    await page.locator('#downloads-summary').filter({hasText: 'The battlefields are removed'}).waitFor();
     await page.locator('#downloads-close').click();
     pass('Back while final combat pin is in flight never signals ready afterward and releases the canceled expedition lease');
 
@@ -290,7 +292,7 @@ async function main() {
     await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await page.locator('#cache-update').waitFor({state: 'visible'});
     await page.locator('#cache-update').click();
-    await page.locator('#cache-status').filter({hasText: 'Update failed'}).waitFor();
+    await page.locator('#cache-status').filter({hasText: 'The update failed'}).waitFor();
     assert.equal(await page.locator('#start').isEnabled(), true);
     assert.match(await page.locator('#cache-update').textContent(), /Retry update/);
     await page.screenshot({path: path.join(OUTPUT, 'failed-update-old-version-available.png')});
@@ -346,7 +348,7 @@ async function main() {
       };
     });
     await page.goto(base);
-    await page.locator('#cache-status').filter({hasText:'Save the launcher first'}).waitFor();
+    await page.locator('#cache-status').filter({hasText: 'downloaded once'}).waitFor();
     requests.length = 0;
     await page.evaluate(async () => { await navigator.serviceWorker.ready; });
     await page.waitForTimeout(100);

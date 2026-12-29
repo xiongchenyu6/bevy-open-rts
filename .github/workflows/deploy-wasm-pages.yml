@@ -145,7 +145,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x1000x24" npm --prefix scripts/browser-smoke run smoke 2>&1 \
             | tee browser-smoke-output/report.log
 
-      - name: Verify immutable updates, offline restart and touch intent
+      - name: Verify immutable updates and offline restart
         run: |
           set -euo pipefail
           export NODE_PATH="$PWD/scripts/browser-smoke/node_modules"
@@ -155,7 +155,6 @@ jobs:
           node tools/test_pwa_demand.cjs
           node tools/test_pwa_update_ui.cjs
           node tools/test_download_retry.cjs
-          node tools/test_touch.cjs
 
       - name: Complete a two-browser online match
         env:

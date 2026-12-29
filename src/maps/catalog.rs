@@ -7,8 +7,8 @@ use bevy::math::{Mat2, Vec2, vec2};
 
 use super::*;
 
-const ORE_PER_NODE: i32 = 240;
-const CRYSTAL_PER_NODE: i32 = 140;
+const ORE_PER_NODE: i32 = 6000;
+const CRYSTAL_PER_NODE: i32 = 1500;
 
 /// The authored share of one player.
 struct Plan {
@@ -96,21 +96,21 @@ impl Plan {
     }
 }
 
-/// Nodes on an arc of 7.5 m around `centre`, crystals at its end.
+/// Nodes on an arc around `centre`, crystals at its end. A worker fits in front of each.
 fn resource_arc(
     centre: Vec2,
     facing: f32,
     ore: usize,
     crystal: usize,
 ) -> Vec<(ResourceKind, Vec2)> {
-    const RADIUS: f32 = 7.5;
-    const SPACING: f32 = 1.9;
+    const RADIUS: f32 = 8.8;
+    const SPACING: f32 = 2.7;
     let count = ore + crystal;
     (0..count)
         .map(|i| {
             let along = (i as f32 - (count - 1) as f32 * 0.5) * SPACING / RADIUS;
             // A staggered second row keeps the field from looking like a string of beads.
-            let radius = RADIUS + if i % 2 == 0 { 0.0 } else { 0.9 };
+            let radius = RADIUS + if i % 2 == 0 { 0.0 } else { 0.8 };
             let angle = facing / 360.0 * TAU + along;
             let kind = if i < ore {
                 ResourceKind::Ore
@@ -155,7 +155,7 @@ fn dust_basin() -> Plan {
             high: vec![(
                 1,
                 poly(&[
-                    (-20.0, -14.0),
+                    (-19.3, -14.9),
                     (-14.0, -17.0),
                     (-13.0, -24.0),
                     (-19.0, -22.0),
@@ -163,7 +163,7 @@ fn dust_basin() -> Plan {
             )],
             rocks: vec![
                 poly(&[
-                    (-20.0, -14.0),
+                    (-19.3, -14.9),
                     (-14.0, -17.0),
                     (-13.0, -24.0),
                     (-19.0, -22.0),
@@ -171,7 +171,7 @@ fn dust_basin() -> Plan {
                 disc(-41.0, -13.0, 4.0),
                 disc(-12.0, -41.0, 4.5),
             ],
-            woods: vec![disc(-38.0, -10.0, 3.0), disc(-24.0, -9.0, 2.0)],
+            woods: vec![disc(-38.0, -10.0, 3.0), disc(-22.5, -7.5, 1.9)],
             roads: vec![
                 path(
                     1.3,
@@ -179,8 +179,23 @@ fn dust_basin() -> Plan {
                 ),
                 path(
                     1.1,
-                    &[(-25.0, -24.0), (-6.0, -27.0), (14.0, -26.0), (25.0, -25.0)],
+                    &[
+                        (-25.0, -24.0),
+                        (-15.0, -27.2),
+                        (-6.0, -27.2),
+                        (14.0, -26.0),
+                        (25.0, -25.0),
+                    ],
                 ),
+            ],
+            relics: vec![
+                relic("ne_wreck", -8.0, -8.8, 40.0),
+                relic("ne_barrier", -4.6, -7.6, 70.0),
+                relic("ne_windmill", -39.0, -22.0, 20.0),
+                relic("ne_ruin_1", -33.5, 10.5, -20.0),
+                relic("ne_ruin_2", -33.2, 15.2, 10.0),
+                relic("ne_truck", -30.4, 12.6, 120.0),
+                relic("ne_skeleton", -16.0, 10.0, 60.0),
             ],
             ..Default::default()
         },
@@ -194,9 +209,9 @@ fn four_corners() -> Plan {
         name: "Four Corners",
         symmetry: Symmetry::QuarterTurns,
         starts: &[(-37.0, -37.0)],
-        fields: &[((-37.0, -37.0), 225.0, 4, 2), ((-36.0, -15.5), 180.0, 3, 2)],
+        fields: &[((-37.0, -37.0), 225.0, 4, 2), ((-34.6, -15.5), 180.0, 3, 2)],
         tech: &[
-            ("TechOilDerrick", (-20.0, -4.0)),
+            ("TechOilDerrick", (-20.0, -8.0)),
             ("TechHospital", (-9.5, -31.0)),
         ],
         centre_tech: &[("TechAirport", (0.0, 0.0))],
@@ -228,7 +243,7 @@ fn four_corners() -> Plan {
                 ]),
                 disc(-17.0, -17.0, 4.0),
                 disc(-50.0, -20.0, 4.5),
-                disc(24.0, -30.0, 3.0),
+                disc(-33.0, -5.0, 2.6),
             ],
             roads: vec![
                 path(
@@ -237,6 +252,7 @@ fn four_corners() -> Plan {
                         (-37.0, -37.0),
                         (-29.0, -20.0),
                         (-24.0, -5.0),
+                        (-19.5, -0.6),
                         (-11.0, 0.0),
                         (0.0, 0.0),
                     ],
@@ -245,6 +261,13 @@ fn four_corners() -> Plan {
                     1.1,
                     &[(-35.0, -32.0), (-12.0, -26.0), (6.0, -27.0), (32.0, -34.0)],
                 ),
+            ],
+            relics: vec![
+                relic("ne_ruin_2", -13.5, -35.0, 30.0),
+                relic("ne_truck", -16.2, -31.0, 75.0),
+                relic("ne_tower", -15.6, -10.0, 20.0),
+                relic("ne_container", -22.0, -11.8, 75.0),
+                relic("ne_windmill", -47.0, -29.0, -15.0),
             ],
             ..Default::default()
         },
@@ -266,7 +289,7 @@ fn tech_divide() -> Plan {
             ((-25.0, 17.0), 180.0, 3, 1),
         ],
         tech: &[
-            ("TechRepairDepot", (-22.0, 0.0)),
+            ("TechRepairDepot", (-22.0, -4.4)),
             ("TechBunker", (-14.0, -10.0)),
             ("TechBunker", (-14.0, 10.0)),
         ],
@@ -306,8 +329,8 @@ fn tech_divide() -> Plan {
                 ramp((-15.0, 24.0), (-7.0, 24.0), 3.4, 0),
             ],
             rocks: vec![
-                disc(-32.0, -8.0, 2.4),
-                disc(-32.0, 8.0, 2.4),
+                disc(-36.2, -8.0, 2.4),
+                disc(-36.2, 8.0, 2.4),
                 disc(-12.0, -38.0, 3.0),
                 disc(-12.0, 38.0, 3.0),
             ],
@@ -337,6 +360,18 @@ fn tech_divide() -> Plan {
                         (-29.0, 30.0),
                     ],
                 ),
+            ],
+            relics: vec![
+                relic("ne_pylon", -36.0, -28.6, 20.0),
+                relic("ne_pylon", -22.5, -22.0, 30.0),
+                relic("ne_pylon", -36.0, 28.6, 160.0),
+                relic("ne_pylon", -22.5, 22.0, 150.0),
+                relic("ne_container", -18.6, -8.4, 20.0),
+                relic("ne_container_open", -26.4, -8.6, 95.0),
+                relic("ne_pipes", -25.2, 5.4, 90.0),
+                relic("ne_pipes", -21.2, 5.4, 90.0),
+                relic("ne_wreck", -4.0, -6.2, 30.0),
+                relic("ne_barrier", -17.6, -15.5, 5.0),
             ],
             ..Default::default()
         },
@@ -383,7 +418,7 @@ fn caldera() -> Plan {
                 disc(-38.0, -48.0, 3.6),
                 disc(-48.0, -38.0, 3.6),
                 disc(-28.0, 1.0, 2.6),
-                disc(-17.0, -12.0, 1.8),
+                disc(-16.2, -13.4, 1.8),
             ],
             woods: vec![disc(-63.0, -36.0, 4.0), disc(-36.0, -63.0, 4.0)],
             roads: vec![
@@ -405,6 +440,14 @@ fn caldera() -> Plan {
                         (-6.0, -12.0),
                     ],
                 ),
+            ],
+            relics: vec![
+                relic("ne_barrels", -15.4, -21.0, 30.0),
+                relic("ne_pipes", -22.6, -22.6, -45.0),
+                relic("ne_wreck", -30.0, -8.4, 60.0),
+                relic("ne_tower", -4.4, -29.0, 0.0),
+                relic("ne_container", -28.0, -20.8, 10.0),
+                relic("ne_skeleton", -44.0, -8.0, 100.0),
             ],
             ..Default::default()
         },
@@ -464,8 +507,8 @@ fn canyon_pass() -> Plan {
                 ),
             ],
             ramps: vec![
-                ramp((-15.5, 18.0), (-23.5, 18.0), 3.4, 0),
-                ramp((-38.0, -5.5), (-38.0, 3.0), 3.2, 0),
+                ramp((-16.0, 18.0), (-26.0, 18.0), 3.4, 0),
+                ramp((-38.0, -5.5), (-38.0, 4.5), 3.2, 0),
             ],
             rocks: vec![
                 poly(&[
@@ -496,13 +539,23 @@ fn canyon_pass() -> Plan {
                     &[
                         (-39.0, 14.0),
                         (-38.0, -4.0),
-                        (-32.0, -18.0),
+                        (-32.5, -18.0),
+                        (-26.5, -28.5),
                         (-22.0, -32.0),
                         (-4.0, -33.0),
                         (12.0, -26.0),
                         (17.0, -18.0),
                     ],
                 ),
+            ],
+            relics: vec![
+                relic("ne_wreck", -10.8, 6.0, 50.0),
+                relic("ne_container", -5.4, 13.2, 110.0),
+                relic("ne_ruin_1", -31.0, -8.6, 30.0),
+                relic("ne_ruin_2", -27.2, -7.4, -10.0),
+                relic("ne_truck", -28.6, -17.5, 75.0),
+                relic("ne_windmill", -47.5, -11.6, 20.0),
+                relic("ne_skeleton", -43.0, -32.6, 45.0),
             ],
             ..Default::default()
         },
@@ -556,12 +609,19 @@ fn crossfire() -> Plan {
             roads: vec![
                 path(
                     1.3,
-                    &[(-33.0, -33.0), (-26.0, -16.0), (-12.0, -10.0), (0.0, 0.0)],
+                    &[(-33.0, -33.0), (-26.0, -16.0), (-12.5, -6.2), (0.0, 0.0)],
                 ),
                 path(
                     1.1,
                     &[(-31.0, -36.0), (-10.0, -40.0), (10.0, -40.0), (30.0, -36.0)],
                 ),
+            ],
+            relics: vec![
+                relic("ne_wreck", -10.2, -14.4, 75.0),
+                relic("ne_barrier", -12.4, -11.2, 45.0),
+                relic("ne_crates", -4.2, -10.2, 20.0),
+                relic("ne_truck", -18.0, -34.4, 100.0),
+                relic("ne_windmill", -43.0, -24.0, 10.0),
             ],
             ..Default::default()
         },
@@ -596,8 +656,8 @@ fn ring_valley() -> Plan {
                 &[(-20.5, -7.5), (-18.5, -13.0), (-13.0, -18.5), (-7.5, -20.5)],
             )],
             woods: vec![
-                disc(-30.0, -18.0, 2.6),
-                disc(-18.0, -30.0, 2.6),
+                disc(-37.0, -20.0, 2.8),
+                disc(-19.0, -25.6, 2.2),
                 disc(-2.0, -46.0, 5.0),
             ],
             roads: vec![
@@ -606,8 +666,8 @@ fn ring_valley() -> Plan {
                     &[
                         (-35.0, -35.0),
                         (-30.0, -24.0),
-                        (-26.0, -6.0),
-                        (-22.0, 0.0),
+                        (-27.0, -5.5),
+                        (-23.0, 0.0),
                         (-9.0, 0.0),
                     ],
                 ),
@@ -621,6 +681,14 @@ fn ring_valley() -> Plan {
                         (32.0, -32.0),
                     ],
                 ),
+            ],
+            relics: vec![
+                relic("ne_container", -37.6, -9.4, 15.0),
+                relic("ne_barrels", -37.2, -12.8, 0.0),
+                relic("ne_pylon", -33.0, -14.0, 20.0),
+                relic("ne_pylon", -29.4, -1.6, 15.0),
+                relic("ne_wreck", -13.2, -3.6, 70.0),
+                relic("ne_tower", -2.0, -33.6, 0.0),
             ],
             ..Default::default()
         },
@@ -653,7 +721,7 @@ fn highland_bastion() -> Plan {
                         (-27.0, -19.0),
                         (-20.0, -10.0),
                         (-19.0, 9.0),
-                        (-26.0, 19.0),
+                        (-28.0, 19.5),
                         (-70.0, 21.0),
                     ]),
                 ),
@@ -670,9 +738,9 @@ fn highland_bastion() -> Plan {
                 ),
             ],
             ramps: vec![
-                ramp((-11.5, 1.0), (-19.5, 1.0), 3.6, 0),
-                ramp((-35.0, -28.0), (-35.0, -20.0), 3.2, 0),
-                ramp((22.0, -18.5), (22.0, -26.5), 3.2, 0),
+                ramp((-12.0, 1.0), (-22.0, 1.0), 3.6, 0),
+                ramp((-35.0, -27.0), (-35.0, -17.0), 3.2, 0),
+                ramp((22.0, -19.0), (22.0, -29.0), 3.2, 0),
             ],
             water: vec![path(
                 3.8,
@@ -689,18 +757,27 @@ fn highland_bastion() -> Plan {
                 ],
             )],
             fords: vec![
-                path(3.2, &[(-8.0, -1.6), (8.0, 1.6)]),
-                path(3.2, &[(-8.4, -26.4), (5.4, -17.6)]),
+                path(3.7, &[(-8.0, -1.6), (8.0, 1.6)]),
+                path(3.8, &[(-8.4, -26.4), (5.4, -17.6)]),
             ],
             rocks: vec![disc(-12.0, -14.0, 2.6), disc(8.0, 38.0, 2.4)],
             woods: vec![
                 path(3.0, &[(-50.0, -33.0), (-46.0, -42.0), (-34.0, -45.0)]),
-                disc(-13.0, 17.0, 3.6),
+                disc(-12.5, 12.0, 2.4),
                 disc(-7.0, -44.0, 3.4),
                 disc(44.0, -30.0, 4.5),
             ],
             roads: vec![
-                path(1.4, &[(-34.0, 1.0), (-19.0, 1.0), (-9.0, 1.0), (0.0, 0.0)]),
+                path(
+                    1.4,
+                    &[
+                        (-34.0, 1.0),
+                        (-20.0, 1.0),
+                        (-12.0, 0.0),
+                        (-8.0, -1.6),
+                        (0.0, 0.0),
+                    ],
+                ),
                 path(
                     1.2,
                     &[
@@ -714,6 +791,13 @@ fn highland_bastion() -> Plan {
                         (22.0, -30.0),
                     ],
                 ),
+            ],
+            relics: vec![
+                relic("ne_ruin_2", -14.9, -8.2, 20.0),
+                relic("ne_truck", -11.4, -7.2, 60.0),
+                relic("ne_tower", -27.5, -25.4, 10.0),
+                relic("ne_windmill", -43.0, -26.0, 30.0),
+                relic("ne_wreck", -18.2, -38.5, 40.0),
             ],
             ..Default::default()
         },

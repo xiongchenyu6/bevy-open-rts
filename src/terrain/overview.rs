@@ -52,33 +52,50 @@ fn palette(biome: Biome) -> Palette {
 
 /// RGBA rows from north to south, `width` pixels each, as many as the map is deep.
 pub(crate) fn overview_pixels(field: &TerrainField, width: usize) -> Vec<u8> {
-    let half = field.spec().half;
-    let step = half.x * 2.0 / width as f32;
+    let spec = field.spec();
+    let step = spec.half.x * 2.0 / width as f32;
     let height = overview_height(field, width);
-    let colours = palette(field.spec().biome);
-    let mut pixels = Vec::with_capacity(width * height * 4);
-    for y in 0..height {
-        for x in 0..width {
-            let p = vec2(x as f32 + 0.5, y as f32 + 0.5) * step - half;
-            let at = |dx: f32, dz: f32| Vec3::new(p.x + dx, 0.0, p.y + dz);
-            let level = field.height_at(at(0.0, 0.0));
-            let slope = field.height_at(at(step, step)) - field.height_at(at(-step, -step));
-            let sample = field.spec().sample(p);
-            let plain = colours
-                .open
-                .lerp(colours.road, sample.road.max(sample.ramp * 0.8));
-            let colour = match field.ground_at(at(0.0, 0.0)) {
-                Ground::Open | Ground::Ramp => plain * (0.88 + 0.12 * level / LEVEL_HEIGHT),
-                Ground::Cliff | Ground::Rock => colours.rock,
-                Ground::Wood => colours.wood,
-                Ground::Water => colours.water,
-            };
-            let light = (1.0 + 0.28 * slope / step).clamp(0.55, 1.35);
+    let colours = palette(spec.biome);
+    let place =
+        |i: usize| vec2((i % width) as f32 + 0.5, (i / width) as f32 + 0.5) * step - spec.half;
+    let samples = (0..width * height)
+        .map(|i| spec.sample(place(i)))
+        .collect::<Vec<_>>();
+    // Edges are a pixel wide, so that they look drawn.
+    let soft = step.max(0.12);
+    let inside = |distance: f32| smoothstep(soft, -soft, distance);
+    (0..width * height)
+        .flat_map(|i| {
+            let (x, y) = (i % width, i / width);
+            let (p, s) = (place(i), samples[i]);
+            let level =
+                |x: usize, y: usize| samples[y.min(height - 1) * width + x.min(width - 1)].height;
+            let slope = vec2(
+                level(x + 1, y) - level(x.saturating_sub(1), y),
+                level(x, y + 1) - level(x, y.saturating_sub(1)),
+            ) / (2.0 * step);
+            let grain = noise(p / 0.9, spec.seed ^ 61);
+            let relic = spec
+                .relics
+                .iter()
+                .map(|relic| relic.distance(p))
+                .fold(9.0, f32::min);
+            let colour = (colours.open.lerp(colours.road, s.road.max(s.ramp * 0.8)))
+                * (0.90 + 0.10 * s.height / LEVEL_HEIGHT + 0.05 * noise(p / 7.0, spec.seed ^ 67));
+            let colour = colour
+                .lerp(colours.wood * (1.0 + 0.55 * grain), inside(s.wood))
+                .lerp(colours.rock * (1.15 + 0.45 * grain), inside(s.rock))
+                .lerp(colours.rock.lerp(colours.road, 0.35), inside(relic))
+                .lerp(colours.rock, smoothstep(0.55, 1.0, slope.length()))
+                .lerp(
+                    colours.water,
+                    smoothstep(0.12, -0.12, s.height - WADE_HEIGHT),
+                );
+            let light = (1.0 + 0.42 * (slope.x + slope.y)).clamp(0.55, 1.45);
             let shown = (colour * light).clamp(Vec3::ZERO, Vec3::ONE) * 255.0;
-            pixels.extend([shown.x as u8, shown.y as u8, shown.z as u8, 255]);
-        }
-    }
-    pixels
+            [shown.x as u8, shown.y as u8, shown.z as u8, 255]
+        })
+        .collect()
 }
 
 pub(crate) fn overview_height(field: &TerrainField, width: usize) -> usize {

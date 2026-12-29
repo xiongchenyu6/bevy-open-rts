@@ -21,6 +21,7 @@ struct WorldUniform {
     bounce: Vec4,
     haze: Vec4,
     mist: Vec4,
+    dust: Vec4,
 }
 
 /// Handles every world material binds. They stay the same for the whole run; only their contents change.
@@ -68,6 +69,8 @@ pub(crate) struct Look {
     pub(crate) clouds: f32,
     /// Colour of the air in a storm, and how much of the ground it hides at most.
     pub(crate) mist: Vec4,
+    /// Colour of what settles on things, and how much of it lies on level surfaces.
+    pub(crate) dust: Vec4,
 }
 
 pub(crate) fn look(biome: Biome) -> Look {
@@ -80,6 +83,7 @@ pub(crate) fn look(biome: Biome) -> Look {
             haze: Vec3::new(0.20, 0.12, 0.075),
             clouds: 0.6,
             mist: Vec4::new(0.42, 0.25, 0.13, 0.48),
+            dust: Vec4::new(0.40, 0.255, 0.135, 0.34),
         },
         Biome::Highland => Look {
             sun_direction: Vec3::new(0.60, -0.74, -0.32),
@@ -89,6 +93,7 @@ pub(crate) fn look(biome: Biome) -> Look {
             haze: Vec3::new(0.085, 0.115, 0.13),
             clouds: 1.0,
             mist: Vec4::new(0.16, 0.20, 0.23, 0.20),
+            dust: Vec4::new(0.115, 0.088, 0.055, 0.16),
         },
         Biome::Snow => Look {
             sun_direction: Vec3::new(0.70, -0.60, -0.36),
@@ -98,6 +103,7 @@ pub(crate) fn look(biome: Biome) -> Look {
             haze: Vec3::new(0.20, 0.25, 0.33),
             clouds: 0.8,
             mist: Vec4::new(0.52, 0.58, 0.66, 0.42),
+            dust: Vec4::new(0.72, 0.77, 0.84, 0.52),
         },
         Biome::Ash => Look {
             sun_direction: Vec3::new(0.64, -0.66, -0.38),
@@ -107,6 +113,7 @@ pub(crate) fn look(biome: Biome) -> Look {
             haze: Vec3::new(0.075, 0.045, 0.04),
             clouds: 0.8,
             mist: Vec4::new(0.13, 0.085, 0.075, 0.40),
+            dust: Vec4::new(0.085, 0.072, 0.068, 0.38),
         },
     }
 }
@@ -175,6 +182,7 @@ fn drive_light(
         bounce: (look.bounce * (1.0 - 0.25 * covered)).extend(0.0),
         haze: look.haze.extend(0.0),
         mist: look.mist.truncate().extend(look.mist.w * storm),
+        dust: look.dust,
     });
 }
 
@@ -187,7 +195,13 @@ impl Plugin for ScenePlugin {
             ..default()
         })
         .init_resource::<WorldShared>()
-        .add_plugins((GroundPlugin, WaterPlugin, ScatterPlugin, WeatherPlugin))
+        .add_plugins((
+            GroundPlugin,
+            WaterPlugin,
+            ScatterPlugin,
+            WeatherPlugin,
+            FigurePlugin,
+        ))
         .add_systems(
             PreUpdate,
             raise_sun.run_if(resource_changed::<TerrainField>),

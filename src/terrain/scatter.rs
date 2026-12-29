@@ -36,6 +36,11 @@ const PLANTS: [&str; 23] = [
 ];
 /// Boulders in `terrain/rocks.glb` (`tools/art/rocks.py`), about 2 m wide each.
 const ROCKS: usize = 10;
+/// Pieces of rock wall in `terrain/cliffs.glb` (`tools/art/cliffs.py`), about 3 m wide each, for a
+/// step of [`LEVEL_HEIGHT`].
+const WALLS: usize = 8;
+/// They reach so far down the slope from where it is half way up.
+const WALL_REACH_M: f32 = 1.0;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub(crate) struct FloraMaterial {
@@ -119,12 +124,79 @@ fn dress(biome: Biome) -> Dress {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum What {
+    /// One of [`PLANTS`].
+    Plant(&'static str),
+    Boulder(usize),
+    Wall(usize),
+}
+
 struct Item {
-    /// A plant of [`PLANTS`], or a boulder by number.
-    what: Result<&'static str, usize>,
+    what: What,
     at: Vec3,
     scale: Vec3,
     turn: f32,
+}
+
+/// A steep step of the ground.
+struct Step {
+    foot: Vec2,
+    top: Vec2,
+    low: f32,
+    high: f32,
+    down: Vec2,
+}
+
+impl Step {
+    /// The step on whose slope a point lies.
+    fn at(spec: &TerrainSpec, p: Vec2) -> Option<Self> {
+        const REACH: f32 = 0.3;
+        let height = |p: Vec2| spec.sample(p).height;
+        let rise = vec2(
+            height(p + Vec2::X * REACH) - height(p - Vec2::X * REACH),
+            height(p + Vec2::Y * REACH) - height(p - Vec2::Y * REACH),
+        ) / (2.0 * REACH);
+        if rise.length() < 1.2 {
+            return None;
+        }
+        let down = -rise.normalize();
+        // Along the slope until it is level.
+        let end = |way: Vec2| {
+            let mut at = p;
+            for _ in 0..14 {
+                let next = at + way * 0.2;
+                if (height(next) - height(at)) * way.dot(-down) < 0.07 {
+                    break;
+                }
+                at = next;
+            }
+            at
+        };
+        let (foot, top) = (end(down), end(-down));
+        let (low, high) = (height(foot), height(top));
+        (high - low > 1.0).then_some(Self {
+            foot,
+            top,
+            low,
+            high,
+            down,
+        })
+    }
+
+    /// Where the slope is this high.
+    fn place(&self, spec: &TerrainSpec, height: f32) -> Vec2 {
+        let (mut below, mut above) = (self.foot, self.top);
+        for _ in 0..7 {
+            let middle = below.midpoint(above);
+            if spec.sample(middle).height < height {
+                below = middle;
+            } else {
+                above = middle;
+            }
+        }
+        below
+    }
 }
 
 /// What stands where, from the map alone.
@@ -154,6 +226,52 @@ fn arrange(field: &TerrainField) -> Vec<Item> {
         list[(number * list.len() as f32) as usize % list.len()]
     };
 
+    // Rock walls dress every steep step, close enough to each other to hide the slope.
+    let mut walls: Vec<Vec3> = Vec::new();
+    visit(0.6, 31, &mut |p, own| {
+        if kind_at(p) != Ground::Cliff && !(-1.0..2.4).contains(&spec.outside(p)) {
+            return;
+        }
+        let Some(step) = Step::at(spec, p) else {
+            return;
+        };
+        // High steps carry several rows.
+        let rows = ((step.high - step.low) / (LEVEL_HEIGHT * 1.35)).ceil();
+        let height = (step.high - step.low) / rows;
+        for row in 0..rows as i32 {
+            let foot = step.low + height * row as f32;
+            let q = step.place(spec, foot + height * 0.5);
+            let at = Vec3::new(q.x, foot, q.y);
+            if walls.iter().any(|other| other.distance(at) < 1.4) {
+                continue;
+            }
+            // Around a bulge a wide piece would stand out over open ground.
+            let turn = step.down.x.atan2(step.down.y);
+            let wanted = 0.92 + 0.2 * own(4 + row as u32);
+            let fitting =
+                [(1.0, 0.0), (0.85, 0.15), (0.72, 0.3), (0.6, 0.45)].map(|(part, back)| {
+                    let at = at - Vec3::new(step.down.x, 0.0, step.down.y) * back;
+                    (at, wanted * part)
+                });
+            let Some((at, width)) = fitting.into_iter().find(|(at, width)| {
+                let reach = [-1.2, -0.6, 0.0, 0.6, 1.2].map(|along| vec2(along, WALL_REACH_M));
+                reach.iter().chain([&Vec2::ZERO]).all(|part| {
+                    let part = Quat::from_rotation_y(turn) * Vec3::new(part.x, 0.0, part.y);
+                    !field.ground_at(*at + part * *width).is_passable()
+                })
+            }) else {
+                continue;
+            };
+            walls.push(at);
+            items.push(Item {
+                what: What::Wall((own(8 + row as u32) * WALLS as f32) as usize % WALLS),
+                at,
+                scale: Vec3::new(width, height / LEVEL_HEIGHT * (0.97 + 0.08 * own(6)), width),
+                turn,
+            });
+        }
+    });
+
     // Boulders, the large ones first; smaller ones fill the gaps.
     for (spacing, least, most) in [(2.3, 0.9, 2.1), (1.25, 0.45, 0.85), (0.75, 0.22, 0.42)] {
         visit(spacing, (spacing * 100.0) as u32, &mut |p, own| {
@@ -167,10 +285,14 @@ fn arrange(field: &TerrainField) -> Vec<Item> {
             } else if sample.rock < 0.1 {
                 0.5 - sample.rock
             } else if kind_at(p) == Ground::Cliff {
-                if own(3) > 0.35 {
+                // Some have fallen down and lie at the foot.
+                let slope = [Vec2::X, Vec2::Y].map(|way| {
+                    spec.sample(p + way * 0.3).height - spec.sample(p - way * 0.3).height
+                });
+                if own(3) > 0.3 || Vec2::from(slope).length() > 0.4 {
                     return;
                 }
-                0.55
+                0.5
             } else {
                 return;
             };
@@ -187,7 +309,7 @@ fn arrange(field: &TerrainField) -> Vec<Item> {
             }
             boulders.push((p, radius));
             items.push(Item {
-                what: Err((own(5) * ROCKS as f32) as usize % ROCKS),
+                what: What::Boulder((own(5) * ROCKS as f32) as usize % ROCKS),
                 at: on_ground(p) - Vec3::Y * radius * 0.12,
                 scale: Vec3::new(1.0, 0.8 + 0.5 * own(6), 1.0) * radius,
                 turn: own(7) * std::f32::consts::TAU,
@@ -209,7 +331,7 @@ fn arrange(field: &TerrainField) -> Vec<Item> {
         {
             let radius = 0.05 + 0.13 * own(4).powi(3);
             items.push(Item {
-                what: Err((own(5) * ROCKS as f32) as usize % ROCKS),
+                what: What::Boulder((own(5) * ROCKS as f32) as usize % ROCKS),
                 at: on_ground(p) - Vec3::Y * radius * 0.3,
                 scale: Vec3::new(1.0, 0.7 + 0.4 * own(6), 1.0) * radius,
                 turn: own(7) * std::f32::consts::TAU,
@@ -219,7 +341,7 @@ fn arrange(field: &TerrainField) -> Vec<Item> {
 
     let mut plant = |name: &'static str, p: Vec2, scale: f32, own: &dyn Fn(u32) -> f32| {
         items.push(Item {
-            what: Ok(name),
+            what: What::Plant(name),
             at: on_ground(p) - Vec3::Y * 0.03,
             scale: Vec3::splat(scale),
             turn: own(9) * std::f32::consts::TAU,
@@ -270,55 +392,110 @@ fn arrange(field: &TerrainField) -> Vec<Item> {
 #[derive(Resource)]
 struct FloraCards(Handle<Image>);
 
+/// Plants and small stones on open ground. They give way to buildings.
+#[derive(Component)]
+struct Loose;
+
+/// Plants stand so far away from the wall of a building.
+const CLEARED_M: f32 = 0.45;
+
+fn clear_sites(
+    mut commands: Commands,
+    sites: Query<(Ref<Footprint>, &Transform), With<Structure>>,
+    loose: Query<(Entity, &Transform), With<Loose>>,
+    grown: Query<(), Added<Loose>>,
+) {
+    let is_new_ground = !grown.is_empty();
+    for (body, place) in &sites {
+        if !is_new_ground && !body.is_added() {
+            continue;
+        }
+        let site = body.plot(place);
+        for (entity, at) in &loose {
+            if site.gap(at.translation) < CLEARED_M {
+                commands.entity(entity).try_despawn();
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn scatter(
     mut commands: Commands,
     field: Res<TerrainField>,
     shared: Res<WorldShared>,
     server: Res<AssetServer>,
-    boulders: Option<Res<ground::BoulderMaterial>>,
+    rocks: Option<Res<ground::RockMaterials>>,
     mut materials: ResMut<Assets<FloraMaterial>>,
+    mut arrivals: ResMut<Arrivals>,
+    mut shelf: ResMut<ModelShelf>,
 ) {
-    let (false, Some(boulders)) = (field.is_empty(), boulders) else {
+    let (false, Some(rocks)) = (field.is_empty(), rocks) else {
         return;
     };
     let cards = server.load("terrain/flora.png");
+    arrivals.expect(&cards);
     let flora = materials.add(FloraMaterial {
         cards: cards.clone(),
         world: shared.world.clone(),
         fog: shared.fog.clone(),
     });
     commands.insert_resource(FloraCards(cards));
-    let mesh = |file: &'static str, index: usize| {
-        server.load(
-            GltfAssetLabel::Primitive {
-                mesh: index,
-                primitive: 0,
-            }
-            .from_asset(file),
-        )
+    for relic in &field.spec().relics {
+        let at = Vec3::new(relic.at.x, 0.0, relic.at.y);
+        let model = shelf.get(relic.model, &server);
+        arrivals.expect(&model);
+        commands.spawn((
+            Name::new(relic.model),
+            Figure::new(model, LinearRgba::rgb(0.32, 0.30, 0.26)),
+            Transform::from_translation(at.with_y(field.height_at(at)))
+                .with_rotation(rotation_towards(relic.ahead)),
+            MatchScopedEntity,
+        ));
+    }
+    let mut mesh = |file: &'static str, index: usize| {
+        let part = GltfAssetLabel::Primitive {
+            mesh: index,
+            primitive: 0,
+        };
+        let mesh = server.load(part.from_asset(file));
+        arrivals.expect(&mesh);
+        mesh
     };
     for item in arrange(&field) {
         let place = Transform::from_translation(item.at)
             .with_rotation(Quat::from_rotation_y(item.turn))
             .with_scale(item.scale);
         match item.what {
-            Err(rock) => {
-                commands.spawn((
+            What::Boulder(index) => {
+                let mut boulder = commands.spawn((
                     Name::new("Boulder"),
-                    Mesh3d(mesh("terrain/rocks.glb", rock)),
-                    MeshMaterial3d(boulders.0.clone()),
+                    Mesh3d(mesh("terrain/rocks.glb", index)),
+                    MeshMaterial3d(rocks.boulder.clone()),
+                    place,
+                    MatchScopedEntity,
+                ));
+                if field.ground_at(item.at).is_passable() {
+                    boulder.insert(Loose);
+                }
+            }
+            What::Wall(index) => {
+                commands.spawn((
+                    Name::new("Rock wall"),
+                    Mesh3d(mesh("terrain/cliffs.glb", index)),
+                    MeshMaterial3d(rocks.wall.clone()),
                     place,
                     MatchScopedEntity,
                 ));
             }
-            Ok(name) => {
+            What::Plant(name) => {
                 let index = PLANTS.iter().position(|plant| *plant == name).unwrap_or(0);
                 let mut plant = commands.spawn((
                     Name::new("Plant"),
                     Mesh3d(mesh("terrain/flora.glb", index)),
                     MeshMaterial3d(flora.clone()),
                     place,
+                    Loose,
                     MatchScopedEntity,
                 ));
                 if index >= 17 {
@@ -386,7 +563,8 @@ impl Plugin for ScatterPlugin {
                     .after(ground::lay_ground)
                     .run_if(resource_changed::<TerrainField>),
             )
-            .add_systems(Update, finish_cards.run_if(resource_exists::<FloraCards>));
+            .add_systems(Update, finish_cards.run_if(resource_exists::<FloraCards>))
+            .add_systems(Update, clear_sites.in_set(ViewPhase::Figures));
     }
 }
 
@@ -400,8 +578,9 @@ mod tests {
             let field = TerrainField::of(map);
             for item in arrange(&field) {
                 let tall = match item.what {
-                    Err(_) => item.scale.x > 0.45,
-                    Ok(name) => ![
+                    What::Boulder(_) => item.scale.x > 0.45,
+                    What::Wall(_) => true,
+                    What::Plant(name) => ![
                         "grass",
                         "grass_dry",
                         "grass_snow",
@@ -425,12 +604,39 @@ mod tests {
     }
 
     #[test]
+    fn nobody_can_walk_through_the_front_of_a_rock_wall() {
+        for map in SKIRMISH_MAPS.iter() {
+            let field = TerrainField::of(map);
+            let mut walls = 0;
+            for item in arrange(&field) {
+                if !matches!(item.what, What::Wall(_)) {
+                    continue;
+                }
+                walls += 1;
+                let turn = Quat::from_rotation_y(item.turn);
+                for along in [-0.9, 0.0, 0.9] {
+                    let front =
+                        item.at + turn * (Vec3::new(along, 0.0, WALL_REACH_M * 0.85) * item.scale);
+                    let is_free = field.ground_at(front).is_passable()
+                        && field.height_at(front) < item.at.y + item.scale.y;
+                    assert!(
+                        !is_free,
+                        "{}: {:?} at {} reaches {front}",
+                        map.id, item.what, item.at
+                    );
+                }
+            }
+            assert!(walls > 60, "{}: {walls} pieces", map.id);
+        }
+    }
+
+    #[test]
     fn rock_fields_are_covered_with_boulders() {
         for map in SKIRMISH_MAPS.iter() {
             let field = TerrainField::of(map);
             let boulders = arrange(&field)
                 .into_iter()
-                .filter(|item| item.what.is_err())
+                .filter(|item| matches!(item.what, What::Boulder(_)))
                 .map(|item| (item.at.xz(), item.scale.x))
                 .collect::<Vec<_>>();
             let (width, depth) = field.cells();

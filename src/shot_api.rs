@@ -1,6 +1,290 @@
-//! What the `shot` tool needs from inside the game.
+//! What the `shot` tool needs from inside the game: the game without a window, a hand on mouse
+//! and keyboard, and a few things that a player cannot do.
+
+use bevy::{
+    camera::RenderTarget,
+    input::{
+        ButtonState,
+        keyboard::KeyboardInput,
+        mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel},
+        touch::{TouchInput, TouchPhase},
+    },
+    render::render_resource::TextureFormat,
+    ui::UiSystems,
+    window::{WindowRef, WindowResolution},
+};
 
 use crate::*;
+
+/// The picture that the game draws on.
+#[derive(Resource, Clone)]
+pub struct ShotCanvas(pub Handle<Image>);
+
+#[derive(Component)]
+struct DrawsOnCanvas;
+
+/// The whole game with sound and picture, but without a window. `frame` is the time that passes
+/// with every update. `CAPTURE_LOG=1` turns the log on.
+pub fn build_shot_app(width: u32, height: u32, frame: std::time::Duration) -> App {
+    let mut plugins = DefaultPlugins.build().disable::<bevy::winit::WinitPlugin>();
+    plugins = if std::env::var_os("CAPTURE_LOG").is_some() {
+        plugins.set(log_plugin())
+    } else {
+        plugins.disable::<bevy::log::LogPlugin>()
+    };
+    let mut app = App::new();
+    app.add_plugins(plugins.set(asset_plugin()).set(WindowPlugin {
+        // Nobody opens it, but the pointer needs one to be in.
+        primary_window: Some(Window {
+            resolution: WindowResolution::new(width, height),
+            ..default()
+        }),
+        exit_condition: bevy::window::ExitCondition::DontExit,
+        ..default()
+    }))
+    .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
+    add_match(&mut app);
+    add_presentation(&mut app);
+    let canvas = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
+    let canvas = app.world_mut().resource_mut::<Assets<Image>>().add(canvas);
+    app.insert_resource(ShotCanvas(canvas))
+        .init_resource::<Hits>()
+        .add_systems(Last, note_hits)
+        .add_systems(
+            PreUpdate,
+            (
+                look_at_window.before(UiSystems::Focus),
+                look_at_canvas.after(UiSystems::Focus),
+            ),
+        )
+        .add_systems(
+            PostUpdate,
+            look_at_canvas.before(bevy::camera::CameraUpdateSystems),
+        );
+    app.finish();
+    app.cleanup();
+    app
+}
+
+/// The interface takes clicks only from cameras that draw in a window.
+fn look_at_window(mut cameras: Query<&mut RenderTarget, With<DrawsOnCanvas>>) {
+    for mut target in &mut cameras {
+        *target = RenderTarget::Window(WindowRef::Primary);
+    }
+}
+
+fn look_at_canvas(
+    mut commands: Commands,
+    canvas: Res<ShotCanvas>,
+    mut cameras: Query<(Entity, &mut RenderTarget), With<Camera>>,
+) {
+    for (entity, mut target) in &mut cameras {
+        *target = RenderTarget::Image(canvas.0.clone().into());
+        commands
+            .entity(entity)
+            .try_insert((DrawsOnCanvas, bevy::ui::IsDefaultUiCamera));
+    }
+}
+
+/// Whether the game is through with loading and shows its main menu.
+pub fn shot_is_ready(app: &App) -> bool {
+    *app.world().resource::<State<AppScreen>>().get() == AppScreen::MainMenu
+}
+
+/// Starts a match on a map: a person against a computer player, or alone with `None`.
+pub fn shot_start_match(app: &mut App, map: &str) -> Result<(), String> {
+    let map = skirmish_map(map).ok_or_else(|| format!("{map}: no such map"))?;
+    app.insert_resource(MatchSetupSettings {
+        map_id: map.id,
+        ..default()
+    });
+    app.world_mut()
+        .resource_mut::<NextState<AppScreen>>()
+        .set(AppScreen::InMatch);
+    Ok(())
+}
+
+/// Starts a match of two computer players that is seen from above, without fog.
+pub fn shot_start_duel(
+    app: &mut App,
+    map: &str,
+    sides: &[DuelSide; 2],
+    variation: u32,
+) -> Result<(), String> {
+    let settings = crate::duel::duel_setup(map, sides, variation)?;
+    app.insert_resource(settings);
+    app.world_mut()
+        .resource_mut::<NextState<AppScreen>>()
+        .set(AppScreen::InMatch);
+    Ok(())
+}
+
+/// Seconds since the match began.
+pub fn shot_clock(app: &App) -> f32 {
+    app.world().resource::<MatchState>().clock
+}
+
+pub fn shot_match_is_over(app: &App) -> bool {
+    !app.world().resource::<MatchState>().is_running()
+}
+
+/// Without drawing, time passes faster.
+pub fn shot_draw(app: &mut App, draws: bool) {
+    let world = app.world_mut();
+    let mut cameras = world.query::<&mut Camera>();
+    for mut camera in cameras.iter_mut(world) {
+        camera.is_active = draws;
+    }
+}
+
+/// Where hits landed in the last seconds.
+#[derive(Resource, Default)]
+struct Hits(VecDeque<(Vec3, f32)>);
+
+fn note_hits(time: Res<Time>, mut struck: MessageReader<Struck>, mut hits: ResMut<Hits>) {
+    let now = time.elapsed_secs();
+    hits.0.extend(struck.read().map(|hit| (hit.at, now)));
+    while hits.0.front().is_some_and(|(_, then)| now - then > 2.5) {
+        hits.0.pop_front();
+    }
+}
+
+/// Puts the camera over the place where most of the last hits landed. False when it is quiet.
+pub fn shot_look_at_fight(app: &mut App, distance: f32) -> bool {
+    let hits = app
+        .world()
+        .resource::<Hits>()
+        .0
+        .iter()
+        .map(|hit| hit.0)
+        .collect::<Vec<_>>();
+    let near = |at: &Vec3| {
+        hits.iter()
+            .filter(|other| xz_distance(**other, *at) < 6.0)
+            .count()
+    };
+    let Some(at) = hits.iter().max_by_key(|at| near(at)) else {
+        return false;
+    };
+    shot_look(app, at.x, at.z, distance);
+    true
+}
+
+/// Holds the weather: clear, overcast or storm.
+pub fn shot_set_weather(app: &mut App, kind: &str) -> Result<(), String> {
+    let kind = match kind {
+        "clear" => WeatherKind::Clear,
+        "overcast" => WeatherKind::Overcast,
+        "storm" => WeatherKind::Storm,
+        _ => return Err(format!("{kind}: no such weather")),
+    };
+    app.insert_resource(WeatherState {
+        previous: kind,
+        current: kind,
+        blend: 1.0,
+        phase_remaining: 10_000.0,
+        step: 0,
+    });
+    Ok(())
+}
+
+pub fn shot_move_pointer(app: &mut App, at: Vec2) {
+    let world = app.world_mut();
+    let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+    if let Ok(mut window) = windows.single_mut(world) {
+        window.set_cursor_position(Some(at));
+    }
+}
+
+pub fn shot_press_button(app: &mut App, button: MouseButton, is_down: bool) {
+    let window = window_of(app);
+    app.world_mut().write_message(MouseButtonInput {
+        button,
+        state: state(is_down),
+        window,
+    });
+}
+
+pub fn shot_press_key(app: &mut App, key_code: KeyCode, is_down: bool) {
+    let window = window_of(app);
+    app.world_mut().write_message(KeyboardInput {
+        key_code,
+        logical_key: bevy::input::keyboard::Key::Unidentified(
+            bevy::input::keyboard::NativeKey::Unidentified,
+        ),
+        state: state(is_down),
+        text: None,
+        repeat: false,
+        window,
+    });
+}
+
+/// Turns the wheel, up is positive.
+pub fn shot_turn_wheel(app: &mut App, lines: f32) {
+    let window = window_of(app);
+    app.world_mut().write_message(MouseWheel {
+        unit: MouseScrollUnit::Line,
+        x: 0.0,
+        y: lines,
+        window,
+        phase: TouchPhase::Moved,
+    });
+}
+
+/// A finger touches the screen, moves on it or leaves it.
+pub fn shot_touch(app: &mut App, finger: u64, position: Vec2, phase: TouchPhase) {
+    let window = window_of(app);
+    app.world_mut().write_message(TouchInput {
+        phase,
+        position,
+        window,
+        force: None,
+        id: finger,
+    });
+}
+
+/// The middle of a piece of the interface that can be pressed, by its name or by the text on it.
+pub fn shot_find_control(app: &mut App, name: &str) -> Option<Vec2> {
+    let world = app.world_mut();
+    let scale = window_of_world(world).1;
+    let mut controls = world.query::<(Entity, &ui::Control, &InheritedVisibility)>();
+    let found = controls
+        .iter(world)
+        .filter(|(_, _, visible)| visible.get())
+        .find(|(entity, control, _)| {
+            control.hint.as_ref().is_some_and(|hint| hint.title == name)
+                || says(world, *entity, name)
+        })
+        .map(|(entity, ..)| entity)?;
+    Some(world.get::<UiGlobalTransform>(found)?.translation / scale)
+}
+
+/// Whether a piece of the interface or something in it bears this text.
+fn says(world: &World, entity: Entity, text: &str) -> bool {
+    world.get::<Text>(entity).is_some_and(|own| own.0 == text)
+        || world
+            .get::<Children>(entity)
+            .is_some_and(|children| children.iter().any(|child| says(world, child, text)))
+}
+
+fn state(is_down: bool) -> ButtonState {
+    if is_down {
+        ButtonState::Pressed
+    } else {
+        ButtonState::Released
+    }
+}
+
+fn window_of(app: &mut App) -> Entity {
+    window_of_world(app.world_mut()).0
+}
+
+/// The window and its pixels per logical pixel.
+fn window_of_world(world: &mut World) -> (Entity, f32) {
+    let mut windows = world.query_filtered::<(Entity, &Window), With<PrimaryWindow>>();
+    let (entity, window) = windows.single(world).expect("there is one window");
+    (entity, window.scale_factor())
+}
 
 pub fn shot_map_ids() -> Vec<&'static str> {
     SKIRMISH_MAPS.iter().map(|map| map.id).collect()
@@ -67,4 +351,82 @@ pub fn shot_hide_interface(app: &mut App) {
     for mut visibility in roots.iter_mut(world) {
         *visibility = Visibility::Hidden;
     }
+}
+
+/// Puts a model on the battlefield, `state` like `turret=40,damage=0.5,built=0.4`.
+pub fn shot_place_model(
+    app: &mut App,
+    id: &str,
+    x: f32,
+    z: f32,
+    turn: f32,
+    state: &str,
+) -> Result<(), String> {
+    let model = app
+        .world()
+        .resource::<AssetServer>()
+        .load(format!("units/{id}.model"));
+    let mut figure = Figure::new(model, Color::srgb(0.75, 0.16, 0.14).into());
+    figure.craft = match id.get(..2) {
+        Some("de") => Craft::Cast,
+        Some("ch") => Craft::Grown,
+        _ => Craft::Projected,
+    };
+    for word in state.split(',').filter(|word| !word.is_empty()) {
+        let (name, number) = word
+            .split_once('=')
+            .ok_or(format!("{word}: expected name=number"))?;
+        let number = number
+            .parse::<f32>()
+            .map_err(|error| format!("{word}: {error}"))?;
+        let pose = &mut figure.pose;
+        match name {
+            "turret" => pose.turret = number.to_radians(),
+            "gun" => pose.gun = number.to_radians(),
+            "recoil" => pose.recoil = number,
+            "work" => pose.work = number,
+            "way" => pose.way = Vec2::splat(number),
+            "steer" => pose.steer = number.to_radians(),
+            "gait" => pose.gait = number,
+            "open" => pose.open = number,
+            "damage" => figure.damage = number,
+            "flash" => figure.flash = number,
+            "built" => figure.built = number,
+            "burnt" => figure.burnt = number,
+            "charge" => figure.charge = number,
+            "outline" => figure.outline = number,
+            "blue" => figure.team = Color::srgb(0.12, 0.38, 0.78).into(),
+            "plan" => {
+                figure.plan = if number < 1.5 {
+                    Plan::Allowed
+                } else {
+                    Plan::Forbidden
+                }
+            }
+            "piece" => {
+                figure.pieces = if number < 1.5 {
+                    Pieces::Turret
+                } else {
+                    Pieces::WithoutTurret
+                }
+            }
+            _ => return Err(format!("{name}: no such state")),
+        }
+    }
+    let height = app
+        .world()
+        .resource::<TerrainField>()
+        .height_at(Vec3::new(x, 0.0, z));
+    app.world_mut().spawn((
+        figure,
+        Transform::from_xyz(x, height, z).with_rotation(Quat::from_rotation_y(turn.to_radians())),
+        MatchScopedEntity,
+    ));
+    Ok(())
+}
+
+/// Whether the battle has begun: everything in it has been loaded and can be drawn.
+pub fn shot_match_runs(app: &App) -> bool {
+    *app.world().resource::<State<AppScreen>>().get() == AppScreen::InMatch
+        && app.world().resource::<MatchFlow>().is_active()
 }

@@ -14,6 +14,7 @@ struct World {
     bounce: vec4<f32>,  // light from the ground
     haze: vec4<f32>,    // what the land fades into beyond the map
     mist: vec4<f32>,    // colour of the air in a storm, and how much it hides
+    dust: vec4<f32>,    // colour of what settles on things, and how much of it on level surfaces
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(20) var<storage, read> world: World;

@@ -1,11 +1,6 @@
-//! Browser resource preparation. Menus load core art; matches wait for the shared pack.
-use crate::*;
-use bevy::asset::io::{
-    AssetReader, AssetReaderError, AssetSourceBuilder, AssetSourceId, PathStream, Reader,
-    wasm::HttpWasmAssetReader,
-};
-use bevy::state::state::StateTransitionSystems;
-use js_sys::wasm_bindgen::JsCast;
+//! The game in a browser. The page around it downloads: `web/downloads.js` asks before it fetches
+//! what a battle needs, and `web/sw.js` keeps it. Until then only the menus read files.
+
 use std::{
     future::poll_fn,
     path::Path,
@@ -16,337 +11,247 @@ use std::{
     task::{Poll, Waker},
 };
 
+use bevy::asset::io::{
+    AssetReader, AssetReaderError, AssetSourceBuilder, AssetSourceId, PathStream, Reader,
+    wasm::HttpWasmAssetReader,
+};
+use js_sys::wasm_bindgen::{JsCast, JsValue};
+
+use crate::*;
+
+/// Folders that the menus need. `groupOf` in `web/sw.js` has the same list.
+const MENU_FOLDERS: [&str; 4] = ["fonts", "ui", "shaders", "campaign"];
+
+/// Holds back the files of the battles until the page has them.
 #[derive(Default)]
 struct Gate {
-    open: AtomicBool,
-    waiters: Mutex<Vec<Waker>>,
+    is_open: AtomicBool,
+    waiting: Mutex<Vec<Waker>>,
 }
+
 impl Gate {
     async fn wait(&self) {
-        poll_fn(|cx| {
-            let mut list = self.waiters.lock().unwrap();
-            if self.open.load(Ordering::Acquire) {
-                Poll::Ready(())
-            } else {
-                if !list.iter().any(|w| w.will_wake(cx.waker())) {
-                    list.push(cx.waker().clone());
-                }
-                Poll::Pending
+        poll_fn(|context| {
+            let mut waiting = self.waiting.lock().unwrap();
+            if self.is_open.load(Ordering::Acquire) {
+                return Poll::Ready(());
             }
+            if !waiting.iter().any(|waker| waker.will_wake(context.waker())) {
+                waiting.push(context.waker().clone());
+            }
+            Poll::Pending
         })
-        .await
+        .await;
     }
-    fn release(&self) {
-        self.open.store(true, Ordering::Release);
-        for w in self.waiters.lock().unwrap().drain(..) {
-            w.wake();
+
+    fn open(&self) {
+        self.is_open.store(true, Ordering::Release);
+        for waker in self.waiting.lock().unwrap().drain(..) {
+            waker.wake();
         }
     }
 }
-struct ReaderGate {
+
+struct GatedReader {
     inner: HttpWasmAssetReader,
     gate: Arc<Gate>,
 }
-fn core(path: &Path) -> bool {
-    [
-        "fonts",
-        "ui",
-        "campaign",
-        "data",
-        "migration",
-        "translations",
-        "logos",
-    ]
-    .iter()
-    .any(|p| path.starts_with(p))
-}
-impl AssetReader for ReaderGate {
-    async fn read<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
-        if !core(path) {
+
+impl GatedReader {
+    async fn pass(&self, path: &Path) {
+        if !MENU_FOLDERS.iter().any(|folder| path.starts_with(folder)) {
             self.gate.wait().await;
         }
+    }
+}
+
+impl AssetReader for GatedReader {
+    async fn read<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
+        self.pass(path).await;
         self.inner.read(path).await
     }
+
     async fn read_meta<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
-        if !core(path) {
-            self.gate.wait().await;
-        }
+        self.pass(path).await;
         self.inner.read_meta(path).await
     }
+
     async fn read_directory<'a>(
         &'a self,
         path: &'a Path,
     ) -> Result<Box<PathStream>, AssetReaderError> {
         self.inner.read_directory(path).await
     }
+
     async fn is_directory<'a>(&'a self, path: &'a Path) -> Result<bool, AssetReaderError> {
         self.inner.is_directory(path).await
     }
 }
+
+/// How far the page is with the files of the battles.
 #[derive(Resource, Default)]
-struct Preparation {
+struct Delivery {
     gate: Arc<Gate>,
-    target: Option<AppScreen>,
-    handles: Vec<UntypedHandle>,
-    decoding: bool,
-    ready: bool,
-    entered: bool,
+    stage: Stage,
 }
-fn call(name: &str, value: &js_sys::wasm_bindgen::JsValue) {
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Stage {
+    #[default]
+    Untouched,
+    /// The page asks the player and downloads.
+    Asked,
+    /// Everything is there. The page keeps it for as long as the battle needs it.
+    Held,
+}
+
+fn call(name: &str, value: &JsValue) {
     if let Some(window) = web_sys::window()
-        && let Ok(callback) = js_sys::Reflect::get(window.as_ref(), &name.into())
-        && let Some(callback) = callback.dyn_ref::<js_sys::Function>()
+        && let Ok(function) = js_sys::Reflect::get(window.as_ref(), &name.into())
+        && let Some(function) = function.dyn_ref::<js_sys::Function>()
     {
-        let _ = callback.call1(window.as_ref(), value);
+        let _ = function.call1(window.as_ref(), value);
     }
 }
+
+/// Shows what is saved for playing without a connection.
 pub(crate) fn open_downloads() {
     call("rtsOpenDownloads", &0.into());
 }
-pub(crate) fn install(app: &mut App) {
-    let preparation = Preparation::default();
-    let gate = preparation.gate.clone();
-    app.register_asset_source(
-        AssetSourceId::Default,
-        AssetSourceBuilder::new(move || {
-            Box::new(ReaderGate {
-                inner: HttpWasmAssetReader::new("assets"),
-                gate: gate.clone(),
-            })
-        }),
-    )
-    .insert_resource(preparation)
-    .add_systems(
-        StateTransition,
-        intercept_match.before(StateTransitionSystems::DependentTransitions),
-    )
-    .add_systems(Update, finish_preparation)
-    .add_systems(PreUpdate, (sync_viewport, touch_camera).chain())
-    .add_systems(
-        Startup,
-        restore_web_language.after(restore_player_preferences),
-    )
-    .add_systems(Update, publish_web_language.after(sync_locale));
+
+/// `window.rtsMatchDownload.status`: "downloading", "ready", "cancelled" or "error".
+fn download_status() -> Option<String> {
+    let window = web_sys::window()?;
+    let download = js_sys::Reflect::get(window.as_ref(), &"rtsMatchDownload".into()).ok()?;
+    js_sys::Reflect::get(&download, &"status".into())
+        .ok()?
+        .as_string()
 }
-fn restore_web_language(mut locale: ResMut<Locale>, mut options: ResMut<MenuOptionsState>) {
-    if let Some(language) = web_sys::window()
-        .and_then(|w| w.document())
-        .and_then(|d| d.document_element())
-        .and_then(|e| e.get_attribute("lang"))
+
+/// Before the first battle the page has to fetch its files. Whoever refuses is back in the menu.
+fn deliver_battle(
+    screen: Res<State<AppScreen>>,
+    mut delivery: ResMut<Delivery>,
+    mut next: ResMut<NextState<AppScreen>>,
+) {
+    let needs_files = matches!(screen.get(), AppScreen::InMatch | AppScreen::OnlineLobby);
+    match delivery.stage {
+        Stage::Untouched if needs_files => {
+            call("rtsPrepareMatch", &0.into());
+            delivery.stage = Stage::Asked;
+        }
+        Stage::Asked => match download_status().as_deref() {
+            Some("ready") => {
+                delivery.gate.open();
+                delivery.stage = Stage::Held;
+                call("rtsAssetsDecoded", &0.into());
+            }
+            Some("cancelled") => {
+                delivery.stage = Stage::Untouched;
+                next.set(AppScreen::MainMenu);
+            }
+            _ => {}
+        },
+        Stage::Held if *screen.get() == AppScreen::MainMenu => {
+            call("rtsReleaseMatch", &0.into());
+            delivery.stage = Stage::Untouched;
+        }
+        _ => {}
+    }
+}
+
+fn mark_canvas(name: &str, value: &str) {
+    let canvas = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.get_element_by_id("bevy-canvas"));
+    if let Some(canvas) = canvas
+        && canvas.get_attribute(name).as_deref() != Some(value)
     {
-        locale.0 = if language == "zh-CN" {
+        let _ = canvas.set_attribute(name, value);
+    }
+}
+
+/// The page shows its own progress until the menu is there. Tests read these marks as well.
+fn tell_page(screen: Res<State<AppScreen>>, arrivals: Res<Arrivals>) {
+    let (done, total) = arrivals.count();
+    mark_canvas("data-assets-done", &done.to_string());
+    mark_canvas("data-assets-total", &total.to_string());
+    mark_canvas("data-app-screen", &format!("{:?}", screen.get()));
+    let is_ready = *screen.get() != AppScreen::AssetLoading;
+    mark_canvas(
+        "data-game-assets-ready",
+        if is_ready { "true" } else { "false" },
+    );
+}
+
+/// The language that was chosen on the page.
+fn take_language(mut preferences: ResMut<Preferences>) {
+    let root = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.document_element());
+    if let Some(language) = root.and_then(|root| root.get_attribute("lang")) {
+        preferences.language = if language == "zh-CN" {
             Language::Zh
         } else {
             Language::En
         };
-        options.language = locale.0;
-        set_current_language(locale.0);
-    }
-}
-fn publish_web_language(locale: Res<Locale>) {
-    if locale.is_changed() {
-        call(
-            "rtsSetLanguage",
-            &if locale.0 == Language::Zh {
-                "zh-CN"
-            } else {
-                "en"
-            }
-            .into(),
-        );
-    }
-}
-fn intercept_match(mut next: ResMut<NextState<AppScreen>>, mut preparation: ResMut<Preparation>) {
-    let target = match &*next {
-        NextState::Pending(screen @ (AppScreen::InMatch | AppScreen::OnlineLobby)) => *screen,
-        _ => return,
-    };
-    if preparation.ready {
-        return;
-    }
-    *next = NextState::Unchanged;
-    if preparation.target.is_none() {
-        preparation.target = Some(target);
-        call("rtsPrepareMatch", &0.into());
-    }
-}
-fn finish_preparation(
-    mut preparation: ResMut<Preparation>,
-    assets: Res<AssetServer>,
-    mut next: ResMut<NextState<AppScreen>>,
-    screen: Res<State<AppScreen>>,
-) {
-    web_canvas_attribute("data-app-screen", &format!("{:?}", screen.get()));
-    if matches!(screen.get(), AppScreen::InMatch | AppScreen::OnlineLobby) {
-        preparation.entered = true;
-    }
-    if preparation.entered && *screen.get() == AppScreen::MainMenu {
-        preparation.entered = false;
-        preparation.ready = false;
-        call("rtsReleaseMatch", &0.into());
-    }
-    let Some(target) = preparation.target else {
-        return;
-    };
-    let state = web_sys::window()
-        .and_then(|w| js_sys::Reflect::get(w.as_ref(), &"rtsMatchDownload".into()).ok())
-        .and_then(|v| js_sys::Reflect::get(&v, &"status".into()).ok())
-        .and_then(|v| v.as_string());
-    if state.as_deref() == Some("cancelled") {
-        preparation.target = None;
-        return;
-    }
-    if state.as_deref() != Some("ready") {
-        return;
-    }
-    if !preparation.decoding {
-        preparation.gate.release();
-        preparation.decoding = true;
-        preparation
-            .handles
-            .push(load_armor_surface(&assets).untyped());
-        preparation.handles.push(
-            assets
-                .load::<WorldAsset>(GltfAssetLabel::Scene(0).from_asset(DEFAULT_MODEL_FALLBACK))
-                .untyped(),
-        );
-        for entity in registry::ENTITY_DEFS {
-            for part in entity.render_parts {
-                preparation.handles.push(
-                    assets
-                        .load::<WorldAsset>(GltfAssetLabel::Scene(0).from_asset(part.model))
-                        .untyped(),
-                );
-            }
-        }
-    }
-    if preparation.handles.iter().any(|h| {
-        matches!(
-            assets.get_load_state(h.id()),
-            Some(bevy::asset::LoadState::Failed(_))
-        )
-    }) {
-        call("rtsAssetsFailed", &0.into());
-        preparation.decoding = false;
-        for handle in preparation.handles.drain(..) {
-            if let Some(path) = assets.get_path(handle.id()) {
-                assets.reload(path);
-            }
-        }
-        return;
-    }
-    if preparation
-        .handles
-        .iter()
-        .all(|h| assets.is_loaded_with_dependencies(h.id()))
-    {
-        call("rtsAssetsDecoded", &0.into());
-        preparation.ready = true;
-        preparation.target = None;
-        next.set(target);
     }
 }
 
-fn touch_camera(
-    mut camera: ResMut<RtsCamera>,
-    zones: Res<HudHitZones>,
-    menu: Res<MatchMenuState>,
-    views: Query<&GlobalTransform, With<MainCamera>>,
-) {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    if touch_device() {
-        let rects = js_sys::Array::new();
-        for (min, max) in &zones.world_rects {
-            let r = js_sys::Array::new();
-            for n in [min.x, min.y, max.x, max.y] {
-                r.push(&n.into());
-            }
-            rects.push(&r);
-        }
-        let _ = js_sys::Reflect::set(window.as_ref(), &"rtsTouchHudRects".into(), &rects);
-        let _ = js_sys::Reflect::set(
-            window.as_ref(),
-            &"rtsTouchWorldEnabled".into(),
-            &(!menu.visible).into(),
-        );
-    }
-    let Ok(v) = js_sys::Reflect::get(window.as_ref(), &"rtsTouchCamera".into()) else {
-        return;
-    };
-    if !v.is_object() {
-        return;
-    }
-    let read = |name: &str| {
-        js_sys::Reflect::get(&v, &name.into())
-            .ok()
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0) as f32
-    };
-    let (x, y, z) = (read("x"), read("y"), read("zoom"));
-    if x.abs() + y.abs() + z.abs() > 0.0 {
-        let scale = camera.goal.distance * 0.0009;
-        let (right, up) = views
-            .single()
-            .map(|view| {
-                let r = view.right().as_vec3();
-                let u = view.up().as_vec3();
-                (
-                    Vec3::new(r.x, 0.0, r.z).normalize_or_zero(),
-                    Vec3::new(u.x, 0.0, u.z).normalize_or_zero(),
-                )
-            })
-            .unwrap_or((Vec3::X, -Vec3::Z));
-        let view = CameraView {
-            focus: camera.goal.focus + (-right * x + up * y) * scale,
-            distance: safe_camera_distance(camera.goal.distance + z),
-            ..camera.goal
+fn give_language(preferences: Res<Preferences>, mut given: Local<Option<Language>>) {
+    if given.replace(preferences.language) != Some(preferences.language) {
+        let code = if preferences.language == Language::Zh {
+            "zh-CN"
+        } else {
+            "en"
         };
-        camera.jump_to(view);
-        for name in ["x", "y", "zoom"] {
-            let _ = js_sys::Reflect::set(&v, &name.into(), &0.into());
-        }
+        call("rtsSetLanguage", &code.into());
     }
 }
 
-pub(crate) fn touch_device() -> bool {
-    web_sys::window()
-        .and_then(|w| js_sys::Reflect::get(w.as_ref(), &"rtsTouchDevice".into()).ok())
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-}
-
-// ResizeObserver's device-pixel box can differ from CSS coordinates under
-// browser zoom. Keep the renderer and pointer picking in the same coordinate space.
-fn sync_viewport(mut windows: Query<&mut Window, With<PrimaryWindow>>) {
+/// With browser zoom the pixels that winit measures differ from those of the page. Picture and
+/// pointer have to use the same.
+fn fit_canvas(mut windows: Query<&mut Window, With<PrimaryWindow>>) {
     let Some(browser) = web_sys::window() else {
         return;
     };
-    let Some(canvas) = browser
+    let canvas = browser
         .document()
-        .and_then(|d| d.get_element_by_id("bevy-canvas"))
-    else {
+        .and_then(|document| document.get_element_by_id("bevy-canvas"));
+    let (Some(canvas), Ok(mut window)) = (canvas, windows.single_mut()) else {
         return;
     };
-    let rect = canvas.get_bounding_client_rect();
-    let width = rect.width();
-    let height = rect.height();
+    let place = canvas.get_bounding_client_rect();
     let scale = ((browser.device_pixel_ratio() * 1000.0).round() / 1000.0) as f32;
-    if width <= 0.0 || height <= 0.0 || !scale.is_finite() || scale <= 0.0 {
+    if place.width() <= 0.0 || place.height() <= 0.0 || !scale.is_finite() || scale <= 0.0 {
         return;
     }
-    let Ok(mut window) = windows.single_mut() else {
-        return;
-    };
-    let physical_width = (width * scale as f64).round() as u32;
-    let physical_height = (height * scale as f64).round() as u32;
+    let width = (place.width() * scale as f64).round() as u32;
+    let height = (place.height() * scale as f64).round() as u32;
     if window.resolution.scale_factor_override() != Some(scale) {
         window.resolution.set_scale_factor_override(Some(scale));
     }
-    if window.physical_width() != physical_width || window.physical_height() != physical_height {
-        window
-            .resolution
-            .set_physical_resolution(physical_width, physical_height);
+    if (window.physical_width(), window.physical_height()) != (width, height) {
+        window.resolution.set_physical_resolution(width, height);
     }
+}
+
+/// Has to come before the plugins of Bevy: the files of the game come through the gate.
+pub(crate) fn install(app: &mut App) {
+    let delivery = Delivery::default();
+    let gate = delivery.gate.clone();
+    app.register_asset_source(
+        AssetSourceId::Default,
+        AssetSourceBuilder::new(move || {
+            let inner = HttpWasmAssetReader::new("assets");
+            Box::new(GatedReader {
+                inner,
+                gate: gate.clone(),
+            })
+        }),
+    )
+    .insert_resource(delivery)
+    .add_systems(Startup, take_language.after(restore_preferences))
+    .add_systems(PreUpdate, fit_canvas)
+    .add_systems(Update, (deliver_battle, tell_page, give_language));
 }

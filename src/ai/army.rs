@@ -1,0 +1,480 @@
+//! How a computer player fights: it gathers in front of the base, attacks in waves that arrive
+//! together, comes back when it is beaten, and defends what is attacked.
+
+use super::*;
+
+/// Armed enemies this close to a building are a threat to it.
+const ALARM_M: f32 = 15.0;
+/// A unit this close to where it should be is there.
+const CLOSE_M: f32 = 7.0;
+/// Attacks gather this far in front of their target.
+const STAGING_M: f32 = 21.0;
+/// Seconds that an attack waits for its last units.
+const STAGING_SECONDS: f32 = 22.0;
+/// A beaten attack has lost all but this share of its strength.
+const BEATEN: f32 = 0.35;
+
+/// Units that have been sent out together.
+#[derive(Clone, Debug)]
+pub(super) struct Attack {
+    units: Vec<Entity>,
+    strength: f32,
+    target: Vec3,
+    /// Where they wait for each other.
+    staging: Option<Vec3>,
+    since: f32,
+}
+
+pub(super) fn decide(
+    side: &Side,
+    mind: &mut Mind,
+    skill: &Skill,
+    senses: &Senses,
+    search: &mut NavSearch,
+) -> Vec<PlayerCommand> {
+    let mut told = Vec::new();
+    if skill.goes_out {
+        told.extend(scout(side, mind, senses));
+        told.extend(capture(side, senses));
+        told.extend(fill_bunkers(side));
+    }
+    if skill.powers {
+        told.extend(use_powers(side, senses));
+    }
+    let busy_out = mind
+        .attack
+        .as_ref()
+        .map_or(Vec::new(), |attack| attack.units.clone());
+    let reserve = side
+        .units
+        .iter()
+        .filter(|unit| fights(unit) && !busy_out.contains(&unit.entity))
+        .filter(|unit| Some(unit.entity) != mind.scout && unit.task != Task::Busy)
+        .collect::<Vec<_>>();
+    if let Some(threat) = threat(side) {
+        told.extend(defend(side, mind, threat, &reserve, senses));
+    } else {
+        told.extend(gather(side, &reserve, senses));
+    }
+    told.extend(lead_attack(side, mind, skill, senses));
+    if mind.attack.is_none() && side.clock >= skill.peace {
+        let strength = reserve.iter().map(|unit| price(unit.def)).sum::<f32>();
+        let wanted =
+            (skill.first_wave * skill.growth.powi(mind.waves as i32)).min(skill.largest_wave);
+        if strength >= wanted && threat(side).is_none() {
+            told.extend(start_attack(side, mind, &reserve, strength, senses, search));
+        }
+    }
+    told
+}
+
+/// Whether a unit belongs to the army.
+fn fights(unit: &OwnUnit) -> bool {
+    let def = unit.def;
+    def.speed > 0.0
+        && (def.weapon.is_some() || def.aura_radius > 0.0 || def.support_shield_radius > 0.0)
+}
+
+/// What the army is worth.
+pub(super) fn strength(side: &Side) -> f32 {
+    side.units
+        .iter()
+        .filter(|unit| fights(unit))
+        .map(|unit| price(unit.def))
+        .sum()
+}
+
+/// The place of the armed enemy closest to the base, if one is close to a building.
+pub(super) fn threat(side: &Side) -> Option<Vec3> {
+    side.seen
+        .iter()
+        .filter(|enemy| !enemy.is_building && enemy.def.weapon.is_some())
+        .filter(|enemy| {
+            side.buildings.iter().any(|building| {
+                xz_distance(building.place, enemy.place) < ALARM_M + building.def.radius
+            })
+        })
+        .min_by(|a, b| xz_distance(side.home, a.place).total_cmp(&xz_distance(side.home, b.place)))
+        .map(|enemy| enemy.place)
+}
+
+/// Sends units in formation. Those without a gun follow in the last rows.
+fn march(units: &[&OwnUnit], to: Vec3, senses: &Senses) -> Option<PlayerCommand> {
+    if units.is_empty() {
+        return None;
+    }
+    let members = units
+        .iter()
+        .map(|unit| FormationMember::from_unit(&unit.transform, &unit.unit))
+        .collect::<Vec<_>>();
+    let places = formation_places(&members, to, &senses.grid, *senses.bounds);
+    let orders = units
+        .iter()
+        .zip(places)
+        .map(|(unit, place)| {
+            let order = if unit.def.weapon.is_some() {
+                UnitQueuedOrder::AttackMove(place)
+            } else {
+                UnitQueuedOrder::Move(place)
+            };
+            (unit.entity, order)
+        })
+        .collect();
+    Some(PlayerCommand::Orders {
+        orders,
+        queue: false,
+    })
+}
+
+/// Where the army waits: in front of the base, on the side of the enemy.
+fn gathering_place(side: &Side, senses: &Senses) -> Vec3 {
+    let wanted = side.home + side.front() * 12.0;
+    let wanted = senses.bounds.clamp_ground_point(wanted, 3.0);
+    senses
+        .grid
+        .free_place(side.home + side.front() * 4.0, Plot::disc(wanted, 1.2), &[])
+}
+
+fn gather(side: &Side, reserve: &[&OwnUnit], senses: &Senses) -> Option<PlayerCommand> {
+    let place = gathering_place(side, senses);
+    // The more there are, the more room they take.
+    let reach = CLOSE_M + (reserve.len() as f32).sqrt();
+    let late = reserve
+        .iter()
+        .copied()
+        .filter(|unit| unit.task == Task::Idle && xz_distance(unit.place(), place) > reach)
+        .collect::<Vec<_>>();
+    march(&late, place, senses)
+}
+
+/// Everybody at home goes for the intruder. An attack that is still close comes back.
+fn defend(
+    side: &Side,
+    mind: &mut Mind,
+    threat: Vec3,
+    reserve: &[&OwnUnit],
+    senses: &Senses,
+) -> Option<PlayerCommand> {
+    let intruders = side
+        .seen
+        .iter()
+        .filter(|enemy| !enemy.is_building && xz_distance(enemy.place, threat) < ALARM_M)
+        .map(|enemy| price(enemy.def))
+        .sum::<f32>();
+    let at_home = reserve.iter().map(|unit| price(unit.def)).sum::<f32>();
+    let mut called = reserve.to_vec();
+    if at_home < intruders
+        && let Some(attack) = &mind.attack
+        && attack.staging.is_some()
+    {
+        called.extend(
+            side.units
+                .iter()
+                .filter(|unit| attack.units.contains(&unit.entity)),
+        );
+        mind.attack = None;
+    }
+    called.retain(|unit| match unit.task {
+        Task::Fights | Task::Busy => false,
+        Task::Marches(to) => xz_distance(to, threat) > CLOSE_M,
+        _ => unit.def.weapon.is_some(),
+    });
+    march(&called, threat, senses)
+}
+
+/// The building an attack should go for: the nearest one it knows, or where an enemy started.
+fn next_target(side: &Side, mind: &Mind, from: Vec3) -> Option<Vec3> {
+    let known = mind
+        .known
+        .values()
+        .map(|building| (building.place, xz_distance(from, building.place)))
+        // What makes units or takes in ore is worth a longer way.
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(place, _)| place);
+    known.or_else(|| {
+        let starts = &side.enemy_starts;
+        let i = mind.waves as usize % starts.len().max(1);
+        starts.get(i).copied()
+    })
+}
+
+fn start_attack(
+    side: &Side,
+    mind: &mut Mind,
+    reserve: &[&OwnUnit],
+    strength: f32,
+    senses: &Senses,
+    search: &mut NavSearch,
+) -> Option<PlayerCommand> {
+    let from = gathering_place(side, senses);
+    let target = next_target(side, mind, from)?;
+    let to = Destination {
+        target: Plot::point(target),
+        within: 5.0,
+    };
+    let staging = senses
+        .grid
+        .find_way(search, from, to, 1.2, &[])
+        .and_then(|way| before_the_end(from, &way, STAGING_M));
+    mind.waves += 1;
+    mind.attack = Some(Attack {
+        units: reserve.iter().map(|unit| unit.entity).collect(),
+        strength,
+        target,
+        staging,
+        since: side.clock,
+    });
+    march(reserve, staging.unwrap_or(target), senses)
+}
+
+/// The place on a way that is this far from its end, unless the way is not much longer than that.
+fn before_the_end(from: Vec3, way: &[Vec3], left: f32) -> Option<Vec3> {
+    let mut points = vec![from];
+    points.extend_from_slice(way);
+    let mut left = left;
+    for leg in points.windows(2).rev() {
+        let length = xz_distance(leg[0], leg[1]);
+        if length >= left {
+            let place = leg[1].lerp(leg[0], left / length);
+            return (xz_distance(place, from) > 10.0).then_some(place);
+        }
+        left -= length;
+    }
+    None
+}
+
+/// Keeps an attack together, gives it new targets and takes it back when it is beaten.
+fn lead_attack(
+    side: &Side,
+    mind: &mut Mind,
+    skill: &Skill,
+    senses: &Senses,
+) -> Option<PlayerCommand> {
+    let mut attack = mind.attack.take()?;
+    let units = side
+        .units
+        .iter()
+        .filter(|unit| attack.units.contains(&unit.entity))
+        .collect::<Vec<_>>();
+    if units.is_empty() {
+        return None;
+    }
+    attack.units = units.iter().map(|unit| unit.entity).collect();
+    let left = units.iter().map(|unit| price(unit.def)).sum::<f32>();
+    if skill.retreats && left < attack.strength * BEATEN {
+        let home = gathering_place(side, senses);
+        let orders = units
+            .iter()
+            .map(|unit| (unit.entity, UnitQueuedOrder::Move(home)))
+            .collect();
+        return Some(PlayerCommand::Orders {
+            orders,
+            queue: false,
+        });
+    }
+    let middle = units.iter().map(|unit| unit.place()).sum::<Vec3>() / units.len() as f32;
+    if let Some(staging) = attack.staging {
+        let there = units
+            .iter()
+            .filter(|unit| xz_distance(unit.place(), staging) < CLOSE_M + 2.0)
+            .count();
+        let fight = units
+            .iter()
+            .filter(|unit| unit.task == Task::Fights)
+            .count();
+        if there == 0 && side.clock - attack.since < 75.0 && fight * 3 < units.len() {
+            mind.attack = Some(attack);
+            return None;
+        }
+        // The first ones are there: from now on the others have some time to come.
+        let waited = side.clock - attack.since;
+        if there > 0 && waited > STAGING_SECONDS && attack.since > 0.0 {
+            attack.since = -side.clock;
+        }
+        let since_first = if attack.since < 0.0 {
+            side.clock + attack.since
+        } else {
+            0.0
+        };
+        let is_complete = there * 5 >= units.len() * 4;
+        if !is_complete && since_first < STAGING_SECONDS && fight * 3 < units.len() {
+            mind.attack = Some(attack);
+            return None;
+        }
+        attack.staging = None;
+        let command = march(&units, attack.target, senses);
+        mind.attack = Some(attack);
+        return command;
+    }
+    let is_over = mind
+        .known
+        .values()
+        .all(|known| xz_distance(known.place, attack.target) > 3.0);
+    let is_reached = units
+        .iter()
+        .any(|unit| xz_distance(unit.place(), attack.target) < CLOSE_M);
+    let idle = units
+        .iter()
+        .copied()
+        .filter(|unit| matches!(unit.task, Task::Idle | Task::Moves))
+        .collect::<Vec<_>>();
+    let mut command = None;
+    if is_over && is_reached {
+        match next_target(side, mind, middle) {
+            Some(target) if xz_distance(target, attack.target) > 1.0 => {
+                attack.target = target;
+                command = march(&units, target, senses);
+            }
+            _ => {
+                // Nothing left that it knows of: look at the next start.
+                mind.waves += 1;
+                attack.target = next_target(side, mind, middle)?;
+                command = march(&idle, attack.target, senses);
+            }
+        }
+    } else if !idle.is_empty() {
+        command = march(&idle, attack.target, senses);
+    }
+    mind.attack = Some(attack);
+    command
+}
+
+/// One fast unit looks after the fields and the enemy.
+fn scout(side: &Side, mind: &mut Mind, senses: &Senses) -> Option<PlayerCommand> {
+    let scout = mind
+        .scout
+        .and_then(|scout| side.units.iter().find(|unit| unit.entity == scout))
+        .or_else(|| {
+            side.units.iter().find(|unit| {
+                unit.def.speed >= 4.5 && unit.def.weapon.is_some() && unit.task == Task::Idle
+            })
+        });
+    mind.scout = scout.map(|scout| scout.entity);
+    let scout = scout.filter(|scout| scout.task == Task::Idle)?;
+    if let Some(found) = side
+        .crates
+        .iter()
+        .min_by(|a, b| xz_distance(scout.place(), **a).total_cmp(&xz_distance(scout.place(), **b)))
+    {
+        let orders = vec![(scout.entity, UnitQueuedOrder::Move(*found))];
+        return Some(PlayerCommand::Orders {
+            orders,
+            queue: false,
+        });
+    }
+    let mut places = side.enemy_starts.clone();
+    places.extend(side.neutral.iter().map(|building| building.place));
+    places.extend(
+        side.deposits
+            .iter()
+            .step_by(5)
+            .map(|deposit| deposit.place)
+            .filter(|place| xz_distance(*place, side.home) > 25.0),
+    );
+    let place = *places.get(mind.scouting % places.len().max(1))?;
+    mind.scouting += 1;
+    let short = place + (scout.place() - place).normalize_or_zero() * 9.0;
+    let room = Footprint::of(scout.def).half_width();
+    let short = senses
+        .grid
+        .free_place(scout.place(), Plot::disc(short, room), &[]);
+    let orders = vec![(scout.entity, UnitQueuedOrder::Move(short))];
+    Some(PlayerCommand::Orders {
+        orders,
+        queue: false,
+    })
+}
+
+/// Riflemen take the neutral buildings on the own half of the map, one after the other.
+fn capture(side: &Side, senses: &Senses) -> Option<PlayerCommand> {
+    if side.clock < 60.0 || side.units.iter().any(|unit| unit.task == Task::Busy) {
+        return None;
+    }
+    let is_on_our_side = |place: Vec3| {
+        side.enemy_starts
+            .iter()
+            .all(|enemy| xz_distance(*enemy, place) > xz_distance(side.home, place) * 0.8)
+    };
+    let building = side
+        .neutral
+        .iter()
+        .filter(|building| building.is_building && is_on_our_side(building.place))
+        .filter(|building| {
+            side.seen
+                .iter()
+                .all(|enemy| xz_distance(enemy.place, building.place) > ALARM_M)
+        })
+        .min_by(|a, b| {
+            xz_distance(side.home, a.place).total_cmp(&xz_distance(side.home, b.place))
+        })?;
+    let soldier = side
+        .units
+        .iter()
+        .filter(|unit| can_unit_capture(&unit.unit) && unit.task == Task::Idle)
+        .min_by(|a, b| {
+            let way = |unit: &OwnUnit| xz_distance(unit.place(), building.place);
+            way(a).total_cmp(&way(b))
+        });
+    if let Some(soldier) = soldier {
+        let orders = vec![(soldier.entity, UnitQueuedOrder::Capture(building.entity))];
+        return Some(PlayerCommand::Orders {
+            orders,
+            queue: false,
+        });
+    }
+    let barracks = side
+        .buildings
+        .iter()
+        .find(|building| building.def.id == "Barracks" && !building.is_site)?;
+    if side.units.iter().any(|unit| can_unit_capture(&unit.unit))
+        || senses.queue.length(barracks.entity) > 0
+    {
+        return None;
+    }
+    Some(PlayerCommand::Train {
+        producers: vec![barracks.entity],
+        product: "LightRifleInfantry",
+        count: 1,
+    })
+}
+
+fn fill_bunkers(side: &Side) -> Option<PlayerCommand> {
+    let bunker = side
+        .buildings
+        .iter()
+        .find(|building| building.free_beds > 1)?;
+    let soldier = side.units.iter().find(|unit| {
+        can_unit_garrison(&unit.unit)
+            && unit.task == Task::Idle
+            && xz_distance(unit.place(), bunker.place) < 25.0
+    })?;
+    let orders = vec![(soldier.entity, UnitQueuedOrder::Garrison(bunker.entity))];
+    Some(PlayerCommand::Orders {
+        orders,
+        queue: false,
+    })
+}
+
+fn use_powers(side: &Side, senses: &Senses) -> Option<PlayerCommand> {
+    let usable = SupportPowerKind::ALL.into_iter().filter(|power| {
+        let structures = &senses.sites.structures;
+        let (economies, cooldowns) = (&senses.economies, &senses.cooldowns);
+        support_power_usable(
+            side.team,
+            side.faction,
+            *power,
+            economies,
+            cooldowns,
+            structures,
+        )
+    });
+    let usable = usable.collect::<Vec<_>>();
+    if usable.is_empty() {
+        return None;
+    }
+    let bodies = senses.power_targets(side);
+    usable.into_iter().find_map(|power| {
+        let target = ai_power_target(power, side.team, &senses.relations, &bodies)?;
+        Some(PlayerCommand::Power { power, target })
+    })
+}
