@@ -193,12 +193,12 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
             }
             "skip" => {
                 let [seconds] = numbers(how)?;
-                skip(&mut app, seconds, |_| false);
+                skip(&mut app, seconds, |_| false)?;
                 if shot_match_is_over(&app) {
                     next = next.max(end);
                 }
             }
-            "built" => skip(&mut app, 120.0, |app| shot_find_own(app, how).is_some()),
+            "built" => skip(&mut app, 120.0, |app| shot_find_own(app, how).is_some())?,
             "end" => {}
             "snap" => save(&mut app, dir.join(format!("{how}.png")))?,
             "pace" => {
@@ -354,15 +354,20 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
 }
 
 /// Lets the match go on undrawn and quicker, for so many seconds or until it is enough.
-fn skip(app: &mut App, seconds: f32, mut is_enough: impl FnMut(&mut App) -> bool) {
+fn skip(app: &mut App, seconds: f32, mut is_enough: impl FnMut(&mut App) -> bool) -> Outcome {
     let until = shot_clock(app) + seconds;
     shot_draw(app, false);
     while shot_clock(app) < until && !shot_match_is_over(app) && !is_enough(app) {
-        app.update();
+        let before = shot_clock(app);
+        run(app, 30);
+        if shot_clock(app) == before && !shot_match_is_over(app) {
+            return Err(format!("skip: the battle stands still at {before:.0} s"));
+        }
     }
     println!("skip: {}", shot_state(app));
     shot_draw(app, true);
     run(app, 8);
+    Ok(())
 }
 
 fn click(app: &mut App, button: MouseButton) {
