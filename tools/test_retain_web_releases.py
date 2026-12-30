@@ -83,14 +83,17 @@ class RetentionTests(unittest.TestCase):
             root = Path(directory)
             template = root / 'sw.js'
             template.write_text(TOKEN)
-            files = {'index.html': 'core', 'assets/data/campaign.json': 'core',
-                     'assets/ui/icons/fire.png': 'core', 'assets/models/boss.glb': 'combat',
-                     'assets/audio/shot.wav': 'combat', 'THIRD_PARTY_NOTICES/license.txt': 'optional'}
-            for path in files:
+            files = {'index.html': 'core', 'assets/campaign/mission_01.jpg': 'core',
+                     'assets/ui/title.jpg': 'core', 'assets/sfx/ui_press.wav': 'core',
+                     'assets/sfx/arc_1.wav': 'combat', 'assets/units/tank.glb': 'combat',
+                     'THIRD_PARTY_NOTICES/license.txt': 'optional'}
+            for path in [*files, 'share.jpg']:
                 target = root / path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(path.encode())
             manifest = generate(root, 'test', template)
+            # The picture for chats is there, but nobody downloads it to play.
+            self.assertEqual({file['path'] for file in manifest['files']}, set(files))
             for file in manifest['files']:
                 self.assertEqual(file['group'], files[file['path']])
                 self.assertEqual((root / file['url']).read_bytes(), (root / file['path']).read_bytes())
