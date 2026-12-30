@@ -51,7 +51,8 @@ try {
   await guest.goes("Join", (marks) => marks.room === result.room);
   await guest.goes("Ready", (marks) => marks.ready === "2/2");
   await host.goes("Start", (marks) => marks.appScreen === "InMatch");
-  await Promise.all(games.map((game) => game.plays(10)));
+  // The clock of the match is slow where processors draw: a picture takes seconds, and moves it by a quarter of one.
+  await Promise.all(games.map((game) => game.plays(5)));
   result.host = await host.frame("host");
   result.guest = await guest.frame("guest");
   if (forceRelay) {

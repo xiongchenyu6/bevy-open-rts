@@ -17,6 +17,8 @@ const drawing = process.env.OPEN_BEVY_SOFTWARE_WEBGPU === "1"
       "--ozone-platform=x11",
       "--disable-vulkan-surface",
       "--disable-gpu-sandbox",
+      // One picture takes the processor so long that Chrome believes the drawing hangs, and ends it.
+      "--disable-gpu-watchdog",
     ]
   : ["--use-angle=vulkan"];
 

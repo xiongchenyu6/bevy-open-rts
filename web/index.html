@@ -59,6 +59,11 @@
     <p id="install-note"></p>
     <div class="actions"><button id="install-close" class="main"></button></div>
   </dialog>
+  <dialog id="lost" aria-labelledby="lost-title">
+    <h2 id="lost-title"></h2>
+    <p id="lost-copy"></p>
+    <div class="actions"><button id="lost-again" class="main"></button></div>
+  </dialog>
   <aside id="rotate" hidden><strong id="rotate-title"></strong><span id="rotate-copy"></span></aside>
   <script type="module">
     import {setInstallLanguage} from './pwa.js';
@@ -79,6 +84,8 @@
         mouse: 'Left button selects · Right button gives orders · Wheel zooms',
         touch: 'Tap to select and to give orders · Drag to look around · Hold and drag to select a group · Two fingers zoom',
         rotate: 'Turn your phone', rotateCopy: 'The battlefield needs the long side.',
+        lost: 'The picture is gone', lostAgain: 'Open again',
+        lostCopy: 'The browser has taken it away, as it does with pages that wait in the background. Open the game again to play on: your campaign is kept.',
       },
       'zh-CN': {
         subtitle: '建设基地，指挥军队，夺取战场。',
@@ -90,6 +97,8 @@
         mouse: '左键选择 · 右键下令 · 滚轮缩放',
         touch: '点击选择与下令 · 拖动移动视角 · 长按后拖动框选 · 双指缩放',
         rotate: '请横屏游玩', rotateCopy: '横屏时战场更宽阔。',
+        lost: '画面中断了', lostAgain: '重新打开',
+        lostCopy: '浏览器收回了画面，页面在后台放久了就会这样。重新打开就能接着玩，战役进度都在。',
       },
     };
     let language = 'en', phase = 'start', received = 0, total = 0;
@@ -109,6 +118,9 @@
       $('hint').textContent = byTouch.matches ? text.touch : text.mouse;
       $('rotate-title').textContent = text.rotate;
       $('rotate-copy').textContent = text.rotateCopy;
+      $('lost-title').textContent = text.lost;
+      $('lost-copy').textContent = text.lostCopy;
+      $('lost-again').textContent = text.lostAgain;
       for (const button of document.querySelectorAll('[data-language]')) {
         button.setAttribute('aria-pressed', String(button.dataset.language === language));
       }
@@ -212,6 +224,17 @@
       if (free && event.key === 'Enter' && !event.repeat) start.click();
     });
     if (consumeCacheResume()) start.click();
+
+    // Now and then a browser takes the graphics away from a page, above all from one that waited in the background of a
+    // phone. The game cannot draw after that.
+    const requestDevice = window.GPUAdapter?.prototype.requestDevice;
+    if (requestDevice) GPUAdapter.prototype.requestDevice = async function (...wishes) {
+      const device = await requestDevice.apply(this, wishes);
+      void device.lost.then(({reason}) => { if (reason !== 'destroyed') $('lost').showModal(); });
+      return device;
+    };
+    $('lost').oncancel = event => event.preventDefault();
+    $('lost-again').onclick = () => location.reload();
 
     function fit() { $('rotate').hidden = !(byTouch.matches && innerHeight > innerWidth); }
     byTouch.addEventListener('change', () => { fit(); render(); });
