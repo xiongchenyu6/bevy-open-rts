@@ -21,10 +21,7 @@ pub(super) enum Talk {
     Start(OnlineMatch),
     /// A guest sees the battlefield.
     Loaded,
-    PlayerCommand {
-        number: u64,
-        command: PlayerCommand<StableId>,
-    },
+    PlayerCommand(PlayerCommand<StableId>),
     /// A guest wants to go back to the room after the match.
     MayWeGoBack,
     BackToLobby(Lobby),
@@ -72,6 +69,7 @@ pub(super) fn poll_transport(
     mut next_state: ResMut<NextState<AppScreen>>,
 ) {
     let session = &mut *session;
+    session.silence += waited(&time);
     let recovering = transport.recovering;
     let is_rebuilt = recovering && !transport.needs_rebuild;
     let Some(socket) = transport.socket.as_mut() else {
@@ -120,6 +118,7 @@ pub(super) fn poll_transport(
             TransportEvent::SnapshotMessage { peer, payload } => {
                 let is_playing = !session.is_host && session.phase == OnlinePhase::InMatch;
                 if is_playing && session.host_peer == Some(peer) {
+                    session.silence = 0.0;
                     replica.receive(&payload);
                 }
             }
@@ -219,8 +218,8 @@ fn hear_guest(
                 show_lobby_to_all(session, socket);
             }
         }
-        (Talk::PlayerCommand { number, command }, Some(player)) if is_running => {
-            inbox.accept(player, number, command);
+        (Talk::PlayerCommand(command), Some(player)) if is_running => {
+            inbox.accept(player, command);
         }
         (Talk::Loaded, Some(player)) if is_running => lifecycle.note_loaded(player),
         (Talk::MayWeGoBack, Some(_)) if is_running => lifecycle.guest_wants_back = true,
@@ -316,7 +315,8 @@ fn welcome(
             session.running = None;
             session.phase = OnlinePhase::Lobby;
             session.say("");
-            next_state.set(AppScreen::OnlineLobby);
+            // Whoever left the page would leave the room as well.
+            next_state.set_if_neq(AppScreen::OnlineLobby);
         }
     }
 }
@@ -446,6 +446,22 @@ mod tests {
             lobby: lobby(),
             running,
         }
+    }
+
+    #[test]
+    fn a_guest_who_is_let_in_stays_in() {
+        let mut app = build_game_app(GameAppMode::Headless);
+        let mut next = app.world_mut().resource_mut::<NextState<AppScreen>>();
+        next.set(AppScreen::OnlineLobby);
+        app.update();
+        let mut guest = Guest::default();
+        guest.session.is_new_host(peer(1));
+        guest.hears(peer(1), welcome_to(None));
+        app.insert_resource(guest.session);
+        app.insert_resource(guest.next);
+        app.update();
+        let session = app.world().resource::<OnlineSession>();
+        assert_eq!(session.phase, OnlinePhase::Lobby);
     }
 
     #[test]

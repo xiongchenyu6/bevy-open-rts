@@ -338,7 +338,6 @@ impl Sheet {
     fn draw_keys(&self, page: &mut ChildSpawnerCommands) {
         let paper = &self.paper;
         let columns = Node {
-            flex_grow: 1.0,
             align_items: AlignItems::Stretch,
             min_height: px(0),
             ..row(paper.gap)
@@ -388,28 +387,27 @@ impl Sheet {
             Setting::Voices,
         ];
         let mut picture = vec![Setting::DynamicResolution, Setting::ClearColors];
-        let mut handling = vec![
+        let mut game = vec![
+            Setting::Chinese,
+            Setting::FirstSteps,
+            Setting::InterfaceSize,
             Setting::ViewSpeed,
             Setting::ViewTilt,
-            Setting::InterfaceSize,
             Setting::Shake,
-            Setting::FirstSteps,
-            Setting::Chinese,
         ];
         let left = if paper.is_phone {
             let both = sound.into_iter().chain(picture).collect::<Vec<_>>();
             vec![(t("声音与画面", "Sound and graphics"), both)]
         } else {
             picture.push(Setting::Fullscreen);
-            handling.push(Setting::EdgeMoves);
+            game.push(Setting::EdgeMoves);
             vec![
                 (t("声音", "Sound"), sound),
                 (t("画面", "Graphics"), picture),
             ]
         };
-        let right = vec![(t("镜头与操作", "Camera and controls"), handling)];
+        let right = vec![(t("游戏", "Game"), game)];
         let side_by_side = Node {
-            flex_grow: 1.0,
             align_items: AlignItems::Stretch,
             min_height: px(0),
             ..row(paper.gap)

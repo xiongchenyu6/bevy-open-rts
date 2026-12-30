@@ -2,7 +2,7 @@
 //! and keyboard, and a few things that a player cannot do.
 
 use bevy::{
-    camera::RenderTarget,
+    camera::{RenderTarget, ScalingMode},
     diagnostic::DiagnosticsStore,
     ecs::system::RunSystemOnce,
     input::{
@@ -12,6 +12,7 @@ use bevy::{
         touch::{TouchInput, TouchPhase},
     },
     render::{diagnostic::RenderDiagnosticsPlugin, render_resource::TextureFormat},
+    transform::TransformSystems,
     ui::UiSystems,
     window::{WindowEvent, WindowRef, WindowResolution},
 };
@@ -63,6 +64,7 @@ pub fn build_shot_app(width: u32, height: u32, frame: std::time::Duration) -> Ap
         .add_systems(
             PreUpdate,
             (
+                apply_preferences,
                 look_at_window.before(UiSystems::Focus),
                 look_at_canvas.after(UiSystems::Focus),
             ),
@@ -124,6 +126,12 @@ pub fn shot_start_match(app: &mut App, map: &str) -> Result<(), String> {
         .resource_mut::<NextState<AppScreen>>()
         .set(AppScreen::InMatch);
     Ok(())
+}
+
+pub fn shot_leave(app: &mut App) {
+    app.world_mut()
+        .resource_mut::<NextState<AppScreen>>()
+        .set(AppScreen::MainMenu);
 }
 
 /// Starts a match of two computer players that is seen from above, without fog.
@@ -443,6 +451,41 @@ pub fn shot_look(app: &mut App, x: f32, z: f32, distance: f32) {
             distance,
             ..default()
         });
+}
+
+/// Hangs the camera over the middle of the map, so that a square picture shows the whole of it, and
+/// takes away what the players have there.
+pub fn shot_look_from_above(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        (hang_above, clear_the_land).before(TransformSystems::Propagate),
+    );
+}
+
+fn hang_above(
+    bounds: Res<MapBounds>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<MainCamera>>,
+) {
+    let side = 2.0 * bounds.half_width.max(bounds.half_depth);
+    for (mut place, mut lens) in &mut cameras {
+        *place = Transform::from_xyz(0.0, 60.0, 0.0).looking_at(Vec3::ZERO, Vec3::NEG_Z);
+        *lens = Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::Fixed {
+                width: side,
+                height: side,
+            },
+            far: 100.0,
+            ..OrthographicProjection::default_3d()
+        });
+    }
+}
+
+fn clear_the_land(mut things: Query<(&Team, &mut Visibility)>) {
+    for (team, mut visibility) in &mut things {
+        if matches!(team, Team::Player(_)) {
+            *visibility = Visibility::Hidden;
+        }
+    }
 }
 
 /// The good place nearest to a point for the building that is in the hand.

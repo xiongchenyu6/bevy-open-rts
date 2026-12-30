@@ -10,7 +10,7 @@ pub(super) struct NameBox;
 
 /// Where the name stands.
 #[derive(Component)]
-pub(super) struct NamePlate;
+pub(super) struct NameLine;
 
 fn letter_size(paper: &Paper) -> f32 {
     (paper.button * 0.50).round()
@@ -43,10 +43,11 @@ pub(super) fn show(
         top: px(paper.margin),
         right: px(paper.margin),
         height: px(paper.button),
-        ..row(paper.gap)
+        padding: UiRect::left(px(paper.button * 0.30)),
+        ..row(0.0)
     };
     let field = Node {
-        width: px(if paper.is_phone { 176.0 } else { 236.0 }),
+        width: px(if paper.is_phone { 170.0 } else { 226.0 }),
         height: percent(100),
         ..default()
     };
@@ -56,12 +57,13 @@ pub(super) fn show(
         "The other players see it in the room.",
     ));
     commands.entity(page).with_children(|page| {
-        page.spawn((NameBox, Shown(paper), place))
+        let plate = Plate::new(PlateKind::Cell);
+        let control = Control::new(Act::Nothing).hint(hint);
+        page.spawn((NameBox, Shown(paper), place, plate, control))
             .with_children(|line| {
                 line.spawn(words(title, Letters::Plain(paper.text), ink::MUTED));
-                let control = Control::new(Act::Nothing).hint(hint);
-                line.spawn((NamePlate, field, Plate::new(PlateKind::Well), control))
-                    .with_children(|plate| write_line(plate, &paper, &session));
+                line.spawn((NameLine, field))
+                    .with_children(|line| write_line(line, &paper, &session));
             });
     });
 }
@@ -90,12 +92,12 @@ mod in_game {
     pub(in crate::ui::menu) struct CallSign;
 
     pub(super) fn write_line(
-        plate: &mut ChildSpawnerCommands,
+        line: &mut ChildSpawnerCommands,
         paper: &Paper,
         session: &OnlineSession,
     ) {
         let size = letter_size(paper);
-        // The letters stand in the middle of the plate, and all of it can be clicked.
+        // The letters stand in the middle of the line, and all of it can be clicked.
         let padding = UiRect::axes(
             px(paper.button * 0.30),
             px(((paper.button - size * 1.2) * 0.5).floor()),
@@ -107,13 +109,13 @@ mod in_game {
             padding,
             ..default()
         };
-        plate.spawn((
+        line.spawn((
             CallSign,
             Visibility::Hidden,
             whole.clone(),
-            words(session.call_sign(), Letters::Strong(size), ink::FAINT),
+            words(session.call_sign(), Letters::Strong(size), ink::TEXT),
         ));
-        plate.spawn((
+        line.spawn((
             Typed(size),
             EditableText::new(&session.typed_name),
             TextColor(ink::TEXT),
@@ -140,8 +142,8 @@ mod in_game {
         mut session: ResMut<OnlineSession>,
         mut focus: ResMut<InputFocus>,
         mut lines: Query<(Entity, &mut EditableText, &ComputedNode, &UiGlobalTransform)>,
-        mut call_signs: Query<&mut Visibility, With<CallSign>>,
-        mut plates: Query<&mut Plate, With<NamePlate>>,
+        mut call_signs: Query<(&mut Visibility, &mut TextColor), With<CallSign>>,
+        mut boxes: Query<&mut Plate, With<NameBox>>,
     ) {
         let Ok((line, mut text, node, place)) = lines.single_mut() else {
             return;
@@ -155,15 +157,17 @@ mod in_game {
             }
             session.typed_name = name;
         }
-        for mut call_sign in &mut call_signs {
+        let is_typing = focus.get() == Some(line);
+        for (mut call_sign, mut colour) in &mut call_signs {
             call_sign.set_if_neq(if typed.is_empty() && !text.is_composing() {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
             });
+            // It gives way to what is typed.
+            colour.set_if_neq(TextColor(if is_typing { ink::FAINT } else { ink::TEXT }));
         }
-        let is_typing = focus.get() == Some(line);
-        for mut plate in &mut plates {
+        for mut plate in &mut boxes {
             if plate.is_lit != is_typing {
                 plate.is_lit = is_typing;
             }
@@ -190,10 +194,10 @@ mod on_page {
         windows: Query<&Window, With<PrimaryWindow>>,
         screen: Res<Screen>,
         mut session: ResMut<OnlineSession>,
-        plates: Query<(&ComputedNode, &UiGlobalTransform), With<NamePlate>>,
+        lines: Query<(&ComputedNode, &UiGlobalTransform), With<NameLine>>,
         mut lent: Local<Option<String>>,
     ) {
-        let place = plates.single().ok().zip(windows.single().ok());
+        let place = lines.single().ok().zip(windows.single().ok());
         let field = place.map(|((node, place), window)| {
             // In the pixels of the page.
             let pixel = window.scale_factor();

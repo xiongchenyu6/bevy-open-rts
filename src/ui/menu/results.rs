@@ -149,7 +149,7 @@ impl Results {
                         let clock = clock_text(self.clock as f32);
                         line.spawn(words(clock, Letters::Strong(paper.text * 1.2), ink::TEXT));
                     });
-                self.draw_table(section, width - if paper.is_phone { 16.0 } else { 32.0 });
+                self.draw_table(section, width - paper.pad().x * 2.0);
                 section
                     .spawn(row(paper.gap))
                     .with_children(|line| self.draw_buttons(line));

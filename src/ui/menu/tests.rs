@@ -26,6 +26,8 @@ enum Scene {
     Credits,
     Battle,
     BattleMenu,
+    /// That of a match with other people, which nobody can stop.
+    OnlineMenu,
     BattleSettings,
     BattleKeys,
     Results,
@@ -52,8 +54,9 @@ impl Scene {
         Self::Credits,
     ];
     /// What can lie over a battle.
-    const OVER_BATTLE: [Self; 5] = [
+    const OVER_BATTLE: [Self; 6] = [
         Self::BattleMenu,
+        Self::OnlineMenu,
         Self::BattleSettings,
         Self::BattleKeys,
         Self::Results,
@@ -120,7 +123,13 @@ impl Scene {
                 stage.frames(3);
             }
             Self::Battle => stage.begin_battle(),
+            Self::OnlineMenu => {
+                Self::BattleMenu.open(stage);
+                stage.world().resource_mut::<OnlineSession>().phase = OnlinePhase::InMatch;
+                stage.frames(3);
+            }
             Self::BattleMenu | Self::BattleSettings | Self::BattleKeys => {
+                stage.world().resource_mut::<OnlineSession>().phase = OnlinePhase::Home;
                 stage.begin_battle();
                 stage.world().resource_mut::<MatchMenuState>().visible = true;
                 let mut memory = stage.world().resource_mut::<MenuMemory>();
@@ -343,7 +352,8 @@ fn every_explanation_stands_right_at_its_control() {
                 continue;
             };
             // The menu of a battle lies over the display and explains only itself.
-            if scene == Scene::BattleMenu && !matches!(control.what.act, Act::Menu(_)) {
+            let is_menu = matches!(scene, Scene::BattleMenu | Scene::OnlineMenu);
+            if is_menu && !matches!(control.what.act, Act::Menu(_)) {
                 continue;
             }
             let at = control.frame.center();
@@ -475,6 +485,7 @@ fn the_browser_tests_press_where_the_buttons_are() {
             Scene::RoomList,
             MenuAct::Online(OnlineRequest::JoinRoom(first_room)),
         ),
+        ("Copy link", Scene::OwnRoom, MenuAct::CopyLink),
         (
             "Join",
             Scene::NoRooms,
@@ -490,6 +501,7 @@ fn the_browser_tests_press_where_the_buttons_are() {
             Scene::OtherRoom,
             MenuAct::Online(OnlineRequest::LeaveRoom),
         ),
+        ("Surrender", Scene::OnlineMenu, MenuAct::Surrender),
         (
             "Back to the room",
             Scene::OnlineResults,

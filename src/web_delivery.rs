@@ -175,12 +175,41 @@ pub(crate) fn lend_name_field(place: Option<&str>) {
     call("rtsNameField", &place.unwrap_or("null").into());
 }
 
+/// Something that the page keeps for the game.
+fn noted(name: &str) -> Option<JsValue> {
+    js_sys::Reflect::get(web_sys::window()?.as_ref(), &name.into()).ok()
+}
+
 /// What stands in that field since somebody has typed there.
 pub(crate) fn typed_name() -> Option<String> {
-    let window = web_sys::window()?;
-    js_sys::Reflect::get(window.as_ref(), &"rtsTypedName".into())
-        .ok()?
-        .as_string()
+    noted("rtsTypedName")?.as_string()
+}
+
+/// The room to which the address of the page leads, and whether the player was in it already and
+/// only had to load the page anew.
+pub(crate) fn room_in_address() -> Option<(String, bool)> {
+    let search = web_sys::window()?.location().search().ok()?;
+    let search = web_sys::UrlSearchParams::new_with_str(&search).ok()?;
+    let is_back = noted("rtsIsBack").is_some_and(|is_back| is_back.is_truthy());
+    Some((search.get("room")?, is_back))
+}
+
+/// Copies the address of the page, which leads to the room of its player.
+pub(crate) fn copy_link() {
+    call("rtsCopyLink", &0.into());
+}
+
+/// What this tab of the browser keeps under a name until it is closed: `new`, if there is nothing.
+pub(crate) fn kept_in_tab(name: &str, new: String) -> String {
+    let store = web_sys::window().and_then(|window| window.session_storage().ok()?);
+    let Some(store) = store else {
+        return new;
+    };
+    if let Ok(Some(kept)) = store.get_item(name) {
+        return kept;
+    }
+    let _ = store.set_item(name, &new);
+    new
 }
 
 fn mark_canvas(name: &str, value: &str) {

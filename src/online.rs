@@ -57,6 +57,15 @@ fn service_url() -> String {
         .unwrap_or_else(|| DEFAULT_SERVICE_URL.to_string())
 }
 
+/// A tab of a browser keeps its key, so that its player can come back when the page had to be
+/// loaded anew.
+fn session_key() -> String {
+    let key = Uuid::new_v4().simple().to_string();
+    #[cfg(target_arch = "wasm32")]
+    let key = crate::web_delivery::kept_in_tab("open-rts-player", key);
+    key
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum OnlinePhase {
     /// Not in a room.
@@ -101,6 +110,8 @@ pub(crate) struct OnlineSession {
     since_hello: f32,
     running: Option<OnlineMatch>,
     host_room: Option<HostRoom>,
+    /// How long the host has shown nothing of the match.
+    silence: f32,
 }
 
 impl Default for OnlineSession {
@@ -116,11 +127,12 @@ impl Default for OnlineSession {
             player: None,
             room: None,
             closed_room: None,
-            session_key: Uuid::new_v4().simple().to_string(),
+            session_key: session_key(),
             host_peer: None,
             since_hello: 0.0,
             running: None,
             host_room: None,
+            silence: 0.0,
         }
     }
 }
@@ -273,8 +285,9 @@ fn reset_for_match(
     mut inbox: ResMut<orders::CommandInbox>,
     mut lifecycle: ResMut<OnlineLifecycle>,
     mut flow: ResMut<MatchFlow>,
-    session: Res<OnlineSession>,
+    mut session: ResMut<OnlineSession>,
 ) {
+    session.silence = 0.0;
     *replica = default();
     *broadcast = default();
     *outbox = default();

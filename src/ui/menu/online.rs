@@ -8,6 +8,14 @@ use super::*;
 pub(super) const CODE_LENGTH: usize = 8;
 const CODE_SIGNS: &str = "0123456789ABCDEF";
 
+/// Only a page in a browser has an address that one can pass on.
+const HAS_LINK: bool = cfg!(any(target_arch = "wasm32", test));
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn is_code(text: &str) -> bool {
+    text.len() == CODE_LENGTH && text.chars().all(|sign| CODE_SIGNS.contains(sign))
+}
+
 /// The page before one is in a room.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Search {
@@ -40,6 +48,7 @@ pub(super) fn show(
             own_seat: lobby.seat_of(player).unwrap_or(usize::MAX),
             is_host: session.is_host,
             room: session.room_code().map(str::to_string),
+            has_copied_link: memory.has_copied_link,
             status: session.status.clone(),
         };
         commands.entity(body).remove::<Shown<Search>>();
@@ -84,6 +93,19 @@ fn draw_room(parent: &mut ChildSpawnerCommands, table: &setup::Table) {
             (String::new(), ink::TEXT)
         };
         bar.spawn(words(text, Letters::Plain(paper.text), colour));
+        if HAS_LINK {
+            let (glyph, text) = if table.has_copied_link {
+                (Glyph::Check, t("已复制", "Copied"))
+            } else {
+                (Glyph::Online, t("复制链接", "Copy link"))
+            };
+            Bar::new(MenuAct::CopyLink, glyph, text)
+                .hint(Hint::new(t("复制链接", "Copy link")).text(t(
+                    "朋友打开链接就能找到这个房间。",
+                    "It brings a friend right to this room.",
+                )))
+                .draw(bar, auto(), paper.button);
+        }
         if table.is_host {
             Bar::new(
                 MenuAct::Online(OnlineRequest::StartMatch),
@@ -149,6 +171,7 @@ impl Search {
                     let node = Node {
                         width: px(width),
                         flex_shrink: 0.0,
+                        align_self: AlignSelf::FlexStart,
                         ..default()
                     };
                     section(sides, paper, t("房间码", "Room code"), node, |side| {
@@ -192,7 +215,7 @@ impl Search {
                     "Create a room and wait for somebody, or send its code to a friend. New rooms \
                      appear here by themselves.",
                 );
-                self.draw_state(space, Glyph::Host, head, text);
+                self.draw_state(space, Glyph::Online, head, text);
             }
             Rooms::Listed(rooms) => self.draw_list(space, rooms),
         });
@@ -284,9 +307,8 @@ impl Search {
                     field.spawn(words(text, Letters::Title(paper.button * 0.72), colour));
                 }
             });
-        let pad = if paper.is_phone { 16.0 } else { 32.0 };
         let gap = 5.0;
-        let wide = (width - pad - gap * 5.0 - 1.0) / 6.0;
+        let wide = (width - paper.pad().x * 2.0 - gap * 5.0 - 1.0) / 6.0;
         let tall = if paper.is_phone { 32.0 } else { 44.0 };
         let keys = Node {
             flex_wrap: FlexWrap::Wrap,
@@ -321,10 +343,6 @@ impl Search {
                 key(keys, MenuAct::Code(sign), Some(sign));
             }
             key(keys, MenuAct::Uncode, None);
-        });
-        side.spawn(Node {
-            flex_grow: 1.0,
-            ..default()
         });
         let join = MenuAct::Online(OnlineRequest::JoinRoom(self.code.clone()));
         Bar::new(join, Glyph::Play, t("加入", "Join"))

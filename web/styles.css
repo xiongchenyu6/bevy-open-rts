@@ -18,7 +18,8 @@ html, body {
 #bevy-canvas { display: block; width: 100% !important; height: 100% !important; outline: none; touch-action: none; user-select: none; }
 #player-name { position: absolute; margin: 0; padding: 0 .6em; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--text); font: 600 1em Barlow, system-ui, sans-serif; outline: none; }
 #player-name:focus { border-color: var(--gold); }
-#player-name::placeholder { color: #7d8a93; }
+#player-name::placeholder { color: var(--text); opacity: 1; }
+#player-name:focus::placeholder { color: #7d8a93; }
 
 button {
   min-height: 44px; padding: 6px 20px; border: 1px solid var(--edge); border-radius: 3px;
@@ -35,7 +36,7 @@ p { margin: 0; }
   position: fixed; inset: 0; z-index: 30; overflow: auto; overscroll-behavior: contain;
   display: grid; align-items: safe center; padding: 24px var(--side) 64px;
   background:
-    linear-gradient(90deg, rgb(3 5 7 / .9), rgb(3 5 7 / .68) 28%, transparent 62%),
+    linear-gradient(90deg, rgb(3 5 7 / .9), rgb(3 5 7 / .76) 34%, transparent 66%),
     #05080b url(./assets/ui/title.jpg) center / cover;
   transition: opacity .45s;
 }
@@ -52,7 +53,8 @@ h1 { margin: 0; font-size: clamp(60px, 10vw, 118px); font-weight: 600; line-heig
 .bar { width: min(372px, 100%); height: 4px; background: rgb(255 255 255 / .12); visibility: hidden; }
 .busy .bar { visibility: visible; }
 #progress-fill { width: 0; height: 100%; background: var(--gold); }
-#status { min-height: 26px; margin-top: 6px; }
+#status, #hint, #cache-card, #install-summary { text-shadow: 0 1px 3px rgb(0 0 0 / .9); }
+#status { max-width: 400px; min-height: 26px; margin-top: 6px; }
 .failed #status { color: var(--bad); }
 #hint { position: absolute; left: var(--side); right: var(--side); bottom: 22px; color: var(--muted); }
 #language-switch { position: absolute; top: max(20px, env(safe-area-inset-top)); right: max(20px, env(safe-area-inset-right)); display: flex; gap: 6px; }
@@ -86,14 +88,20 @@ dialog progress { width: 100%; }
 #rotate strong { font-size: 34px; }
 
 @media (max-height: 540px) and (orientation: landscape) {
-  #loading { --side: max(26px, env(safe-area-inset-left)); padding: 10px var(--side) 34px; }
+  #loading {
+    --side: max(26px, env(safe-area-inset-left)); padding: 10px var(--side) 34px;
+    background:
+      linear-gradient(0deg, rgb(3 5 7 / .8), transparent 24%),
+      linear-gradient(90deg, rgb(3 5 7 / .9), rgb(3 5 7 / .76) 52%, transparent 84%),
+      #05080b url(./assets/ui/title.jpg) center / cover;
+  }
   .panel { width: min(520px, 100%); }
   h1 { font-size: 52px; }
   .stripes { margin: 6px 0 8px; }
   .stripes i { width: 47px; height: 3px; }
   #subtitle { font-size: 18px; }
   #start { min-height: 46px; margin: 10px 0 8px; font-size: 20px; }
-  #status { min-height: 22px; margin-top: 2px; font-size: 16px; }
+  #status { max-width: none; min-height: 22px; margin-top: 2px; font-size: 16px; }
   #hint { bottom: 9px; font-size: 15px; }
   #language-switch { top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); }
   #cache-card, #install-card { margin-top: 4px; font-size: 15px; }

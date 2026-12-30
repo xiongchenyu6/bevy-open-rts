@@ -38,6 +38,8 @@ pub(crate) enum MenuAct {
     /// One sign of the code of a room, or its last one away.
     Code(char),
     Uncode,
+    /// Of the room, for the player to pass on.
+    CopyLink,
     Set(Setting, f32),
     /// The options show the list of keys, or the settings.
     Keys(bool),
@@ -68,6 +70,7 @@ pub(crate) struct MenuMemory {
     mission: usize,
     /// The code of a room, as far as it is typed.
     code: String,
+    has_copied_link: bool,
     /// The options are open over a battle.
     shows_options: bool,
     /// They show the list of keys.
@@ -81,6 +84,7 @@ impl Default for MenuMemory {
             lobby: Lobby::skirmish(),
             mission: 0,
             code: String::new(),
+            has_copied_link: false,
             shows_options: false,
             shows_keys: false,
             has_save: false,
@@ -140,6 +144,15 @@ impl Paper {
                 gap: 12.0,
                 language,
             }
+        }
+    }
+
+    /// The space between the edge of a box and what is in it.
+    fn pad(&self) -> Vec2 {
+        if self.is_phone {
+            vec2(12.0, 8.0)
+        } else {
+            Vec2::splat(16.0)
         }
     }
 
@@ -424,11 +437,11 @@ fn section(
     node: Node,
     content: impl FnOnce(&mut ChildSpawnerCommands),
 ) {
-    let pad = if paper.is_phone { 8.0 } else { 16.0 };
+    let pad = paper.pad();
     let node = Node {
-        padding: UiRect::all(px(pad)),
+        padding: UiRect::axes(px(pad.x), px(pad.y)),
         flex_direction: FlexDirection::Column,
-        row_gap: px(pad * 0.7),
+        row_gap: px(pad.y * 0.7),
         ..node
     };
     parent
@@ -503,7 +516,13 @@ fn serve_menu(
                 }
             }
             MenuAct::Online(request) => {
+                memory.has_copied_link = false;
                 asked.write(request);
+            }
+            MenuAct::CopyLink => {
+                #[cfg(target_arch = "wasm32")]
+                web_delivery::copy_link();
+                memory.has_copied_link = true;
             }
             MenuAct::Code(sign) if memory.code.len() < online::CODE_LENGTH => {
                 memory.code.push(sign)
@@ -598,6 +617,24 @@ fn begin_anew(mut memory: ResMut<MenuMemory>) {
     memory.has_save = has_quicksave();
 }
 
+/// Goes to the door of the room to which the address of the page leads, and in if the player was
+/// there already.
+#[cfg(target_arch = "wasm32")]
+fn follow_link(
+    mut memory: ResMut<MenuMemory>,
+    mut next: ResMut<NextState<AppScreen>>,
+    mut asked: MessageWriter<OnlineRequest>,
+) {
+    let room = web_delivery::room_in_address().filter(|(code, _)| online::is_code(code));
+    if let Some((code, is_back)) = room {
+        if is_back {
+            asked.write(OnlineRequest::JoinRoom(code.clone()));
+        }
+        memory.code = code;
+        next.set(AppScreen::OnlineLobby);
+    }
+}
+
 /// What lies over the battle.
 #[derive(SystemParam)]
 pub(super) struct PageOver<'w> {
@@ -633,6 +670,8 @@ pub(crate) struct MenuPlugin;
 
 impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(OnExit(AppScreen::AssetLoading), follow_link);
         app.init_resource::<MenuMemory>()
             .add_plugins(curtain::CurtainPlugin)
             .add_systems(OnEnter(AppScreen::MainMenu), begin_anew)

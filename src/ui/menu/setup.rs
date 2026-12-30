@@ -13,6 +13,8 @@ pub(super) struct Table {
     pub(super) is_host: bool,
     /// The code of the room, for an online match.
     pub(super) room: Option<String>,
+    /// The player has copied the link to it.
+    pub(super) has_copied_link: bool,
     /// What is wrong with the connection.
     pub(super) status: String,
 }
@@ -32,6 +34,7 @@ pub(super) fn show(
         own_seat: 0,
         is_host: true,
         room: None,
+        has_copied_link: false,
         status: String::new(),
     };
     redraw(&mut commands, body, shown, table, |parent, table| {
@@ -62,6 +65,16 @@ pub(super) fn show(
     });
 }
 
+/// How the page is divided.
+struct Division {
+    /// Side of the picture of the map.
+    plan: f32,
+    /// Width inside the box of the seats.
+    seats: f32,
+    /// Height that is left there for the factions.
+    factions: f32,
+}
+
 impl Table {
     /// Height of the line of a seat, and the gap to the next one.
     fn line(&self) -> (f32, f32) {
@@ -72,53 +85,65 @@ impl Table {
         }
     }
 
-    /// Whether the factions fit below the seats as cards.
-    fn has_cards(&self) -> bool {
+    fn division(&self) -> Division {
         let paper = &self.paper;
+        let (room, pad) = (paper.body(), paper.pad());
+        // The map keeps its square, so its side follows from the height of the page.
+        let below = if paper.is_phone { 66.0 } else { 160.0 };
+        let plan = (room.y - below).min(room.x * 0.36);
+        let seats = room.x - plan - paper.gap - pad.x * 4.0;
         let (height, gap) = self.line();
-        let lines = self.lobby.seats.len() as f32 * (height + gap);
-        let rules = paper.button * if paper.is_phone { 1.6 } else { 1.0 };
-        let (card, pads) = if paper.is_phone {
-            (104.0, 28.0)
+        let columns = if self.is_narrow() { 2 } else { 1 };
+        let lines = self.lobby.seats.len().div_ceil(columns) as f32 * (height + gap);
+        // The rules take a second line where one is too short for them.
+        let rule = paper.button * 0.76;
+        let rules = if seats < 470.0 {
+            rule * 2.0 + 6.0
         } else {
-            (190.0, 64.0)
+            rule
         };
-        paper.body().y - lines - rules - pads >= card
+        Division {
+            plan,
+            seats,
+            factions: room.y - pad.y * 3.4 - lines - rules,
+        }
+    }
+
+    /// Whether the player here chooses a faction from cards below the seats.
+    fn has_cards(&self) -> bool {
+        !self.paper.is_phone && self.division().factions >= 230.0
     }
 
     pub(super) fn draw(&self, page: &mut ChildSpawnerCommands) {
         let paper = &self.paper;
-        let room = paper.body();
+        let Division {
+            plan,
+            seats,
+            factions,
+        } = self.division();
+        let pads = paper.pad().x * 2.0;
         page.spawn(Node {
-            flex_grow: 1.0,
             align_items: AlignItems::Stretch,
             min_height: px(0),
             ..row(paper.gap)
         })
         .with_children(|sides| {
-            // The map keeps its square, so its side follows from the height of the page.
-            let list = if paper.is_phone { 0.0 } else { 118.0 };
-            let plan =
-                (room.y - list - if paper.is_phone { 66.0 } else { 96.0 }).min(room.x * 0.36);
             let node = Node {
-                width: px(plan + if paper.is_phone { 16.0 } else { 32.0 }),
+                width: px(plan + pads),
                 ..default()
             };
             section(sides, paper, "", node, |side| self.draw_map(side, plan));
             let node = Node {
-                flex_grow: 1.0,
-                min_width: px(0),
+                width: px(seats + pads),
                 ..default()
             };
             section(sides, paper, "", node, |side| {
                 self.draw_seats(side);
                 if self.has_cards() {
-                    self.draw_cards(side);
+                    self.draw_cards(side, seats, factions);
+                } else if factions >= paper.text * 4.4 {
+                    self.draw_faction(side, factions.min(paper.text * 5.0));
                 }
-                side.spawn(Node {
-                    flex_grow: 1.0,
-                    ..default()
-                });
                 self.draw_rules(side);
             });
         });
@@ -172,14 +197,9 @@ impl Table {
         if paper.is_phone {
             return;
         }
-        // One pixel less than there is: a row that fits exactly wraps on scaled screens.
-        let small = ((plan - 3.0 * 6.0 - 1.0) / 4.0).min(52.0);
-        side.spawn(Node {
-            flex_wrap: FlexWrap::Wrap,
-            row_gap: px(6),
-            ..row(6.0)
-        })
-        .with_children(|line| {
+        let count = SKIRMISH_MAPS.len() as f32;
+        let small = ((plan - (count - 1.0) * 6.0) / count).floor().min(52.0);
+        side.spawn(row(6.0)).with_children(|line| {
             for other in SKIRMISH_MAPS.iter() {
                 let node = Node {
                     width: px(small),
@@ -228,18 +248,22 @@ impl Table {
         self.paper.is_phone && self.lobby.seats.len() > 5
     }
 
-    /// The factions for the player here: how each of them fights, and three of its units.
-    fn draw_cards(&self, side: &mut ChildSpawnerCommands) {
-        let paper = &self.paper;
-        let (gap, pad, picture) = if paper.is_phone {
-            (5.0, 6.0, 30.0)
-        } else {
-            (12.0, 14.0, 62.0)
-        };
+    fn own_faction(&self) -> Option<SkirmishFaction> {
+        self.lobby.seats.get(self.own_seat).map(|seat| seat.faction)
+    }
+
+    /// The factions for the player here: what sets each of them apart, and three of its units.
+    fn draw_cards(&self, side: &mut ChildSpawnerCommands, width: f32, height: f32) {
+        let text = self.paper.text;
+        let (gap, pad) = (12.0, 14.0);
+        let (head, fact) = (text * 1.5, text * 1.3);
+        // The pictures take what the words leave: a large one, and two at its side.
+        let inside = (width - gap * 2.0) / 3.0 - pad * 2.0;
+        let tall = height - pad * 2.0 - head - fact * 3.0 - 20.0;
+        let tall = tall.min(inside / 1.5 - 2.0);
         let line = Node {
             width: percent(100),
             align_items: AlignItems::Stretch,
-            margin: UiRect::top(px(gap * 0.5)),
             ..row(gap)
         };
         side.spawn(line).with_children(|line| {
@@ -248,48 +272,84 @@ impl Table {
                     seat: self.own_seat,
                     faction,
                 });
-                let own_seat = self.lobby.seats.get(self.own_seat);
-                let is_chosen = own_seat.is_some_and(|seat| seat.faction == faction);
                 let node = Node {
                     flex_grow: 1.0,
                     flex_basis: px(0),
                     min_width: px(0),
                     padding: UiRect::all(px(pad)),
-                    ..column(pad * 0.6)
+                    ..column(10.0)
                 };
                 let plate = Plate::new(PlateKind::Button)
-                    .lit(is_chosen)
+                    .lit(self.own_faction() == Some(faction))
                     .light(accent(Some(faction)));
                 line.spawn((node, plate, Control::new(act)))
                     .with_children(|card| {
-                        card.spawn(row(pad * 0.6)).with_children(|head| {
-                            let size = paper.text * 1.5;
-                            head.spawn(glyph_of(emblem(faction), size, accent(Some(faction))));
-                            let letters = Letters::Title(paper.text * 1.15);
-                            head.spawn(words(faction.label(), letters, ink::TEXT));
+                        card.spawn(row(8.0)).with_children(|line| {
+                            line.spawn(glyph_of(emblem(faction), head, accent(Some(faction))));
+                            let letters = Letters::Title(text * 1.15);
+                            line.spawn(words(faction.label(), letters, ink::TEXT));
                         });
-                        let letters = Letters::Plain(paper.text * 0.88);
-                        card.spawn(words(character(faction), letters, ink::MUTED));
-                        card.spawn(Node {
-                            flex_grow: 1.0,
-                            ..default()
-                        });
-                        card.spawn(row(pad * 0.4)).with_children(|units| {
-                            for id in faces(faction) {
-                                let Some(look) = registry::appearance(id, Some(faction)) else {
-                                    continue;
+                        card.spawn(column(0.0)).with_children(|facts| {
+                            for (glyph, what) in traits(faction) {
+                                let line = Node {
+                                    height: px(fact),
+                                    ..row(6.0)
                                 };
-                                let node = Node {
-                                    width: px(picture),
-                                    height: px(picture),
-                                    ..default()
-                                };
-                                units.spawn((node, Cameo(look.model)));
+                                facts.spawn(line).with_children(|line| {
+                                    line.spawn(glyph_of(glyph, text, ink::MUTED));
+                                    let letters = Letters::Plain(text * 0.88);
+                                    line.spawn(words(what, letters, ink::TEXT));
+                                });
                             }
+                        });
+                        card.spawn(row(4.0)).with_children(|units| {
+                            let [first, others @ ..] = faces(faction);
+                            draw_unit(units, faction, first, tall);
+                            units.spawn(column(4.0)).with_children(|units| {
+                                for id in others {
+                                    draw_unit(units, faction, id, (tall - 4.0) * 0.5);
+                                }
+                            });
                         });
                     });
             }
         });
+    }
+
+    /// What the faction of the player here is like, where there is no room for the cards.
+    fn draw_faction(&self, side: &mut ChildSpawnerCommands, height: f32) {
+        let Some(faction) = self.own_faction() else {
+            return;
+        };
+        let text = self.paper.text;
+        let pad = 6.0;
+        let strip = Node {
+            width: percent(100),
+            height: px(height),
+            padding: UiRect::axes(px(pad * 2.0), px(pad)),
+            ..row(pad)
+        };
+        side.spawn((strip, Plate::new(PlateKind::Well)))
+            .with_children(|strip| {
+                let colour = accent(Some(faction));
+                strip.spawn(glyph_of(emblem(faction), height * 0.44, colour));
+                let middle = Node {
+                    flex_grow: 1.0,
+                    flex_basis: px(0),
+                    min_width: px(0),
+                    padding: UiRect::horizontal(px(pad)),
+                    ..column(1.0)
+                };
+                strip.spawn(middle).with_children(|middle| {
+                    let letters = Letters::Title(text * 1.1);
+                    middle.spawn(words(faction.label(), letters, ink::TEXT));
+                    let letters = Letters::Plain(text * 0.88);
+                    middle.spawn(words(character(faction), letters, ink::MUTED));
+                });
+                for id in faces(faction) {
+                    draw_unit(strip, faction, id, height - pad * 2.0);
+                }
+            });
     }
 
     fn draw_seat(&self, list: &mut ChildSpawnerCommands, index: usize, height: f32) {
@@ -507,6 +567,7 @@ impl Table {
         side.spawn(Node {
             flex_wrap: FlexWrap::Wrap,
             row_gap: px(6),
+            margin: UiRect::top(auto()),
             ..row(if paper.is_phone { 10.0 } else { 26.0 })
         })
         .with_children(|rules| {
@@ -560,12 +621,68 @@ pub(super) fn character(faction: SkirmishFaction) -> &'static str {
     }
 }
 
+/// What sets a faction apart, with the numbers that hold in a battle.
+fn traits(faction: SkirmishFaction) -> [(Glyph, String); 3] {
+    let whom = Some(faction);
+    let share = |what: &str, share: f32| format!("{what} {:+.0}%", share * 100.0);
+    match faction {
+        SkirmishFaction::Alliance => {
+            let damage = faction_gun(whom).0 - 1.0;
+            let mends = t("建筑自行修复", "Buildings self-repair");
+            [
+                (Glyph::Damage, share(t("伤害", "Damage"), damage)),
+                (Glyph::Reach, t("射程更远", "Longer range").into()),
+                (Glyph::Repair, mends.into()),
+            ]
+        }
+        SkirmishFaction::Demon => {
+            let price = registry::Cost {
+                ore: 1000,
+                crystal: 0,
+            };
+            let cost = faction_unit_cost(whom, price).ore as f32 / price.ore as f32 - 1.0;
+            let speed = faction_production_speed(whom) - 1.0;
+            [
+                (Glyph::Ore, share(t("单位造价", "Unit cost"), cost)),
+                (Glyph::Clock, share(t("训练速度", "Training speed"), speed)),
+                (Glyph::Health, t("单位自行恢复", "Units self-heal").into()),
+            ]
+        }
+        SkirmishFaction::Chaos => {
+            let shield = FactionShield::full(100.0).max / 100.0;
+            let on_all = t("所有单位都有护盾", "Shields on every unit");
+            [
+                (Glyph::ShieldSurge, on_all.into()),
+                (Glyph::Health, share(t("耐久", "Toughness"), shield)),
+                (Glyph::Refresh, t("护盾自动充能", "Shields recharge").into()),
+            ]
+        }
+    }
+}
+
 /// Three units that show what a faction is like.
 fn faces(faction: SkirmishFaction) -> [registry::Id; 3] {
     match faction {
         SkirmishFaction::Alliance => ["Tank", "RailgunTank", "Helicopter"],
         SkirmishFaction::Demon => ["GrenadierTrooper", "HeavySiegeWalker", "BomberVTOL"],
         SkirmishFaction::Chaos => ["TeslaCrawlerMk2", "LanceBeamTank", "RocketGunship"],
+    }
+}
+
+fn draw_unit(
+    parent: &mut ChildSpawnerCommands,
+    faction: SkirmishFaction,
+    id: registry::Id,
+    side: f32,
+) {
+    if let Some(look) = registry::appearance(id, Some(faction)) {
+        let node = Node {
+            width: px(side),
+            height: px(side),
+            flex_shrink: 0.0,
+            ..default()
+        };
+        parent.spawn((node, Cameo(look.model)));
     }
 }
 

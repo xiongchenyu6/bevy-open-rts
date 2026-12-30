@@ -30,11 +30,7 @@ pub(crate) enum Obstacle {
 impl Obstacle {
     pub(crate) fn text(&self) -> String {
         match self {
-            Self::Alone => t(
-                "还缺一名玩家：把房间码告诉朋友。",
-                "A second player is missing: give a friend the room code.",
-            )
-            .into(),
+            Self::Alone => t("还缺一名玩家。", "A second player is missing.").into(),
             Self::NotReady(name) => {
                 format!("{name}{}", t("还没有准备好。", " is not ready yet."))
             }

@@ -3,6 +3,9 @@
 //!   shot maps <dir>                                  plans of all maps
 //!   shot look <map[@weather]> <dir> <WxH> <x,z,distance>...
 //!       the battlefield at these places, no interface, no fog; weather is clear, overcast or storm
+//!   shot above <dir> <side>
+//!       every map from straight above with nothing of the players on it, in the order of the sheet
+//!       `ui/maps.jpg`
 //!   shot models <map[@weather]> <dir> <WxH> <x,z,distance> <id:x,z,turn[:state]>...
 //!       models at these places, state like turret=40,damage=0.5 (names: `shot_place_model`)
 //!   shot battle <map[@weather]> <dir> <WxH> <side> <side> <moment>...
@@ -49,6 +52,7 @@ fn main() -> std::process::ExitCode {
     let outcome = match words.as_slice() {
         ["maps", dir] => maps(Path::new(dir)),
         ["look", map, dir, size, places @ ..] => look(map, Path::new(dir), size, places),
+        ["above", dir, side] => above(Path::new(dir), side),
         ["models", map, dir, size, place, models @ ..] => {
             show_models(map, Path::new(dir), size, place, models)
         }
@@ -95,6 +99,18 @@ fn look(map: &str, dir: &Path, size: &str, places: &[&str]) -> Outcome {
         shot_look(&mut app, x, z, distance);
         run(&mut app, 20);
         save(&mut app, dir.join(format!("{map}_{i}.png")))?;
+    }
+    Ok(())
+}
+
+fn above(dir: &Path, side: &str) -> Outcome {
+    let mut app = open(&format!("{side}x{side}"))?;
+    shot_look_from_above(&mut app);
+    for (i, map) in shot_map_ids().into_iter().enumerate() {
+        enter(&mut app, map)?;
+        save(&mut app, dir.join(format!("{i}_{map}.png")))?;
+        shot_leave(&mut app);
+        wait_for(&mut app, "the main menu", shot_is_ready)?;
     }
     Ok(())
 }
@@ -430,14 +446,20 @@ fn numbers<const N: usize>(text: &str) -> Outcome<[f32; N]> {
 /// A running match without interface and fog.
 fn battlefield(map: &str, size: &str) -> Outcome<App> {
     let mut app = open(size)?;
-    let (map, weather) = map.split_once('@').unwrap_or((map, "clear"));
-    shot_start_match(&mut app, map)?;
-    wait_for(&mut app, "the battle", shot_match_runs)?;
-    shot_reveal(&mut app);
-    run(&mut app, 60);
-    shot_set_weather(&mut app, weather)?;
-    shot_hide_interface(&mut app);
+    enter(&mut app, map)?;
     Ok(app)
+}
+
+fn enter(app: &mut App, map: &str) -> Outcome {
+    let (map, weather) = map.split_once('@').unwrap_or((map, "clear"));
+    shot_start_match(app, map)?;
+    wait_for(app, "the battle", shot_match_runs)?;
+    shot_reveal(app);
+    run(app, 60);
+    shot_set_weather(app, weather)?;
+    shot_hide_interface(app);
+    run(app, 30);
+    Ok(())
 }
 
 /// The game with all start-up assets loaded, on the main menu.

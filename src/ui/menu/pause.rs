@@ -104,9 +104,9 @@ pub(super) fn show(
 fn draw_menu(page: &mut ChildSpawnerCommands, paper: &Paper, is_online: bool, has_save: bool) {
     let columns = if paper.is_phone { 2.0 } else { 1.0 };
     let width = if paper.is_phone { 214.0 } else { 330.0 };
-    let pad = if paper.is_phone { 16.0 } else { 32.0 };
+    let pads = paper.pad().x * 2.0;
     let node = Node {
-        width: px(width * columns + paper.gap * (columns - 1.0) + pad + 1.0),
+        width: px(width * columns + paper.gap * (columns - 1.0) + pads + 1.0),
         ..default()
     };
     let title = if is_online {

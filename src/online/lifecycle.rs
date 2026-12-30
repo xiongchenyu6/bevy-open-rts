@@ -4,8 +4,10 @@ use super::*;
 
 /// A player who is away longer than this is out of the match.
 const PATIENCE_SECONDS: f32 = 30.0;
-/// The host holds the clock until everybody sees the battlefield, but not longer than this.
+/// Nobody waits longer than this for others who are still loading.
 const LOADING_SECONDS: f32 = 30.0;
+/// A guest who has seen nothing new from the host for so long is told why.
+const SILENCE_SECONDS: f32 = 4.0;
 /// A door that nobody opens for so long stays shut.
 const KNOCKING_SECONDS: f32 = 20.0;
 
@@ -156,7 +158,7 @@ pub(super) fn process_lifecycle(
         return;
     }
     if session.is_host {
-        for player in lifecycle.give_up_on(time.delta_secs()) {
+        for player in lifecycle.give_up_on(waited(&time)) {
             let team = session
                 .running
                 .as_ref()
@@ -191,6 +193,16 @@ pub(crate) fn trouble(
     if !session.status.is_empty() {
         return Some((session.status.clone(), String::new()));
     }
+    if !session.is_host && session.silence > SILENCE_SECONDS {
+        // The connection stands, but the machine of the host sleeps or has too much to do.
+        let host = session.lobby.as_ref()?.name_of(HOST_PLAYER)?;
+        let title = format!("{host}{}", t("没有响应", " does not answer"));
+        let text = t(
+            "对方恢复后战斗继续。",
+            "The battle goes on as soon as they do.",
+        );
+        return Some((title, text.into()));
+    }
     let away = lifecycle.away.iter();
     let (player, left) = away.min_by(|a, b| a.1.total_cmp(b.1))?;
     let name = session.lobby.as_ref()?.name_of(*player)?;
@@ -203,10 +215,12 @@ pub(crate) fn trouble(
     Some((title, text))
 }
 
-/// Nobody starts to dig before the others see the battlefield.
+/// Nobody starts to dig before the others see the battlefield, and a guest sees nothing before the
+/// host shows something.
 pub(super) fn wait_for_each_other(
     time: Res<Time<Real>>,
     session: Res<OnlineSession>,
+    replica: Res<world::Replica>,
     mut transport: ResMut<OnlineTransport>,
     mut lifecycle: ResMut<OnlineLifecycle>,
     mut flow: ResMut<MatchFlow>,
@@ -214,7 +228,11 @@ pub(super) fn wait_for_each_other(
     if session.phase != OnlinePhase::InMatch {
         return;
     }
-    let waits = session.is_host && lifecycle.waits(time.delta_secs());
+    let waits = if session.is_host {
+        lifecycle.waits(time.delta_secs())
+    } else {
+        !replica.has_picture() && session.silence < LOADING_SECONDS
+    };
     if flow.is_waiting != waits {
         flow.is_waiting = waits;
     }
@@ -277,7 +295,7 @@ pub(super) fn go_back_to_lobby(
     session.phase = OnlinePhase::Lobby;
     session.say("");
     *lifecycle = default();
-    next_state.set(AppScreen::OnlineLobby);
+    next_state.set_if_neq(AppScreen::OnlineLobby);
 }
 
 #[cfg(test)]
@@ -344,6 +362,45 @@ mod tests {
         assert_eq!(trouble(&session, &lifecycle), None);
         session.say("Reconnecting");
         assert_eq!(trouble(&session, &lifecycle).unwrap().0, "Reconnecting");
+    }
+
+    /// A guest in a match, without a connection.
+    fn guest() -> App {
+        let mut app = build_game_app(GameAppMode::Headless);
+        let mut session = app.world_mut().resource_mut::<OnlineSession>();
+        session.sit_in(Lobby::new("Keen".into()), 2);
+        session.phase = OnlinePhase::InMatch;
+        app
+    }
+
+    #[test]
+    fn a_guest_is_told_when_the_host_shows_nothing_new() {
+        let mut app = guest();
+        let mut session = app.world_mut().resource_mut::<OnlineSession>();
+        let lifecycle = OnlineLifecycle::default();
+        session.silence = SILENCE_SECONDS;
+        assert_eq!(trouble(&session, &lifecycle), None);
+        session.silence += 1.0;
+        let (title, _) = trouble(&session, &lifecycle).unwrap();
+        assert!(title.starts_with("Keen "), "{title}");
+        session.is_host = true;
+        assert_eq!(trouble(&session, &lifecycle), None);
+    }
+
+    #[test]
+    fn a_guest_waits_for_the_first_picture_but_not_for_ever() {
+        let mut app = guest();
+        let world = app.world_mut();
+        let waits = |world: &mut World, silence: f32| {
+            world.resource_mut::<OnlineSession>().silence = silence;
+            world.run_system_cached(wait_for_each_other).unwrap();
+            world.resource::<MatchFlow>().is_waiting
+        };
+        assert!(waits(world, 1.0));
+        assert!(!waits(world, LOADING_SECONDS));
+        assert!(waits(world, 1.0));
+        world.resource_mut::<world::Replica>().show_something();
+        assert!(!waits(world, 1.0));
     }
 
     #[test]

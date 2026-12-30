@@ -72,6 +72,14 @@ Somebody whose connection breaks has 30 seconds to come back; the seat, the base
 host takes the side out of the match. When the host's connection breaks, everybody waits for it in the same way. After
 the match all go back to the room and can start another one.
 
+In a browser a guest also comes back when the page has to be loaded anew: the tab keeps the key of its player, its
+address names the room, and a mark in its history says that the player was in there. The host cannot do that, since the
+match is on that machine alone.
+
+A browser lets a page sleep that nobody looks at. While its player is in a room, the page of this game drives the game
+with a worker's clock then, ten times a second. A phone can stop it all the same; after four seconds without anything
+new from the host the guests are told that it does not answer.
+
 While the page for online matches is open it asks for the public rooms every four seconds. Rooms whose host is not
 connected are left out, and so is the one that the player has just closed: the service lists it for half a minute more.
 
@@ -91,6 +99,7 @@ A service of your own needs:
 `cargo test online` checks what host and guests say to each other: seats, orders, snapshots, lost connections and the
 way back to the room.
 `scripts/browser-smoke/multiplayer.mjs` opens the packed web build in two browsers and goes through the real
-interface: one opens a room, the other finds it in the list, leaves it, comes back with its code, and both play until
-one of them goes away. With `OPEN_BEVY_FORCE_RELAY=1` both may only use the relay, and the script checks with the
-browser's statistics that they did. The workflow for the web build runs it.
+interface: one opens a room, the other finds it in the list, leaves it and comes back with its code. They fight, the
+page of the guest is loaded anew, and the guest gives up. At last it follows the link to the room. With
+`OPEN_BEVY_FORCE_RELAY=1` both may only use the relay, and the script checks with the browser's statistics that they
+did. The workflow for the web build runs it.

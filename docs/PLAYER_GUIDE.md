@@ -52,11 +52,13 @@ map, the players and their armies and teams, how good the computer players are, 
 ## Against other people
 
 Choose **Online**. The rooms where somebody waits appear by themselves. Press one to go in, or type the code that a
-friend has sent you. If nobody waits, create a room: others see it within a few seconds. At the top right you can type
-the name that they see.
+friend has sent you. If nobody waits, create a room: others see it within a few seconds. In the browser **Copy link**
+gives you a link that brings a friend right to it. At the top right of the page you can type the name that the others
+see.
 
-When everybody is ready the host starts. Whoever loses the connection has half a minute to come back. After the match
-**Back to the room** takes all of you to the next one.
+When everybody is ready the host starts. Whoever loses the connection has half a minute to come back. Loading the page
+anew does no harm: it leads back into the match. Only the host has to stay, since the battle is fought on that machine.
+After the match **Back to the room** takes all of you to the next one.
 
 ## With mouse and keyboard
 

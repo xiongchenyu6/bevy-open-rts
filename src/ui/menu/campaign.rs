@@ -79,15 +79,18 @@ pub(super) fn show(
 }
 
 impl Briefing {
+    fn list_width(&self) -> f32 {
+        if self.paper.is_phone { 214.0 } else { 330.0 }
+    }
+
     fn draw_list(&self, sides: &mut ChildSpawnerCommands) {
         let paper = &self.paper;
         let count = self.states.len() as f32;
         let gap = paper.gap * 0.6;
         let height = ((paper.body().y - gap * (count - 1.0)) / count).min(74.0);
-        let width = if paper.is_phone { 214.0 } else { 330.0 };
         sides
             .spawn(Node {
-                width: px(width),
+                width: px(self.list_width()),
                 flex_shrink: 0.0,
                 ..column(gap)
             })
@@ -137,7 +140,7 @@ impl Briefing {
         };
         section(sides, paper, "", node, |side| {
             let room = paper.body();
-            let width = room.x - if paper.is_phone { 240.0 } else { 374.0 };
+            let width = room.x - self.list_width() - paper.gap - paper.pad().x * 2.0;
             // As much of the picture as leaves room for the words.
             let height =
                 (room.y - if paper.is_phone { 164.0 } else { 214.0 }).min(width / ART_SHAPE);

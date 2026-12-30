@@ -206,7 +206,6 @@ pub(super) fn show_credits(
                 |page| {
                     let node = Node {
                         width: percent(100),
-                        flex_grow: 1.0,
                         ..default()
                     };
                     let list = Node {

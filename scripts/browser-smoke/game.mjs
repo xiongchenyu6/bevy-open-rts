@@ -52,8 +52,10 @@ const SCREENS = {
       Ready: [1186, 64],
       "Create room": [142, 640],
       "First room": [420, 170],
-      Join: [1050, 640],
+      "Copy link": [1030, 64],
+      Join: [1050, 389],
       Leave: [64, 64],
+      Surrender: [640, 400],
       "Back to the room": [302, 472],
     },
   },
@@ -87,16 +89,17 @@ export class Game {
     });
   }
 
-  // `service` is the place where rooms are listed, if it is not the public one.
-  static async open(context, kind, service) {
+  // `service` is the place where rooms are listed, if it is not the public one. `link` leads to a room.
+  static async open(context, kind, service, link) {
     const game = new Game(context.pages()[0] ?? await context.newPage(), kind);
-    const url = new URL(gameUrl);
+    const url = new URL(link ?? gameUrl);
     if (service) url.searchParams.set("service", service);
     await game.page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 60_000 });
     await game.page.locator("#start").click();
+    const first = link ? "OnlineLobby" : "MainMenu";
     const marks = await game.until((marks) =>
-      marks.appScreen === "MainMenu" || ["error", "unsupported", "silent"].includes(marks.phase));
-    if (marks.appScreen !== "MainMenu") throw new Error(`No start: ${marks.phase}`);
+      marks.appScreen === first || ["error", "unsupported", "silent"].includes(marks.phase));
+    if (marks.appScreen !== first) throw new Error(`No start: ${marks.phase}`);
     return game;
   }
 
