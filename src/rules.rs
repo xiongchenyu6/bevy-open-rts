@@ -432,7 +432,7 @@ pub(crate) fn blow_up_the_beaten(
     }
     queue.0.retain(|job| match_state.is_in(job.team));
     for (entity, team, id, mut health, doomed) in &mut bodies {
-        if match_state.is_in(*team) {
+        if match_state.is_in(*team) || health.current <= 0.0 {
             continue;
         }
         let Some(mut doomed) = doomed else {

@@ -68,7 +68,7 @@ pub(crate) fn apply_kill_credits(
     mut units: Query<Learner>,
 ) {
     for kill in std::mem::take(&mut kill_credits.0) {
-        if let Some(tally) = match_state.tally_mut(kill.by) {
+        if let Some(tally) = match_state.tally_mut(kill.by).filter(|_| kill.is_counted) {
             tally.units_destroyed += u32::from(!kill.was_building);
             tally.buildings_destroyed += u32::from(kill.was_building);
         }
