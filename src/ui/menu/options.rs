@@ -387,7 +387,7 @@ impl Sheet {
             Setting::Effects,
             Setting::Voices,
         ];
-        let mut picture = vec![Setting::DynamicResolution];
+        let mut picture = vec![Setting::DynamicResolution, Setting::ClearColors];
         let mut handling = vec![
             Setting::ViewSpeed,
             Setting::ViewTilt,
@@ -396,16 +396,15 @@ impl Sheet {
             Setting::FirstSteps,
             Setting::Chinese,
         ];
-        if paper.is_phone {
-            handling.push(Setting::ClearColors);
+        let left = if paper.is_phone {
+            let both = sound.into_iter().chain(picture).collect::<Vec<_>>();
+            vec![(t("声音与画面", "Sound and picture"), both)]
         } else {
-            picture.extend([Setting::ClearColors, Setting::Fullscreen]);
+            picture.push(Setting::Fullscreen);
             handling.push(Setting::EdgeMoves);
-        }
-        let columns = [
-            vec![(t("声音", "Sound"), sound), (t("画面", "Picture"), picture)],
-            vec![(t("镜头与操作", "Camera and controls"), handling)],
-        ];
+            vec![(t("声音", "Sound"), sound), (t("画面", "Picture"), picture)]
+        };
+        let right = vec![(t("镜头与操作", "Camera and controls"), handling)];
         let side_by_side = Node {
             flex_grow: 1.0,
             align_items: AlignItems::Stretch,
@@ -413,7 +412,7 @@ impl Sheet {
             ..row(paper.gap)
         };
         page.spawn(side_by_side).with_children(|page| {
-            for sections in columns {
+            for sections in [left, right] {
                 let column = Node {
                     flex_direction: FlexDirection::Column,
                     row_gap: px(paper.gap),
