@@ -75,6 +75,7 @@
         loading: 'Getting ready', download: 'Loading the game', assets: 'Opening the main menu',
         error: 'Loading failed. Check your connection and try again.',
         unsupported: 'This game draws with WebGPU, which this browser does not offer. Current versions of Chrome, Edge and Safari do.',
+        wechat: 'The game does not run inside WeChat. Tap “…” at the top right and choose “Open in Browser”.',
         mouse: 'Left button selects · Right button gives orders · Wheel zooms',
         touch: 'Tap to select and to give orders · Drag to look around · Hold and drag to select a group · Two fingers zoom',
         rotate: 'Turn your phone', rotateCopy: 'The battlefield needs the long side.',
@@ -85,6 +86,7 @@
         loading: '正在准备', download: '正在加载游戏', assets: '正在打开主菜单',
         error: '加载失败，请检查网络后重试。',
         unsupported: '游戏使用 WebGPU 绘制画面，当前浏览器不支持。请使用新版 Chrome、Edge 或 Safari。',
+        wechat: '在微信里还玩不了：请点右上角的“…”，选“在浏览器打开”。',
         mouse: '左键选择 · 右键下令 · 滚轮缩放',
         touch: '点击选择与下令 · 拖动移动视角 · 长按后拖动框选 · 双指缩放',
         rotate: '请横屏游玩', rotateCopy: '横屏时战场更宽阔。',
@@ -94,7 +96,7 @@
 
     function render() {
       const text = copy[language];
-      const failed = phase === 'error' || phase === 'unsupported';
+      const failed = ['error', 'unsupported', 'wechat'].includes(phase);
       document.documentElement.lang = language;
       loading.dataset.phase = phase;
       loading.classList.toggle('busy', start.disabled);
@@ -128,7 +130,8 @@
     };
     let saved;
     try { saved = localStorage.getItem('open-rts-language'); } catch { /* nothing was saved */ }
-    window.rtsSetLanguage(new URLSearchParams(location.search).get('lang') || saved || 'en');
+    window.rtsSetLanguage(new URLSearchParams(location.search).get('lang') || saved
+      || (/^zh/i.test(navigator.language) ? 'zh-CN' : 'en'));
     for (const button of document.querySelectorAll('[data-language]')) {
       button.onclick = () => window.rtsSetLanguage(button.dataset.language);
     }
@@ -189,7 +192,7 @@
       try {
         if (!await navigator.gpu?.requestAdapter()) {
           start.disabled = false;
-          enter('unsupported');
+          enter(/MicroMessenger/.test(navigator.userAgent) ? 'wechat' : 'unsupported');
           return;
         }
         await prepareGameCache();
