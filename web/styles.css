@@ -78,7 +78,7 @@ dialog progress { width: 100%; }
 #install-note, #downloads-note, #downloads-groups { color: var(--muted); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
 
-#rotate { display: none; position: fixed; inset: 0; z-index: 40; place-content: center; gap: 10px; padding: 28px; text-align: center; background: #05080bf2; pointer-events: none; }
+#rotate { display: none; position: fixed; inset: 0; z-index: 40; place-content: center; gap: 10px; padding: 28px; text-align: center; background: #05080b; touch-action: none; }
 .playing #rotate:not([hidden]) { display: grid; }
 #rotate strong { font-size: 34px; }
 

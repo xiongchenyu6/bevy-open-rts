@@ -25,7 +25,9 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div id="game-surface"><canvas id="bevy-canvas" tabindex="0"></canvas></div>
+  <div id="game-surface">
+    <canvas id="bevy-canvas" tabindex="0"></canvas>
+  </div>
   <main id="loading">
     <nav id="language-switch" aria-label="Language">
       <button data-language="en" aria-pressed="true">English</button>
@@ -80,6 +82,8 @@
         loading: 'Getting ready', download: 'Loading the game', assets: 'Opening the main menu',
         error: 'Loading failed. Check your connection and try again.',
         unsupported: 'This game draws with WebGPU, which this browser does not offer. Current versions of Chrome, Edge and Safari do.',
+        waiting: 'The graphics card does not answer just now. Trying again…',
+        silent: 'The graphics card does not answer. Restart the browser and try again. If that does not help, use another browser or device.',
         wechat: 'The game does not run inside WeChat. Tap “…” at the top right and choose “Open in Browser”.',
         mouse: 'Left button selects · Right button gives orders · Wheel zooms',
         touch: 'Tap to select and to give orders · Drag to look around · Hold and drag to select a group · Two fingers zoom',
@@ -93,6 +97,8 @@
         loading: '正在准备', download: '正在加载游戏', assets: '正在打开主菜单',
         error: '加载失败，请检查网络后重试。',
         unsupported: '游戏使用 WebGPU 绘制画面，当前浏览器不支持。请使用新版 Chrome、Edge 或 Safari。',
+        waiting: '显卡暂时没有响应，正在重试…',
+        silent: '显卡没有响应。请重启浏览器后重试；如果仍然不行，请换一个浏览器或设备。',
         wechat: '在微信里还玩不了：请点右上角的“…”，选“在浏览器打开”。',
         mouse: '左键选择 · 右键下令 · 滚轮缩放',
         touch: '点击选择与下令 · 拖动移动视角 · 长按后拖动框选 · 双指缩放',
@@ -105,7 +111,7 @@
 
     function render() {
       const text = copy[language];
-      const failed = ['error', 'unsupported', 'wechat'].includes(phase);
+      const failed = ['error', 'unsupported', 'silent', 'wechat'].includes(phase);
       document.documentElement.lang = language;
       loading.dataset.phase = phase;
       loading.classList.toggle('busy', start.disabled);
@@ -197,16 +203,31 @@
       } catch { /* the page stays as it is */ }
     }
 
+    // Why the game cannot draw here, if it cannot. For a while after it has taken a picture away a browser gives nobody
+    // the graphics card, so it is asked again and again.
+    async function obstacle() {
+      if (!navigator.gpu) return /MicroMessenger/.test(navigator.userAgent) ? 'wechat' : 'unsupported';
+      const end = performance.now() + 60_000;
+      while (!await navigator.gpu.requestAdapter().catch(() => null)) {
+        if (performance.now() > end) return 'silent';
+        enter('waiting');
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+      return null;
+    }
+
     start.onclick = async () => {
       start.disabled = true;
       enter('loading');
       void fill();
       try {
-        if (!await navigator.gpu?.requestAdapter()) {
+        const problem = await obstacle();
+        if (problem) {
           start.disabled = false;
-          enter(/MicroMessenger/.test(navigator.userAgent) ? 'wechat' : 'unsupported');
+          enter(problem);
           return;
         }
+        enter('loading');
         await prepareGameCache();
         await engine();
         follow();

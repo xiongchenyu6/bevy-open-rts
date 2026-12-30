@@ -90,14 +90,11 @@ export class Game {
     const url = new URL(gameUrl);
     if (service) url.searchParams.set("service", service);
     await game.page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 60_000 });
-    for (let attempt = 1; ; attempt += 1) {
-      await game.page.locator("#start").click();
-      const marks = await game.until((marks) =>
-        marks.appScreen === "MainMenu" || ["error", "unsupported"].includes(marks.phase));
-      if (marks.appScreen === "MainMenu") return game;
-      // Without a graphics card Chrome sometimes finds no adapter at the first question.
-      if (marks.phase === "error" || attempt === 3) throw new Error(`No start: ${marks.phase}`);
-    }
+    await game.page.locator("#start").click();
+    const marks = await game.until((marks) =>
+      marks.appScreen === "MainMenu" || ["error", "unsupported", "silent"].includes(marks.phase));
+    if (marks.appScreen !== "MainMenu") throw new Error(`No start: ${marks.phase}`);
+    return game;
   }
 
   // What the game and the page say about themselves: `appScreen`, `match`, `room`, `phase` …
