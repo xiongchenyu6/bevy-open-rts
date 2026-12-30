@@ -1,6 +1,6 @@
-//! The signs of the interface and the pictures of units and buildings, and where they lie on
+//! The signs of the interface and the pictures of units, buildings and maps, and where they lie on
 //! their sheets. `tools/art/glyphs.py` draws a sign for each name of [`Glyph`] in this order,
-//! `tools/art/cameos.py` a picture for each model.
+//! `tools/art/cameos.py` a picture for each model, and `shot above` one for each map.
 
 use std::sync::LazyLock;
 
@@ -10,6 +10,14 @@ const GLYPH_PX: f32 = 96.0;
 const GLYPHS_IN_A_ROW: usize = 12;
 const CAMEO_PX: f32 = 160.0;
 const CAMEOS_IN_A_ROW: usize = 10;
+const MAP_PX: f32 = 512.0;
+const MAPS_IN_A_ROW: usize = 4;
+
+/// The cell with this number on a sheet.
+fn cell(index: usize, in_a_row: usize, side: f32) -> Rect {
+    let corner = Vec2::new((index % in_a_row) as f32, (index / in_a_row) as f32) * side;
+    Rect::from_corners(corner, corner + side)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -101,12 +109,7 @@ pub(crate) enum Glyph {
 
 impl Glyph {
     pub(super) fn place(self) -> Rect {
-        let index = self as usize;
-        let corner = Vec2::new(
-            (index % GLYPHS_IN_A_ROW) as f32,
-            (index / GLYPHS_IN_A_ROW) as f32,
-        ) * GLYPH_PX;
-        Rect::from_corners(corner, corner + GLYPH_PX)
+        cell(self as usize, GLYPHS_IN_A_ROW, GLYPH_PX)
     }
 }
 
@@ -142,9 +145,40 @@ pub(super) fn cameo_place(model: &str) -> Rect {
         names
     });
     let index = NAMES.binary_search(&model).unwrap_or(0);
-    let corner = Vec2::new(
-        (index % CAMEOS_IN_A_ROW) as f32,
-        (index / CAMEOS_IN_A_ROW) as f32,
-    ) * CAMEO_PX;
-    Rect::from_corners(corner, corner + CAMEO_PX)
+    cell(index, CAMEOS_IN_A_ROW, CAMEO_PX)
+}
+
+/// Where the picture of a map lies on the sheet: they have the order of [`SKIRMISH_MAPS`].
+pub(super) fn map_place(map: Id) -> Rect {
+    let index = SKIRMISH_MAPS.iter().position(|other| other.id == map);
+    cell(index.unwrap_or(0), MAPS_IN_A_ROW, MAP_PX)
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::{
+        asset::RenderAssetUsages,
+        image::{CompressedImageFormats, ImageSampler, ImageType},
+    };
+
+    use super::*;
+
+    #[test]
+    fn every_map_has_its_picture_on_the_sheet() {
+        let bytes = std::fs::read("assets/ui/maps.jpg").unwrap();
+        let sheet = Image::from_buffer(
+            &bytes,
+            ImageType::Extension("jpg"),
+            CompressedImageFormats::NONE,
+            true,
+            ImageSampler::Default,
+            RenderAssetUsages::default(),
+        );
+        let sheet = Rect::from_corners(Vec2::ZERO, sheet.unwrap().size_f32());
+        let rows = SKIRMISH_MAPS.len().div_ceil(MAPS_IN_A_ROW) as f32;
+        assert_eq!(sheet.max, Vec2::new(MAPS_IN_A_ROW as f32, rows) * MAP_PX);
+        for map in SKIRMISH_MAPS.iter() {
+            assert!(sheet.contains(map_place(map.id).max), "{}", map.id);
+        }
+    }
 }

@@ -217,6 +217,9 @@ pub(crate) struct Kill {
     /// The unit that did it. Powers have none.
     pub(crate) unit: Option<Entity>,
     pub(crate) was_building: bool,
+    /// The table at the end counts no buildings that nobody has finished, and nobody who falls
+    /// because the side is beaten.
+    pub(crate) is_counted: bool,
 }
 
 #[derive(Resource, Default)]
@@ -688,6 +691,7 @@ pub(crate) struct Victims<'w, 's> {
     news: MessageWriter<'w, News>,
     kill_credits: ResMut<'w, KillCredits>,
     recently_hit: Query<'w, 's, (), With<RecentDamage>>,
+    uncounted: Query<'w, 's, (), Or<(With<UnderConstruction>, With<Doomed>)>>,
     bodies: Query<
         'w,
         's,
@@ -797,6 +801,7 @@ impl Victims<'_, '_> {
                 by,
                 unit: source,
                 was_building: structure.is_some(),
+                is_counted: !self.uncounted.contains(victim),
             });
         }
         if !was_hit_before {
@@ -921,6 +926,7 @@ pub(crate) fn bury_dead(
         Option<&VisualFaction>,
         &StableId,
         Has<Doomed>,
+        Has<UnderConstruction>,
         Option<&RecentDamage>,
     )>,
 ) {
@@ -939,6 +945,7 @@ pub(crate) fn bury_dead(
         faction,
         thing,
         is_doomed,
+        is_site,
         damage,
     ) in &bodies
     {
@@ -948,7 +955,7 @@ pub(crate) fn bury_dead(
         if !is_doomed {
             if let Some(tally) = match_state.tally_mut(*team) {
                 tally.units_lost += u32::from(unit.is_some());
-                tally.buildings_lost += u32::from(structure.is_some());
+                tally.buildings_lost += u32::from(structure.is_some() && !is_site);
             }
             let killer = damage
                 .and_then(|damage| bodies.get(damage.by?).ok())

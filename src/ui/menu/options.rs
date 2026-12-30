@@ -132,7 +132,7 @@ impl Setting {
     fn hint(self) -> Option<Hint> {
         (self == Self::DynamicResolution).then(|| {
             Hint::new(self.name()).text(t(
-                "电脑较慢时,战场用较少的像素绘制,界面保持清晰。",
+                "电脑较慢时，战场用较少的像素绘制，界面保持清晰。",
                 "When the computer is slow, the battlefield is drawn with fewer pixels. The interface \
                  stays sharp.",
             ))
@@ -160,7 +160,7 @@ fn mouse_and_keys() -> Vec<KeyColumn> {
                 (
                     "[  ]",
                     t(
-                        "旋转镜头,也可按住中键拖动",
+                        "旋转镜头，也可按住中键拖动",
                         "Rotate the camera, or drag with the middle button",
                     ),
                 ),
@@ -184,7 +184,7 @@ fn mouse_and_keys() -> Vec<KeyColumn> {
                 (
                     "1-9",
                     t(
-                        "选择编队,连按两次跳转",
+                        "选择编队，连按两次跳转",
                         "Select the group, twice to jump to it",
                     ),
                 ),
@@ -218,11 +218,11 @@ fn mouse_and_keys() -> Vec<KeyColumn> {
                 (
                     "Q-V",
                     t(
-                        "命令面板的按键与键盘位置一致",
-                        "Command card: each button sits where its key is",
+                        "对应右下角同一位置的按钮",
+                        "The buttons at the lower right sit where these keys are",
                     ),
                 ),
-                ("Esc", t("取消,或打开菜单", "Cancel, or open the menu")),
+                ("Esc", t("取消，或打开菜单", "Cancel, or open the menu")),
             ],
         ),
         (
@@ -235,7 +235,7 @@ fn mouse_and_keys() -> Vec<KeyColumn> {
                 (
                     t("Shift 点击", "Shift click"),
                     t(
-                        "一次训练五个,或连续放置建筑",
+                        "一次训练五个，或连续放置建筑",
                         "Train five at once, or keep placing buildings",
                     ),
                 ),
@@ -284,7 +284,7 @@ fn fingers() -> Vec<KeyColumn> {
                 (t("点按敌人", "Tap an enemy"), t("攻击", "Attack it")),
                 (
                     t("点按小地图", "Tap the minimap"),
-                    t("查看该处,或下达命令", "Look there, or aim an order there"),
+                    t("查看该处，或下达命令", "Look there, or aim an order there"),
                 ),
                 (
                     t("按住按钮", "Hold a button"),
@@ -338,15 +338,14 @@ impl Sheet {
     fn draw_keys(&self, page: &mut ChildSpawnerCommands) {
         let paper = &self.paper;
         let columns = Node {
-            flex_grow: 1.0,
             align_items: AlignItems::Stretch,
             min_height: px(0),
             ..row(paper.gap)
         };
-        let lists = if paper.is_phone {
-            fingers()
-        } else {
+        let lists = if paper.has_keys {
             mouse_and_keys()
+        } else {
+            fingers()
         };
         page.spawn(columns).with_children(|columns| {
             for (title, lines) in lists {
@@ -388,25 +387,27 @@ impl Sheet {
             Setting::Voices,
         ];
         let mut picture = vec![Setting::DynamicResolution, Setting::ClearColors];
-        let mut handling = vec![
+        let mut game = vec![
+            Setting::Chinese,
+            Setting::FirstSteps,
+            Setting::InterfaceSize,
             Setting::ViewSpeed,
             Setting::ViewTilt,
-            Setting::InterfaceSize,
             Setting::Shake,
-            Setting::FirstSteps,
-            Setting::Chinese,
         ];
         let left = if paper.is_phone {
             let both = sound.into_iter().chain(picture).collect::<Vec<_>>();
-            vec![(t("声音与画面", "Sound and picture"), both)]
+            vec![(t("声音与画面", "Sound and graphics"), both)]
         } else {
             picture.push(Setting::Fullscreen);
-            handling.push(Setting::EdgeMoves);
-            vec![(t("声音", "Sound"), sound), (t("画面", "Picture"), picture)]
+            game.push(Setting::EdgeMoves);
+            vec![
+                (t("声音", "Sound"), sound),
+                (t("画面", "Graphics"), picture),
+            ]
         };
-        let right = vec![(t("镜头与操作", "Camera and controls"), handling)];
+        let right = vec![(t("游戏", "Game"), game)];
         let side_by_side = Node {
-            flex_grow: 1.0,
             align_items: AlignItems::Stretch,
             min_height: px(0),
             ..row(paper.gap)

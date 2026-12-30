@@ -216,6 +216,10 @@ pub(super) struct Replica {
 }
 
 impl Replica {
+    pub(super) fn has_picture(&self) -> bool {
+        self.shown.is_some()
+    }
+
     pub(super) fn receive(&mut self, bytes: &[u8]) {
         let Ok(bytes) = decode_snapshot_payload(bytes) else {
             return;
@@ -288,6 +292,13 @@ pub(super) fn show_frame(world: &mut World) {
         None => shown,
     };
     world.resource_mut::<Replica>().shown = shown;
+}
+
+#[cfg(test)]
+impl Replica {
+    pub(super) fn show_something(&mut self) {
+        self.shown = Some((1, default()));
+    }
 }
 
 #[cfg(test)]

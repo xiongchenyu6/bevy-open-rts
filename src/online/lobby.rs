@@ -13,9 +13,34 @@ pub(crate) enum Occupant {
         player: u64,
         name: String,
         ready: bool,
-        connected: bool,
     },
     Ai(AiDifficulty),
+}
+
+/// What has to happen before a match can start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Obstacle {
+    /// Nobody else is there.
+    Alone,
+    /// The player with this name still makes up their mind.
+    NotReady(String),
+    OneSide,
+}
+
+impl Obstacle {
+    pub(crate) fn text(&self) -> String {
+        match self {
+            Self::Alone => t("还缺一名玩家。", "A second player is missing.").into(),
+            Self::NotReady(name) => {
+                format!("{name}{}", t(" 还没有准备好。", " is not ready yet."))
+            }
+            Self::OneSide => t(
+                "所有人都在同一队：请换一个队伍字母。",
+                "Everybody is on one team: change a team letter.",
+            )
+            .into(),
+        }
+    }
 }
 
 impl Occupant {
@@ -91,7 +116,7 @@ pub(crate) enum LobbyCommand {
 }
 
 impl Lobby {
-    pub(super) fn new(host_name: String) -> Self {
+    pub(crate) fn new(host_name: String) -> Self {
         let map = &SKIRMISH_MAPS[0];
         let mut seats = (0..map.players)
             .map(|index| Seat::new(index, Occupant::Closed))
@@ -100,7 +125,6 @@ impl Lobby {
             player: HOST_PLAYER,
             name: host_name,
             ready: true,
-            connected: true,
         };
         seats[1].occupant = Occupant::Open;
         Self {
@@ -119,6 +143,13 @@ impl Lobby {
         self.seats
             .iter()
             .position(|seat| seat.occupant.player() == Some(player))
+    }
+
+    pub(super) fn name_of(&self, player: u64) -> Option<&str> {
+        match &self.seats[self.seat_of(player)?].occupant {
+            Occupant::Human { name, .. } => Some(name),
+            _ => None,
+        }
     }
 
     /// The people who have come to the host's room.
@@ -142,10 +173,21 @@ impl Lobby {
         (self.seats.iter().filter(is_ready).count(), self.humans())
     }
 
-    /// At least two people, all of them connected and ready, and two sides.
-    pub(crate) fn can_start(&self) -> bool {
-        let is_waiting = |seat: &Seat| matches!(seat.occupant, Occupant::Human { ready, connected, .. } if !ready || !connected);
-        self.humans() >= 2 && !self.seats.iter().any(is_waiting) && self.has_two_sides()
+    /// A match needs at least two people, all of them ready, and two sides.
+    pub(crate) fn obstacle(&self) -> Option<Obstacle> {
+        let waiting = self.seats.iter().find_map(|seat| match &seat.occupant {
+            Occupant::Human {
+                name, ready: false, ..
+            } => Some(name.clone()),
+            _ => None,
+        });
+        if self.humans() < 2 {
+            Some(Obstacle::Alone)
+        } else if let Some(name) = waiting {
+            Some(Obstacle::NotReady(name))
+        } else {
+            (!self.has_two_sides()).then_some(Obstacle::OneSide)
+        }
     }
 
     /// Somebody has an enemy.
@@ -400,10 +442,13 @@ impl OnlineMatch {
         settings.is_sound().then_some(settings)
     }
 
-    /// Whether a person leads the team.
+    /// The person who leads the team.
+    pub(super) fn player_of(&self, team: Team) -> Option<u64> {
+        *self.players.get(team.economy_index()?)?
+    }
+
     pub(super) fn is_human(&self, team: Team) -> bool {
-        let index = team.economy_index();
-        index.is_some_and(|index| self.players.get(index).is_some_and(Option::is_some))
+        self.player_of(team).is_some()
     }
 }
 
@@ -420,12 +465,16 @@ impl Rejection {
     pub(super) fn text(self) -> &'static str {
         match self {
             Self::OtherVersion => t(
-                "房主的游戏版本不同",
-                "The host is running a different version of the game",
+                "房主的游戏版本不同，双方都重新打开游戏即可更新。",
+                "The host has another version of the game. Both of you get the newest one by \
+                 opening the game again.",
             ),
-            Self::Full => t("房间已满", "The room is full"),
-            Self::Running => t("对局已经开始", "The match has already started"),
-            Self::GaveUp => t("你已退出这场对局", "You are no longer in this match"),
+            Self::Full => t("房间满了。", "The room is full."),
+            Self::Running => t(
+                "这个房间的对局已经开始。",
+                "The match in this room has already begun.",
+            ),
+            Self::GaveUp => t("你已经退出这场对局。", "You have left this match."),
         }
     }
 }
@@ -434,16 +483,16 @@ impl Rejection {
 pub(super) struct HostRoom {
     next_player: u64,
     peers: HashMap<PeerId, u64>,
-    /// Players by their session key.
+    /// Guests by their session key.
     keys: HashMap<String, u64>,
 }
 
 impl HostRoom {
-    pub(super) fn new(host_key: String) -> Self {
+    pub(super) fn new() -> Self {
         Self {
             next_player: HOST_PLAYER + 1,
             peers: HashMap::new(),
-            keys: HashMap::from([(host_key, HOST_PLAYER)]),
+            keys: HashMap::new(),
         }
     }
 
@@ -459,7 +508,7 @@ impl HostRoom {
         self.peers.keys().copied().collect()
     }
 
-    /// Gives somebody a seat, or back the one they had.
+    /// Gives somebody a seat, or back the one they had in the match.
     pub(super) fn admit(
         &mut self,
         lobby: &mut Lobby,
@@ -472,14 +521,8 @@ impl HostRoom {
             let seat = lobby.seat_of(player).ok_or(Rejection::GaveUp)?;
             self.peers.retain(|_, other| *other != player);
             self.peers.insert(peer, player);
-            if let Occupant::Human {
-                name: known,
-                connected,
-                ..
-            } = &mut lobby.seats[seat].occupant
-            {
+            if let Occupant::Human { name: known, .. } = &mut lobby.seats[seat].occupant {
                 *known = name;
-                *connected = true;
             }
             return Ok(player);
         }
@@ -497,7 +540,6 @@ impl HostRoom {
             player,
             name,
             ready: false,
-            connected: true,
         };
         lobby.settle_color(seat);
         self.keys.insert(key, player);
@@ -505,16 +547,20 @@ impl HostRoom {
         Ok(player)
     }
 
-    /// Notes that a connection is gone. Returns whose it was.
-    pub(super) fn disconnect(&mut self, lobby: &mut Lobby, peer: PeerId) -> Option<u64> {
+    /// Notes that a connection is gone. Returns whose it was. In the room their seat is free at
+    /// once, in a match it waits for them.
+    pub(super) fn disconnect(
+        &mut self,
+        lobby: &mut Lobby,
+        peer: PeerId,
+        is_running: bool,
+    ) -> Option<u64> {
         let player = self.peers.remove(&peer)?;
-        let seat = lobby.seat_of(player)?;
-        if let Occupant::Human {
-            ready, connected, ..
-        } = &mut lobby.seats[seat].occupant
-        {
-            *ready = false;
-            *connected = false;
+        if !is_running {
+            self.keys.retain(|_, other| *other != player);
+            if let Some(seat) = lobby.seat_of(player) {
+                lobby.seats[seat].occupant = Occupant::Open;
+            }
         }
         Some(player)
     }
@@ -549,7 +595,7 @@ mod tests {
     /// A room with the host and one guest.
     fn room() -> (Lobby, HostRoom, u64) {
         let mut lobby = Lobby::new("Host".into());
-        let mut room = HostRoom::new("host".into());
+        let mut room = HostRoom::new();
         let guest = room
             .admit(&mut lobby, peer(2), "key".into(), "Guest".into(), false)
             .unwrap();
@@ -558,10 +604,11 @@ mod tests {
 
     #[test]
     fn a_match_needs_two_ready_people_on_two_sides() {
+        assert_eq!(Lobby::new("Host".into()).obstacle(), Some(Obstacle::Alone));
         let (mut lobby, _, guest) = room();
-        assert!(!lobby.can_start(), "the guest is not ready");
+        assert_eq!(lobby.obstacle(), Some(Obstacle::NotReady("Guest".into())));
         assert!(lobby.apply(guest, LobbyCommand::Ready(true)));
-        assert!(lobby.can_start());
+        assert_eq!(lobby.obstacle(), None);
         assert!(lobby.apply(
             guest,
             LobbyCommand::Alliance {
@@ -569,7 +616,21 @@ mod tests {
                 alliance: 0
             }
         ));
-        assert!(!lobby.can_start(), "all on one side");
+        assert_eq!(lobby.obstacle(), Some(Obstacle::OneSide));
+    }
+
+    #[test]
+    fn a_guest_who_leaves_the_room_makes_room_and_may_come_back() {
+        let (mut lobby, mut host_room, guest) = room();
+        assert!(lobby.apply(guest, LobbyCommand::Ready(true)));
+        host_room.disconnect(&mut lobby, peer(2), false);
+        assert_eq!(lobby.seats[1].occupant, Occupant::Open);
+        assert_eq!(lobby.obstacle(), Some(Obstacle::Alone));
+        let again = host_room.admit(&mut lobby, peer(3), "key".into(), "Guest".into(), false);
+        let again = again.expect("the seat is free");
+        assert_eq!(lobby.seat_of(again), Some(1));
+        assert_eq!(host_room.player_at(peer(3)), Some(again));
+        assert_eq!(host_room.player_at(peer(2)), None);
     }
 
     #[test]
@@ -644,8 +705,9 @@ mod tests {
             "too small"
         );
         for id in 3..9 {
-            host_room.disconnect(&mut lobby, peer(id));
+            host_room.disconnect(&mut lobby, peer(id), true);
         }
+        assert_eq!(lobby.humans(), 8, "their seats wait during a match");
         host_room.tidy(&mut lobby, &HashSet::new());
         lobby.seats.swap(1, 6);
         assert!(lobby.apply(HOST_PLAYER, LobbyCommand::Map("canyon_pass")));
@@ -696,7 +758,7 @@ mod tests {
     #[test]
     fn a_player_who_comes_back_gets_the_same_seat() {
         let (mut lobby, mut host_room, guest) = room();
-        assert_eq!(host_room.disconnect(&mut lobby, peer(2)), Some(guest));
+        assert_eq!(host_room.disconnect(&mut lobby, peer(2), true), Some(guest));
         let again = host_room.admit(&mut lobby, peer(3), "key".into(), "Guest".into(), true);
         assert_eq!(again, Ok(guest));
         assert_eq!(host_room.player_at(peer(3)), Some(guest));

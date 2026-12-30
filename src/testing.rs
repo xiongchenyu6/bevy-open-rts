@@ -1,13 +1,25 @@
-//! Battles for tests: the real rules at a fixed pace, without a window.
+//! Battles for tests: the real rules at a fixed pace, without a window. Most tests run only the
+//! rules; [`Battle::whole_game`] has the interface and the view around them.
 
-use std::time::Duration;
+use std::{
+    sync::{Condvar, Mutex},
+    time::{Duration, Instant},
+};
 
-use bevy::time::TimeUpdateStrategy;
+use bevy::{
+    render::{RenderPlugin, settings::WgpuSettings, sync_world::SyncWorldPlugin},
+    time::TimeUpdateStrategy,
+};
 
 use crate::*;
 
 /// Seconds of one frame.
 pub(crate) const FRAME: f32 = 1.0 / 30.0;
+/// Screens of a desktop and of a phone.
+pub(crate) const DESKTOP: UVec2 = UVec2::new(1280, 720);
+pub(crate) const PHONE: UVec2 = UVec2::new(844, 390);
+/// Whatever takes longer to load hangs.
+const PATIENCE: Duration = Duration::from_secs(180);
 
 pub(crate) const US: Team = Team::Player(0);
 pub(crate) const THEM: Team = Team::Player(1);
@@ -43,6 +55,31 @@ struct Heard(Vec<News>);
 
 pub(crate) struct Battle {
     pub(crate) app: App,
+    /// Seconds of one frame.
+    frame: f32,
+    /// Only the whole game has one.
+    turn: Option<Turn>,
+}
+
+/// So many whole games run at the same time. Each of them reads all files of the game.
+static TURNS: (Mutex<usize>, Condvar) = (Mutex::new(3), Condvar::new());
+
+/// The right to run one of them. A test has to let go of a whole game before it begins the next.
+struct Turn;
+
+impl Turn {
+    fn wait() -> Self {
+        let left = TURNS.0.lock().unwrap();
+        *TURNS.1.wait_while(left, |left| *left == 0).unwrap() -= 1;
+        Self
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *TURNS.0.lock().unwrap() += 1;
+        TURNS.1.notify_one();
+    }
 }
 
 impl Battle {
@@ -62,9 +99,101 @@ impl Battle {
         app.world_mut()
             .resource_mut::<NextState<AppScreen>>()
             .set(AppScreen::InMatch);
-        let mut battle = Self { app };
+        let mut battle = Self {
+            app,
+            frame: FRAME,
+            turn: None,
+        };
         battle.run(0.1);
         battle
+    }
+
+    /// The whole game with interface, view and sound, on its main menu. It draws nothing and so
+    /// needs no graphics card. `frame` is the time that passes with every picture.
+    pub(crate) fn whole_game(frame: f32) -> Self {
+        Self::whole_game_with(DESKTOP, Storage::default(), frame)
+    }
+
+    /// The same on another screen, or for somebody who has played before.
+    pub(crate) fn whole_game_with(screen: UVec2, storage: Storage, frame: f32) -> Self {
+        let turn = Turn::wait();
+        let no_card = WgpuSettings {
+            backends: None,
+            ..default()
+        };
+        let plugins = plugins_without_window(screen.x, screen.y)
+            .disable::<bevy::log::LogPlugin>()
+            .set(RenderPlugin {
+                render_creation: no_card.into(),
+                ..default()
+            });
+        let mut app = App::new();
+        // Without a graphics card Bevy leaves out the plugin that the hooks of its components need.
+        app.add_plugins((plugins, SyncWorldPlugin)).insert_resource(
+            TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(frame)),
+        );
+        add_match(&mut app);
+        add_presentation(&mut app);
+        app.insert_resource(storage);
+        app.world_mut().resource_mut::<Preferences>().master_volume = 0.0;
+        app.finish();
+        app.cleanup();
+        let mut game = Self {
+            app,
+            frame,
+            turn: Some(turn),
+        };
+        game.wait_for("the main menu", shot_is_ready);
+        game
+    }
+
+    /// The whole game at the start of a skirmish.
+    pub(crate) fn whole_skirmish(screen: UVec2, frame: f32) -> Self {
+        let mut game = Self::whole_game_with(screen, Storage::default(), frame);
+        shot_start_match(&mut game.app, "crossfire").unwrap();
+        game.wait_for("the battle", shot_match_runs);
+        game
+    }
+
+    /// Where a piece of the interface is that can be pressed, by its name or the text on it.
+    pub(crate) fn control(&mut self, name: &str) -> Option<Vec2> {
+        shot_find_control(&mut self.app, name)
+    }
+
+    /// Clicks on it.
+    pub(crate) fn click_on(&mut self, name: &str) {
+        let place = self.control(name);
+        self.click_at(place.unwrap_or_else(|| panic!("there is no {name:?}")));
+    }
+
+    pub(crate) fn click_at(&mut self, place: Vec2) {
+        shot_move_pointer(&mut self.app, place);
+        self.app.update();
+        for is_down in [true, false] {
+            shot_press_button(&mut self.app, MouseButton::Left, is_down);
+            self.app.update();
+        }
+        // The interface is drawn anew in the next frame and laid out at its end.
+        self.app.update();
+        self.app.update();
+    }
+
+    /// Whether a text stands somewhere on the screen.
+    pub(crate) fn says(&mut self, text: &str) -> bool {
+        let world = self.app.world_mut();
+        let mut texts = world.query::<(&Text, &InheritedVisibility)>();
+        let mut texts = texts.iter(world);
+        texts.any(|(own, visible)| visible.get() && own.0.contains(text))
+    }
+
+    /// Lets the game load until something is the case.
+    pub(crate) fn wait_for(&mut self, what: &str, is_there: impl Fn(&App) -> bool) {
+        let begin = Instant::now();
+        while !is_there(&self.app) {
+            assert!(begin.elapsed() < PATIENCE, "{what} does not come");
+            self.app.update();
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Flat, empty ground, 96 m wide. Two people lead the teams [`US`] and [`THEM`]. Each has only
@@ -161,7 +290,7 @@ impl Battle {
     }
 
     pub(crate) fn run(&mut self, seconds: f32) {
-        for _ in 0..(seconds / FRAME).round().max(1.0) as usize {
+        for _ in 0..(seconds / self.frame).round().max(1.0) as usize {
             self.app.update();
         }
     }
@@ -172,9 +301,10 @@ impl Battle {
         limit: f32,
         mut is_done: impl FnMut(&mut World) -> bool,
     ) -> Option<f32> {
-        (0..(limit / FRAME) as usize).find_map(|i| {
+        let frame = self.frame;
+        (0..(limit / frame) as usize).find_map(|i| {
             self.app.update();
-            is_done(self.app.world_mut()).then_some((i + 1) as f32 * FRAME)
+            is_done(self.app.world_mut()).then_some((i + 1) as f32 * frame)
         })
     }
 
@@ -279,6 +409,14 @@ impl Battle {
     }
 
     pub(crate) fn press(&mut self, key: KeyCode) {
+        if self.turn.is_some() {
+            // The whole game gets its keys from the window.
+            for is_down in [true, false] {
+                shot_press_key(&mut self.app, key, is_down);
+                self.app.update();
+            }
+            return;
+        }
         self.app
             .world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()

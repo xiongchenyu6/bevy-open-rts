@@ -443,7 +443,7 @@ pub(crate) fn match_settings_for_mission(mission: &MissionDef) -> MatchSetupSett
 pub(crate) fn run_mission_triggers(
     mut commands: Commands,
     active: Res<ActiveMission>,
-    match_state: Res<MatchState>,
+    mut match_state: ResMut<MatchState>,
     grid: Res<NavGrid>,
     factions: Res<PlayerFactions>,
     visible_player: Res<VisiblePlayer>,
@@ -488,6 +488,7 @@ pub(crate) fn run_mission_triggers(
                     visible_player.team,
                     &units.collect::<Vec<_>>(),
                 );
+                match_state.welcome(team, group.len());
                 for unit in to.iter().flat_map(|_| &group) {
                     let goal = battlefield_point(to.unwrap_or(at));
                     issue_unit_order(&mut commands, *unit, UnitQueuedOrder::AttackMove(goal));
@@ -651,6 +652,31 @@ mod tests {
         let far = xz_distance(battle.place(marching[0]), goal);
         battle.run(8.0);
         assert!(xz_distance(battle.place(marching[0]), goal) < far - 10.0);
+    }
+
+    /// Otherwise a side has lost more units than it had in the table at the end.
+    #[test]
+    fn every_unit_of_a_mission_is_counted_when_it_comes() {
+        for (index, mission) in CAMPAIGN_MISSIONS.iter().enumerate() {
+            let mut battle = start(index);
+            for trigger in mission.triggers {
+                set_clock(&mut battle, trigger.at_sec);
+            }
+            battle.run(10.0);
+            let world = battle.app.world_mut();
+            let mut units = world.query_filtered::<&Team, With<Unit>>();
+            for team in [US, THEM] {
+                let there = units.iter(world).filter(|owner| **owner == team).count() as u32;
+                let mut state = world.resource_mut::<MatchState>();
+                let tally = *state.tally_mut(team).unwrap();
+                assert_eq!(
+                    tally.units_made + tally.units_sent,
+                    there + tally.units_lost,
+                    "{}, {team:?}: {tally:?}",
+                    mission.id
+                );
+            }
+        }
     }
 
     #[test]

@@ -40,6 +40,55 @@ pub(super) struct Attack {
     standing: usize,
 }
 
+/// An attack as a saved match keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct AttackNote {
+    units: Vec<StableId>,
+    strength: f32,
+    target: [f32; 3],
+    staging: Option<[f32; 3]>,
+    since: f32,
+    active: f32,
+    progress: f32,
+    standing: usize,
+}
+
+impl Attack {
+    pub(super) fn note(&self, name: impl Fn(Entity) -> Option<StableId>) -> AttackNote {
+        AttackNote {
+            units: self.units.iter().filter_map(|unit| name(*unit)).collect(),
+            strength: self.strength,
+            target: self.target.to_array(),
+            staging: self.staging.map(|place| place.to_array()),
+            since: self.since,
+            active: self.active,
+            progress: self.progress,
+            standing: self.standing,
+        }
+    }
+}
+
+impl AttackNote {
+    pub(super) fn attack(&self, find: impl Fn(StableId) -> Option<Entity>) -> Attack {
+        Attack {
+            units: self.units.iter().filter_map(|unit| find(*unit)).collect(),
+            strength: self.strength,
+            target: self.target.into(),
+            staging: self.staging.map(Vec3::from_array),
+            since: self.since,
+            active: self.active,
+            progress: self.progress,
+            standing: self.standing,
+        }
+    }
+
+    pub(super) fn is_sound(&self) -> bool {
+        let places = self.target.iter().chain(self.staging.iter().flatten());
+        let numbers = [self.strength, self.since, self.active, self.progress];
+        places.chain(&numbers).all(|number| number.is_finite())
+    }
+}
+
 pub(super) fn decide(
     side: &Side,
     mind: &mut Mind,

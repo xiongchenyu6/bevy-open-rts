@@ -213,13 +213,7 @@ fn moment(app: &mut App) -> DuelMoment {
     {
         moment.ore[i] = economy.ore;
     }
-    for (i, waves) in world
-        .resource::<AiDirector>()
-        .waves()
-        .into_iter()
-        .enumerate()
-        .take(2)
-    {
+    for (i, (waves, _)) in world.resource::<AiDirector>().attacks().enumerate().take(2) {
         moment.waves[i] = waves;
     }
     let mut bodies = world.query::<(&Team, Option<&Unit>, Has<Structure>)>();

@@ -98,6 +98,8 @@ pub(crate) const LAST_SCENE_SECONDS: f32 = 5.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Tally {
     pub(crate) units_made: u32,
+    /// Units that nobody has trained: they were there from the start or came to help.
+    pub(crate) units_sent: u32,
     pub(crate) units_lost: u32,
     pub(crate) units_destroyed: u32,
     pub(crate) buildings_made: u32,
@@ -115,6 +117,13 @@ impl MatchState {
             self.tallies.resize(index + 1, Tally::default());
         }
         self.tallies.get_mut(index)
+    }
+
+    /// So many units have joined a team without having been trained.
+    pub(crate) fn welcome(&mut self, team: Team, count: usize) {
+        if let Some(tally) = self.tally_mut(team) {
+            tally.units_sent += count as u32;
+        }
     }
 
     pub(crate) fn is_running(&self) -> bool {
@@ -169,6 +178,17 @@ impl MatchState {
         self.phase = reason;
         self.result_reason = reason_text;
     }
+}
+
+/// The player looks at the battlefield and no page lies over it.
+pub(crate) fn battlefield_is_open(
+    app_screen: Res<State<AppScreen>>,
+    match_menu: Res<MatchMenuState>,
+    match_flow: Res<MatchFlow>,
+) -> bool {
+    *app_screen.get() == AppScreen::InMatch
+        && !match_menu.visible
+        && !match_flow.is_behind_curtain()
 }
 
 pub(crate) fn match_in_progress(
@@ -265,11 +285,9 @@ pub(crate) fn stop_match_flow_on_exit(
 pub(crate) fn reset_match_speed_on_exit(
     mut match_speed: ResMut<MatchSpeed>,
     mut pause: ResMut<TacticalPause>,
-    mut virtual_time: ResMut<Time<Virtual>>,
 ) {
     *match_speed = MatchSpeed::default();
-    pause.0 = false;
-    virtual_time.set_relative_speed(MatchSpeedPreset::Normal.scale());
+    *pause = TacticalPause::Off;
 }
 
 pub(crate) fn advance_match_restart(mut next_state: ResMut<NextState<AppScreen>>) {
@@ -323,11 +341,7 @@ pub(crate) fn evaluate_match_end(
                 .map(|(structure, ..)| structure.id)
         };
         let has_headquarters = own().any(|id| id == "CommandCenter");
-        let goes_on = match settings.victory_condition {
-            VictoryCondition::Annihilation => own().any(is_base_building),
-            VictoryCondition::Headquarters => has_headquarters,
-        };
-        if !goes_on && !keeps_coming(team) {
+        if !settings.victory_condition.keeps_in(own()) && !keeps_coming(team) {
             match_state.go_out(team, Fate::Beaten);
         }
         match_state.exposed[team.index()] = match_state.is_in(team) && !has_headquarters;
@@ -429,7 +443,7 @@ pub(crate) fn blow_up_the_beaten(
     }
     queue.0.retain(|job| match_state.is_in(job.team));
     for (entity, team, id, mut health, doomed) in &mut bodies {
-        if match_state.is_in(*team) {
+        if match_state.is_in(*team) || health.current <= 0.0 {
             continue;
         }
         let Some(mut doomed) = doomed else {
@@ -469,41 +483,61 @@ pub(crate) fn radar_state(
     }
 }
 
-/// The menu over a match. The battle stands still while it is open.
+/// A page lies over the battle: its menu, or the table once the battle is over. The battle stands
+/// still meanwhile.
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MatchMenuState {
     pub(crate) visible: bool,
 }
 
 /// The battle stands still, but orders are taken and carried out afterwards.
-#[derive(Resource, Default)]
-pub(crate) struct TacticalPause(pub(crate) bool);
-
-pub(crate) fn tactical_pause_hotkey(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    match_speed: Res<MatchSpeed>,
-    mut pause: ResMut<TacticalPause>,
-    mut virtual_time: ResMut<Time<Virtual>>,
-) {
-    if !keyboard.just_pressed(KeyCode::F10) && !keyboard.just_pressed(KeyCode::Pause) {
-        return;
-    }
-    pause.0 = !pause.0;
-    let speed = if pause.0 {
-        0.0
-    } else {
-        match_speed.preset.scale()
-    };
-    virtual_time.set_relative_speed(speed);
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TacticalPause {
+    #[default]
+    Off,
+    On,
+    /// The player has to begin. The battle came up after a long wait or out of a save, when nobody
+    /// may have been looking.
+    BeforeTheStart,
 }
 
-/// Choosing a speed ends the pause.
-pub(crate) fn clear_tactical_pause_on_speed_change(
-    match_speed: Res<MatchSpeed>,
+impl TacticalPause {
+    pub(crate) fn is_on(self) -> bool {
+        self != Self::Off
+    }
+
+    pub(crate) fn toggle(&mut self) {
+        *self = if self.is_on() { Self::Off } else { Self::On };
+    }
+}
+
+/// The clock of an online match belongs to everybody.
+pub(crate) fn tactical_pause_hotkey(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    session: Option<Res<OnlineSession>>,
     mut pause: ResMut<TacticalPause>,
 ) {
-    if match_speed.is_changed() && pause.0 {
-        pause.0 = false;
+    let begins = *pause == TacticalPause::BeforeTheStart && keyboard.just_pressed(KeyCode::Enter);
+    let is_pressed = begins || keyboard.any_just_pressed([KeyCode::F10, KeyCode::Pause]);
+    if is_pressed && !is_online_match(session.as_deref()) {
+        pause.toggle();
+    }
+}
+
+/// Time passes in the battle at the speed that the player has chosen, and not at all while it is
+/// paused.
+pub(crate) fn set_pace(
+    speed: Res<MatchSpeed>,
+    pause: Res<TacticalPause>,
+    mut time: ResMut<Time<Virtual>>,
+) {
+    let pace = if pause.is_on() {
+        0.0
+    } else {
+        speed.preset.scale()
+    };
+    if time.relative_speed() != pace {
+        time.set_relative_speed(pace);
     }
 }
 
@@ -572,6 +606,25 @@ mod tests {
         let home = battle.all(THEM, "CommandCenter")[0];
         raze(&mut battle, home);
         assert!(is_seen(&battle, barracks) && !is_seen(&battle, tank));
+    }
+
+    #[test]
+    fn nobody_stops_the_clock_of_an_online_match() {
+        let mut battle =
+            Battle::on_open_ground([SkirmishFaction::Alliance, SkirmishFaction::Demon]);
+        battle.press(KeyCode::F10);
+        let clock = battle.resource::<MatchState>().clock;
+        battle.run(1.0);
+        assert_eq!(battle.resource::<MatchState>().clock, clock);
+        battle.press(KeyCode::F10);
+        battle.run(1.0);
+        assert!(battle.resource::<MatchState>().clock > clock + 0.9);
+
+        let world = battle.app.world_mut();
+        let mut session = world.resource_mut::<OnlineSession>();
+        (session.phase, session.is_host) = (OnlinePhase::InMatch, true);
+        battle.press(KeyCode::F10);
+        assert!(!battle.resource::<TacticalPause>().is_on());
     }
 
     #[test]

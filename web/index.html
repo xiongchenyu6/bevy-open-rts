@@ -25,7 +25,10 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div id="game-surface"><canvas id="bevy-canvas" tabindex="0"></canvas></div>
+  <div id="game-surface">
+    <canvas id="bevy-canvas" tabindex="0"></canvas>
+    <input id="player-name" type="text" maxlength="16" autocomplete="off" spellcheck="false" enterkeyhint="done" hidden />
+  </div>
   <main id="loading">
     <nav id="language-switch" aria-label="Language">
       <button data-language="en" aria-pressed="true">English</button>
@@ -75,42 +78,50 @@
     const byTouch = matchMedia('(pointer: coarse)');
     const copy = {
       en: {
-        subtitle: 'Build a base, lead an army, take the field.',
+        subtitle: 'Build a base, lead an army, take the field.', invited: 'A friend is waiting for you in a room.',
         start: 'Play', busy: 'Loading…', again: 'Try again',
         loading: 'Getting ready', download: 'Loading the game', assets: 'Opening the main menu',
         error: 'Loading failed. Check your connection and try again.',
         unsupported: 'This game draws with WebGPU, which this browser does not offer. Current versions of Chrome, Edge and Safari do.',
+        waiting: 'The graphics card does not answer just now. Trying again…',
+        silent: 'The graphics card does not answer. Restart the browser and try again. If that does not help, use another browser or device.',
         wechat: 'The game does not run inside WeChat. Tap “…” at the top right and choose “Open in Browser”.',
         mouse: 'Left button selects · Right button gives orders · Wheel zooms',
         touch: 'Tap to select and to give orders · Drag to look around · Hold and drag to select a group · Two fingers zoom',
         rotate: 'Turn your phone', rotateCopy: 'The battlefield needs the long side.',
         lost: 'The picture is gone', lostAgain: 'Open again',
         lostCopy: 'The browser has taken it away, as it does with pages that wait in the background. Open the game again to play on: your campaign is kept.',
+        link: 'Send this link to a friend:',
       },
       'zh-CN': {
-        subtitle: '建设基地，指挥军队，夺取战场。',
+        subtitle: '建设基地，指挥军队，夺取战场。', invited: '朋友正在房间里等你。',
         start: '开始游戏', busy: '加载中…', again: '重试',
         loading: '正在准备', download: '正在加载游戏', assets: '正在打开主菜单',
         error: '加载失败，请检查网络后重试。',
         unsupported: '游戏使用 WebGPU 绘制画面，当前浏览器不支持。请使用新版 Chrome、Edge 或 Safari。',
+        waiting: '显卡暂时没有响应，正在重试…',
+        silent: '显卡没有响应。请重启浏览器后重试；如果仍然不行，请换一个浏览器或设备。',
         wechat: '在微信里还玩不了：请点右上角的“…”，选“在浏览器打开”。',
         mouse: '左键选择 · 右键下令 · 滚轮缩放',
         touch: '点击选择与下令 · 拖动移动视角 · 长按后拖动框选 · 双指缩放',
         rotate: '请横屏游玩', rotateCopy: '横屏时战场更宽阔。',
         lost: '画面中断了', lostAgain: '重新打开',
         lostCopy: '浏览器收回了画面，页面在后台放久了就会这样。重新打开就能接着玩，战役进度都在。',
+        link: '把这个链接发给朋友：',
       },
     };
+    const role = history.state?.role;
+    const isInvited = new URLSearchParams(location.search).has('room') && !role;
     let language = 'en', phase = 'start', received = 0, total = 0;
 
     function render() {
       const text = copy[language];
-      const failed = ['error', 'unsupported', 'wechat'].includes(phase);
+      const failed = ['error', 'unsupported', 'silent', 'wechat'].includes(phase);
       document.documentElement.lang = language;
       loading.dataset.phase = phase;
       loading.classList.toggle('busy', start.disabled);
       loading.classList.toggle('failed', failed);
-      $('subtitle').textContent = text.subtitle;
+      $('subtitle').textContent = isInvited ? text.invited : text.subtitle;
       start.textContent = start.disabled ? text.busy : failed ? text.again : text.start;
       const megabytes = bytes => (bytes / 1048576).toFixed(1);
       $('status').textContent = phase === 'start' ? ''
@@ -167,6 +178,46 @@
       attributeFilter: ['data-assets-done', 'data-assets-total', 'data-game-assets-ready'],
     });
 
+    // Where the game shows a field for the player's name, there lies one of the page: only the browser opens the keyboard
+    // of a phone and writes Chinese.
+    const nameField = $('player-name');
+    window.rtsNameField = text => {
+      const place = JSON.parse(text);
+      nameField.hidden = !place;
+      if (!place) return;
+      for (const side of ['left', 'top', 'width', 'height', 'fontSize']) nameField.style[side] = `${place[side]}px`;
+      nameField.placeholder = place.callSign;
+      nameField.setAttribute('aria-label', place.label);
+      if (nameField.value !== place.name) nameField.value = place.name;
+    };
+    const nameIsTyped = event => { if (!event.isComposing) window.rtsTypedName = nameField.value; };
+    for (const kind of ['input', 'compositionend', 'change']) nameField.addEventListener(kind, nameIsTyped);
+    nameField.onkeydown = event => { if (['Enter', 'Escape'].includes(event.key) && !event.isComposing) canvas.focus(); };
+
+    // While the player is in a room, the address of the page leads there, and a friend can follow it. The history of
+    // the tab knows the role of the player: when the page has to be loaded anew, a guest goes back in without being
+    // asked. The room of a host goes with the page.
+    window.rtsIsBack = role === 'guest';
+    let room = '';
+    function lead(code, state) {
+      room = code;
+      const address = new URL(location.href);
+      if (room) address.searchParams.set('room', room);
+      else address.searchParams.delete('room');
+      history.replaceState(state, '', address);
+    }
+    if (role === 'host') lead('', null);
+    else history.replaceState(null, '');
+    function showRoom() {
+      const {room: code, role} = canvas.dataset;
+      if (code !== room) lead(code, code ? {role} : null);
+    }
+    new MutationObserver(showRoom).observe(canvas, {attributes: true, attributeFilter: ['data-room']});
+    window.rtsCopyLink = async () => {
+      try { await navigator.clipboard.writeText(location.href); }
+      catch { prompt(copy[language].link, location.href); }
+    };
+
     async function engine() {
       const {default: init} = await import(`./pkg/bevy_open_rts.js?v=${buildId}`);
       let module_or_path = `./pkg/bevy_open_rts_bg.wasm?v=${buildId}`;
@@ -197,16 +248,31 @@
       } catch { /* the page stays as it is */ }
     }
 
+    // Why the game cannot draw here, if it cannot. For a while after it has taken a picture away a browser gives nobody
+    // the graphics card, so it is asked again and again.
+    async function obstacle() {
+      if (!navigator.gpu) return /MicroMessenger/.test(navigator.userAgent) ? 'wechat' : 'unsupported';
+      const end = performance.now() + 60_000;
+      while (!await navigator.gpu.requestAdapter().catch(() => null)) {
+        if (performance.now() > end) return 'silent';
+        enter('waiting');
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+      return null;
+    }
+
     start.onclick = async () => {
       start.disabled = true;
       enter('loading');
       void fill();
       try {
-        if (!await navigator.gpu?.requestAdapter()) {
+        const problem = await obstacle();
+        if (problem) {
           start.disabled = false;
-          enter(/MicroMessenger/.test(navigator.userAgent) ? 'wechat' : 'unsupported');
+          enter(problem);
           return;
         }
+        enter('loading');
         await prepareGameCache();
         await engine();
         follow();
@@ -223,7 +289,36 @@
       const free = document.activeElement === document.body && !document.body.classList.contains('playing');
       if (free && event.key === 'Enter' && !event.repeat) start.click();
     });
-    if (consumeCacheResume()) start.click();
+    if (consumeCacheResume() || window.rtsIsBack) start.click();
+
+    // A browser lets a page sleep that nobody looks at, and everybody else in the room would wait for it. There the
+    // game goes on, ten times a second. The timers of such a page sleep as well, those of a worker do not.
+    const drawNext = window.requestAnimationFrame.bind(window);
+    const drawings = new Map();
+    let lastDrawing = 0, clock;
+    const draw = id => {
+      const drawing = drawings.get(id);
+      drawings.delete(id);
+      drawing?.(performance.now());
+    };
+    const drawSoon = id => drawNext(() => draw(id));
+    window.requestAnimationFrame = drawing => {
+      lastDrawing += 1;
+      drawings.set(lastDrawing, drawing);
+      if (!document.hidden) drawSoon(lastDrawing);
+      return lastDrawing;
+    };
+    window.cancelAnimationFrame = id => { drawings.delete(id); };
+    document.addEventListener('visibilitychange', () => {
+      clock?.terminate();
+      clock = null;
+      if (!document.hidden) {
+        [...drawings.keys()].forEach(drawSoon);
+      } else if (room) {
+        clock = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 100)'])));
+        clock.onmessage = () => [...drawings.keys()].forEach(draw);
+      }
+    });
 
     // Now and then a browser takes the graphics away from a page, above all from one that waited in the background of a
     // phone. The game cannot draw after that.

@@ -1000,23 +1000,23 @@ const fn row(
 
 const WORKER: (&str, &str) = (
     "Gathers ore and crystal and constructs buildings.",
-    "采集矿石与水晶,建造建筑。",
+    "采集矿石与水晶，建造建筑。",
 );
 const RIFLE: (&str, &str) = (
     "Cheap infantry. Captures neutral buildings.",
-    "廉价步兵,可占领中立建筑。",
+    "廉价步兵，可占领中立建筑。",
 );
 const ROCKET: (&str, &str) = (
     "Rocket infantry. Strong against armor and aircraft.",
-    "反装甲、反空步兵。",
+    "火箭步兵，克制装甲与飞行器。",
 );
 const TANK: (&str, &str) = (
     "Main battle tank. Strong against vehicles.",
-    "主战车辆,克制载具。",
+    "主战坦克，克制载具。",
 );
 const HQ: (&str, &str) = (
     "Heart of the base. Trains workers and receives resources.",
-    "基地核心,训练工程车并接收资源。",
+    "基地核心，训练工程车并接收资源。",
 );
 const POWER: (&str, &str) = ("Supplies the base with power.", "为基地供电。");
 const REFINERY: (&str, &str) = (
@@ -1028,14 +1028,14 @@ const FACTORY: (&str, &str) = ("Builds vehicles.", "生产载具。");
 const AIRPAD: (&str, &str) = ("Builds aircraft.", "生产飞行器。");
 const RADAR_ROLE: (&str, &str) = (
     "Enables radar and unlocks advanced units.",
-    "启用雷达,解锁进阶单位。",
+    "启用雷达，解锁进阶单位。",
 );
 const LAB_ROLE: (&str, &str) = ("Unlocks the strongest units.", "解锁最强单位。");
 const TURRET: (&str, &str) = ("Gun turret. Hits ground targets only.", "对地炮塔。");
 const AA_TURRET: (&str, &str) = ("Missile turret. Hits aircraft only.", "对空导弹塔。");
 const AA: (&str, &str) = (
     "Shoots down aircraft. Can't hit ground targets.",
-    "只能对空。",
+    "专打飞行器，无法攻击地面。",
 );
 
 const APPEARANCES: &[Row] = &[
@@ -1043,7 +1043,7 @@ const APPEARANCES: &[Row] = &[
         "Worker",
         Some(Alliance),
         "al_worker",
-        ("Prospector", "勘探车"),
+        ("Worker", "工程车"),
         WORKER,
     ),
     row(
@@ -1074,7 +1074,7 @@ const APPEARANCES: &[Row] = &[
         ("Swift", "雨燕侦察车"),
         (
             "Fast scout with a machine gun. Strong against infantry.",
-            "高速侦察车,克制步兵。",
+            "高速侦察车，克制步兵。",
         ),
     ),
     row(
@@ -1098,7 +1098,7 @@ const APPEARANCES: &[Row] = &[
         ("Longbow", "长弓火炮"),
         (
             "Shells buildings from long range. Helpless up close.",
-            "远程轰击建筑,近战无力。",
+            "远程轰击建筑，近战无力。",
         ),
     ),
     row(
@@ -1118,7 +1118,7 @@ const APPEARANCES: &[Row] = &[
         ("Kestrel", "红隼直升机"),
         (
             "Rocket gunship. Strong against vehicles and aircraft.",
-            "火箭武装直升机。",
+            "火箭武装直升机，克制载具与飞行器。",
         ),
     ),
     row(
@@ -1219,7 +1219,7 @@ const APPEARANCES: &[Row] = &[
         "Worker",
         Some(Demon),
         "de_worker",
-        ("Slag Hauler", "熔渣车"),
+        ("Worker", "工程车"),
         WORKER,
     ),
     row(
@@ -1260,7 +1260,7 @@ const APPEARANCES: &[Row] = &[
         ("Firebrand", "火种战车"),
         (
             "Fast raider with flamethrowers. Strong against infantry.",
-            "高速喷火突击车,克制步兵。",
+            "高速喷火突击车，克制步兵。",
         ),
     ),
     row(
@@ -1277,7 +1277,7 @@ const APPEARANCES: &[Row] = &[
         ("Borer", "钻地者"),
         (
             "Drills through buildings, but has to reach them first.",
-            "钻毁建筑,但须贴近。",
+            "钻毁建筑，但须贴近。",
         ),
     ),
     row(
@@ -1297,7 +1297,7 @@ const APPEARANCES: &[Row] = &[
         ("Colossus", "巨像"),
         (
             "A walking fortress. Slow, but hard to stop.",
-            "行走堡垒,缓慢而难以阻挡。",
+            "行走堡垒，缓慢而难以阻挡。",
         ),
     ),
     row(
@@ -1391,7 +1391,7 @@ const APPEARANCES: &[Row] = &[
         ("Anvil Cannon", "铁砧巨炮"),
         (
             "Long-range fortress gun. Ground targets only.",
-            "远射程要塞炮,仅对地。",
+            "远射程要塞炮，仅对地。",
         ),
     ),
     row(
@@ -1408,7 +1408,7 @@ const APPEARANCES: &[Row] = &[
         "Worker",
         Some(Chaos),
         "ch_worker",
-        ("Gleaner", "拾荒者"),
+        ("Worker", "工程车"),
         WORKER,
     ),
     row(
@@ -1439,7 +1439,7 @@ const APPEARANCES: &[Row] = &[
         ("Mirage", "幻影"),
         (
             "Fast scout that outranges light vehicles.",
-            "射程占优的高速侦察者。",
+            "高速侦察车，射程胜过轻型车辆。",
         ),
     ),
     row(
@@ -1496,7 +1496,7 @@ const APPEARANCES: &[Row] = &[
         ("Stinger", "蜂刺"),
         (
             "Small, fast and cheap. Comes in swarms.",
-            "小巧廉价,成群出击。",
+            "小巧廉价，成群出击。",
         ),
     ),
     row(

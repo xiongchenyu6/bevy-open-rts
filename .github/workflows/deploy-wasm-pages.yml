@@ -187,6 +187,8 @@ jobs:
           node tools/test_pwa_demand.cjs
           node tools/test_pwa_update_ui.cjs
           node tools/test_download_retry.cjs
+          node tools/test_start_page.cjs
+          node tools/test_room_page.cjs
 
   release-web:
     name: Publish GitHub Release

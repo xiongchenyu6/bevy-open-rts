@@ -78,6 +78,7 @@ fn model_of(id: &str, faction: Option<SkirmishFaction>) -> &'static str {
 pub(super) fn show_chosen(
     mut commands: Commands,
     screen: Res<Screen>,
+    mode: Res<CommandMode>,
     visible: Res<VisiblePlayer>,
     relations: Res<TeamRelations>,
     colours: Res<PlayerColorSlots>,
@@ -91,6 +92,8 @@ pub(super) fn show_chosen(
     let mut items = selected.iter().collect::<Vec<_>>();
     items.sort_unstable_by_key(|item| item.0);
     let chosen = match items.as_slice() {
+        // What is in the hand has this place.
+        _ if !mode.is_empty() => Chosen::Nobody,
         [] => Chosen::Nobody,
         [one] => {
             let mut portrait = Portrait::of(one, &queue);
@@ -339,8 +342,8 @@ impl Job {
         let hint = Hint::new(self.name.clone())
             .fact(Glyph::Clock, format!("{}s", self.seconds), ink::TEXT)
             .text(t(
-                "点击取消并返还费用。",
-                "Click to cancel for a full refund.",
+                "点按可取消，费用全部返还。",
+                "Press to cancel for a full refund.",
             ));
         let act = HudAct::Cancel(self.producer, self.index);
         let mut cell = Cell::new(act, Face::Model(self.model), hint);
@@ -382,6 +385,7 @@ pub(super) struct Group {
     count: usize,
     model: &'static str,
     is_chosen: bool,
+    has_keys: bool,
 }
 
 pub(super) fn show_groups(
@@ -416,6 +420,7 @@ pub(super) fn show_groups(
                 count: members.len(),
                 model: model_of(id, faction.map(|faction| faction.0)),
                 is_chosen: members.iter().all(|(.., is_selected)| *is_selected),
+                has_keys: screen.has_keys,
             })
         })
         .collect::<Vec<_>>();
@@ -423,14 +428,19 @@ pub(super) fn show_groups(
         const KEYS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
         for group in groups {
             let title = format!("{} {}", t("编队", "Group"), group.slot + 1);
-            let hint = Hint::new(title).key(KEYS[group.slot]).text(t(
-                "双击查看。Ctrl+数字重新编队,Shift+数字加入。",
-                "Press twice to jump to it. Ctrl+number assigns the group, Shift+number adds to it.",
-            ));
+            let key = KEYS[group.slot];
+            let hint = Hint::new(title).key(key).text(if group.has_keys {
+                t(
+                    "按两次跳转到该编队。Ctrl+数字重新编队，Shift+数字加入。",
+                    "Press twice to jump to it. Ctrl+number assigns the group, Shift+number adds to it.",
+                )
+            } else {
+                t("按两次跳转到该编队。", "Press twice to jump to it.")
+            });
             let mut cell = Cell::new(HudAct::Group(group.slot), Face::Model(group.model), hint);
             cell.is_lit = group.is_chosen;
             cell.note = Some((group.count.to_string(), ink::TEXT));
-            cell.draw(parent, size, Some(KEYS[group.slot]));
+            cell.draw(parent, size, group.has_keys.then_some(key));
         }
     });
 }

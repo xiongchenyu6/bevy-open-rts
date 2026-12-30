@@ -125,7 +125,7 @@ impl SupportPowerKind {
                 "Friendly units move faster for a while.",
             ),
             Self::StrategicMissile => t(
-                "一枚巨型火箭,威力惊人。",
+                "一枚巨型火箭，威力惊人。",
                 "A single huge rocket that levels most of a base.",
             ),
             Self::ShieldOverdrive => t(
@@ -471,6 +471,7 @@ pub(crate) fn advance_powers(
     factions: Res<PlayerFactions>,
     visible_player: Option<Res<VisiblePlayer>>,
     mut next_id: ResMut<NextSpawnId>,
+    mut match_state: ResMut<MatchState>,
     mut powers: Query<(Entity, &Transform, &mut PowerInAction)>,
     mut victims: Victims,
 ) {
@@ -485,7 +486,7 @@ pub(crate) fn advance_powers(
                 SupportPowerKind::RadarSweep => {}
                 SupportPowerKind::Paradrop => {
                     let faction = factions.slot_faction(power.team);
-                    spawn_group(
+                    let group = spawn_group(
                         &mut commands,
                         &mut next_id,
                         &grid,
@@ -495,6 +496,7 @@ pub(crate) fn advance_powers(
                         player,
                         def.units,
                     );
+                    match_state.welcome(power.team, group.len());
                 }
                 SupportPowerKind::NaniteRepairSwarm => {
                     victims.mend_around(power.team, place, def.hit_radius, def.strength);

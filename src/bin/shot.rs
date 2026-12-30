@@ -3,6 +3,9 @@
 //!   shot maps <dir>                                  plans of all maps
 //!   shot look <map[@weather]> <dir> <WxH> <x,z,distance>...
 //!       the battlefield at these places, no interface, no fog; weather is clear, overcast or storm
+//!   shot above <dir> <side>
+//!       every map from straight above with nothing of the players on it, in the order of the sheet
+//!       `ui/maps.jpg`
 //!   shot models <map[@weather]> <dir> <WxH> <x,z,distance> <id:x,z,turn[:state]>...
 //!       models at these places, state like turret=40,damage=0.5 (names: `shot_place_model`)
 //!   shot battle <map[@weather]> <dir> <WxH> <side> <side> <moment>...
@@ -15,14 +18,16 @@
 //!       after the step `end`, if there is one) built=<name> (the same, until an own building with
 //!       this name stands)
 //!       snap=<name> film=<name>,<seconds> press=<name of a control> try=<name> (press it if it
-//!       is there) touch=<name> (with a finger) rest=<name> (keep the pointer there)
+//!       is there) touch=<name> (with a finger) rest=<name> (keep the pointer there) type=<text>
 //!       until=<name> (waits for a control that comes from the net) pace=<frames> (measures how
 //!       long a frame takes, with and without the picture, and each pass on the graphics card)
 //!       point=x,y click=x,y order=x,y (right button) frame=x,y,x,y tap=x,y swipe=x,y,x,y
 //!       hold=<x,y or name> lift=<x,y or name> (a finger that stays) key=<KeyCode> wheel=<lines>
-//!       look=x,z,distance see=<name of an own unit or building> site=x,z (looks at the best place
-//!       around there for the building in the hand) reveal unit=<id>,<side>,<x>,<z> (puts a unit
-//!       on the battlefield); places in parts of the screen, 0..1
+//!       look=x,z,distance see=<name of an own unit or building> fight=<distance> (looks at the
+//!       battle that is going on, if there is one) site=x,z (looks at the best place around there
+//!       for the building in the hand) reveal unit=<id>,<side>,<x>,<z> (puts a unit on the
+//!       battlefield) won=<count> (the first missions of the campaign, which opens the next);
+//!       places in parts of the screen, 0..1
 //!
 //! `CAPTURE_FRAME=0.2` lets so many seconds pass from picture to picture, like a slow computer.
 #![cfg_attr(target_arch = "wasm32", no_main)]
@@ -49,6 +54,7 @@ fn main() -> std::process::ExitCode {
     let outcome = match words.as_slice() {
         ["maps", dir] => maps(Path::new(dir)),
         ["look", map, dir, size, places @ ..] => look(map, Path::new(dir), size, places),
+        ["above", dir, side] => above(Path::new(dir), side),
         ["models", map, dir, size, place, models @ ..] => {
             show_models(map, Path::new(dir), size, place, models)
         }
@@ -95,6 +101,18 @@ fn look(map: &str, dir: &Path, size: &str, places: &[&str]) -> Outcome {
         shot_look(&mut app, x, z, distance);
         run(&mut app, 20);
         save(&mut app, dir.join(format!("{map}_{i}.png")))?;
+    }
+    Ok(())
+}
+
+fn above(dir: &Path, side: &str) -> Outcome {
+    let mut app = open(&format!("{side}x{side}"))?;
+    shot_look_from_above(&mut app);
+    for (i, map) in shot_map_ids().into_iter().enumerate() {
+        enter(&mut app, map)?;
+        save(&mut app, dir.join(format!("{i}_{map}.png")))?;
+        shot_leave(&mut app);
+        wait_for(&mut app, "the main menu", shot_is_ready)?;
     }
     Ok(())
 }
@@ -191,12 +209,12 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
             }
             "skip" => {
                 let [seconds] = numbers(how)?;
-                skip(&mut app, seconds, |_| false);
+                skip(&mut app, seconds, |_| false)?;
                 if shot_match_is_over(&app) {
                     next = next.max(end);
                 }
             }
-            "built" => skip(&mut app, 120.0, |app| shot_find_own(app, how).is_some()),
+            "built" => skip(&mut app, 120.0, |app| shot_find_own(app, how).is_some())?,
             "end" => {}
             "snap" => save(&mut app, dir.join(format!("{how}.png")))?,
             "pace" => {
@@ -305,6 +323,14 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
                 shot_press_key(&mut app, key, false);
                 run(&mut app, 2);
             }
+            "type" => {
+                for letter in how.chars() {
+                    for is_down in [true, false] {
+                        shot_press_letter(&mut app, letter, is_down);
+                        run(&mut app, 1);
+                    }
+                }
+            }
             "wheel" => {
                 let [lines] = numbers(how)?;
                 shot_turn_wheel(&mut app, lines);
@@ -322,6 +348,12 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
                 }
                 None => println!("{step}: there is none"),
             },
+            "fight" => {
+                let [distance] = numbers(how)?;
+                if shot_look_at_fight(&mut app, distance) {
+                    run(&mut app, 3);
+                }
+            }
             "site" => {
                 let [x, z] = numbers(how)?;
                 let site = shot_find_site(&mut app, x, z).ok_or(format!("{step}: no place"))?;
@@ -330,6 +362,10 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
                 run(&mut app, 3);
             }
             "reveal" => shot_reveal(&mut app),
+            "won" => {
+                let [count] = numbers(how)?;
+                shot_win_missions(&mut app, count as usize);
+            }
             "unit" => {
                 let (id, at) = how.split_once(',').ok_or(format!("{step}: no place"))?;
                 let [side, x, z] = numbers(at)?;
@@ -342,15 +378,20 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
 }
 
 /// Lets the match go on undrawn and quicker, for so many seconds or until it is enough.
-fn skip(app: &mut App, seconds: f32, mut is_enough: impl FnMut(&mut App) -> bool) {
+fn skip(app: &mut App, seconds: f32, mut is_enough: impl FnMut(&mut App) -> bool) -> Outcome {
     let until = shot_clock(app) + seconds;
     shot_draw(app, false);
     while shot_clock(app) < until && !shot_match_is_over(app) && !is_enough(app) {
-        app.update();
+        let before = shot_clock(app);
+        run(app, 30);
+        if shot_clock(app) == before && !shot_match_is_over(app) {
+            return Err(format!("skip: the battle stands still at {before:.0} s"));
+        }
     }
     println!("skip: {}", shot_state(app));
     shot_draw(app, true);
     run(app, 8);
+    Ok(())
 }
 
 fn click(app: &mut App, button: MouseButton) {
@@ -422,14 +463,20 @@ fn numbers<const N: usize>(text: &str) -> Outcome<[f32; N]> {
 /// A running match without interface and fog.
 fn battlefield(map: &str, size: &str) -> Outcome<App> {
     let mut app = open(size)?;
-    let (map, weather) = map.split_once('@').unwrap_or((map, "clear"));
-    shot_start_match(&mut app, map)?;
-    wait_for(&mut app, "the battle", shot_match_runs)?;
-    shot_reveal(&mut app);
-    run(&mut app, 60);
-    shot_set_weather(&mut app, weather)?;
-    shot_hide_interface(&mut app);
+    enter(&mut app, map)?;
     Ok(app)
+}
+
+fn enter(app: &mut App, map: &str) -> Outcome {
+    let (map, weather) = map.split_once('@').unwrap_or((map, "clear"));
+    shot_start_match(app, map)?;
+    wait_for(app, "the battle", shot_match_runs)?;
+    shot_reveal(app);
+    run(app, 60);
+    shot_set_weather(app, weather)?;
+    shot_hide_interface(app);
+    run(app, 30);
+    Ok(())
 }
 
 /// The game with all start-up assets loaded, on the main menu.

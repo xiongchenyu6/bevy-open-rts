@@ -1,11 +1,14 @@
 //! How the interface looks: colours, letters, plates and pictures. Screens only name what they
 //! want; the systems here fetch fonts, materials and pieces of picture sheets for it.
 
+use std::collections::HashSet;
+
 use bevy::{
     image::ImageSampler,
     reflect::TypePath,
     render::render_resource::{AsBindGroup, ShaderType},
     shader::ShaderRef,
+    text::EditableText,
 };
 
 use super::*;
@@ -45,38 +48,119 @@ pub(crate) enum Letters {
     Plain(f32),
 }
 
+/// Strong letters of this size for a line that is typed.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[require(EditableText)]
+pub(crate) struct Typed(pub(crate) f32);
+
 pub(crate) fn words(text: impl Into<String>, letters: Letters, colour: Color) -> impl Bundle {
     (Text::new(text), letters, TextColor(colour))
 }
+
+/// The strong face, the plain one, and the one with the Chinese signs.
+pub(crate) const FONTS: [&str; 3] = [
+    "fonts/BarlowCondensed-SemiBold.ttf",
+    "fonts/BarlowCondensed-Medium.ttf",
+    UI_FONT_PATH,
+];
+/// Has all common Chinese signs, and other alphabets. It is large, and comes when a player has a
+/// name that needs it.
+pub(crate) const NAMES_FONT_PATH: &str = "names/wqy-microhei-names.ttf";
 
 #[derive(Resource)]
 struct Fonts {
     strong: Handle<Font>,
     plain: Handle<Font>,
-    /// For languages with many signs.
+    /// For Chinese. It has the signs in `known`, which are those that the game uses.
     wide: Handle<Font>,
+    known: HashSet<char>,
+    names: Option<Handle<Font>>,
 }
 
-type LettersItem<'a> = (Ref<'a, Letters>, &'a Text, &'a mut TextFont);
-
-/// Chinese signs, which the narrow faces do not have.
-fn is_wide_sign(sign: char) -> bool {
-    ('\u{2e80}'..='\u{ffef}').contains(&sign)
+/// Signs that the narrow faces have.
+fn is_narrow_sign(sign: char) -> bool {
+    sign < '\u{180}' || ('\u{2000}'..'\u{2e80}').contains(&sign)
 }
 
-fn set_letters(fonts: Res<Fonts>, screen: Res<Screen>, mut texts: Query<LettersItem>) {
-    for (letters, text, mut font) in &mut texts {
-        if !letters.is_changed() && !screen.is_changed() {
-            continue;
-        }
-        let (face, size) = match *letters {
-            Letters::Title(size) | Letters::Strong(size) => (&fonts.strong, size),
-            Letters::Plain(size) => (&fonts.plain, size),
+impl Fonts {
+    /// The face for a text and the size in which it looks as large as `letters` ask for.
+    fn face(
+        &mut self,
+        letters: Letters,
+        text: &str,
+        server: &AssetServer,
+    ) -> (Handle<Font>, FontSize) {
+        let (face, size) = match letters {
+            Letters::Title(size) | Letters::Strong(size) => (&self.strong, size),
+            Letters::Plain(size) => (&self.plain, size),
         };
-        let is_wide = screen.language == Language::Zh || text.contains(is_wide_sign);
-        let face = if is_wide { &fonts.wide } else { face };
-        font.font = face.clone().into();
-        font.font_size = FontSize::Px(if is_wide { size * 0.86 } else { size });
+        if text.chars().all(is_narrow_sign) {
+            return (face.clone(), FontSize::Px(size));
+        }
+        let is_known = |sign: char| is_narrow_sign(sign) || self.known.contains(&sign);
+        let face = if self.known.is_empty() || text.chars().all(is_known) {
+            &self.wide
+        } else {
+            &*self
+                .names
+                .get_or_insert_with(|| server.load(NAMES_FONT_PATH))
+        };
+        (face.clone(), FontSize::Px(size * 0.86))
+    }
+}
+
+/// The signs that a font file has a shape for, from its map of the first 65536 signs.
+pub(crate) fn signs_in(font: &[u8]) -> HashSet<char> {
+    let short = |at: usize| u16::from_be_bytes([font[at], font[at + 1]]) as usize;
+    let long = |at: usize| short(at) << 16 | short(at + 2);
+    let mut tables = (0..short(4)).map(|i| 12 + i * 16);
+    let map = tables.find(|at| &font[*at..at + 4] == b"cmap");
+    let map = long(map.expect("a font has a map of signs") + 8);
+    let mut kinds = (0..short(map + 2)).map(|i| map + long(map + 4 + i * 8 + 4));
+    let ranges = kinds
+        .find(|at| short(*at) == 4)
+        .expect("the map has ranges");
+    let count = short(ranges + 6) / 2;
+    let (ends, starts) = (ranges + 14, ranges + 16 + count * 2);
+    (0..count)
+        .flat_map(|i| short(starts + i * 2)..=short(ends + i * 2))
+        .filter_map(|code| char::from_u32(code as u32))
+        .collect()
+}
+
+/// Notes what the font of the game has as soon as it is there.
+fn learn_signs(fonts: Option<ResMut<Fonts>>, files: Res<Assets<Font>>) {
+    if let Some(mut fonts) = fonts
+        && fonts.known.is_empty()
+        && let Some(file) = files.get(&fonts.wide)
+    {
+        fonts.known = signs_in(file.data.as_ref());
+    }
+}
+
+fn set_letters(
+    server: Res<AssetServer>,
+    mut fonts: ResMut<Fonts>,
+    mut texts: Query<
+        (&Letters, &Text, &mut TextFont),
+        (Or<(Changed<Letters>, Changed<Text>)>, Without<Typed>),
+    >,
+    mut lines: Query<(&Typed, &EditableText, &mut TextFont)>,
+) {
+    let set = |font: &mut Mut<TextFont>, (face, size): (Handle<Font>, FontSize)| {
+        let face = FontSource::Handle(face);
+        if font.font != face || font.font_size != size {
+            font.font = face;
+            font.font_size = size;
+        }
+    };
+    for (letters, text, mut font) in &mut texts {
+        set(&mut font, fonts.face(*letters, text, &server));
+    }
+    for (typed, line, mut font) in &mut lines {
+        let letters = Letters::Strong(typed.0);
+        let line = line.value().to_string();
+        set(&mut font, fonts.face(letters, &line, &server));
     }
 }
 
@@ -171,8 +255,8 @@ impl Plate {
                 1.5,
             ),
             PlateKind::Page => (
-                steel(1.05, 0.93),
-                steel(0.60, 0.96),
+                steel(1.05, 0.985),
+                steel(0.60, 0.985),
                 rim(0.80, 1.0),
                 [16.0, 4.0, 16.0, 4.0],
                 2.0,
@@ -337,11 +421,16 @@ fn turn_clocks(
 #[derive(Component, Clone, Debug, PartialEq)]
 pub(crate) struct Cameo(pub(crate) &'static str);
 
+/// The picture of a map from above.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub(crate) struct MapPlan(pub(crate) Id);
+
 /// Sheets of pictures.
 #[derive(Resource)]
 struct Sheets {
     glyphs: Handle<Image>,
     cameos: Handle<Image>,
+    maps: Handle<Image>,
 }
 
 fn cut_glyphs(
@@ -379,34 +468,53 @@ fn cut_cameos(
     }
 }
 
+fn cut_maps(
+    mut commands: Commands,
+    sheets: Res<Sheets>,
+    maps: Query<(Entity, &MapPlan), Changed<MapPlan>>,
+) {
+    for (entity, map) in &maps {
+        commands.entity(entity).try_insert(ImageNode {
+            image: sheets.maps.clone(),
+            rect: Some(map_place(map.0)),
+            ..default()
+        });
+    }
+}
+
 /// A picture of something that cannot be had now.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Faded(pub(crate) bool);
 
 fn fetch_style(mut commands: Commands, assets: Res<AssetServer>, mut arrivals: ResMut<Arrivals>) {
+    let [strong, plain, wide] = FONTS.map(|path| assets.load(path));
     let fonts = Fonts {
-        strong: assets.load("fonts/BarlowCondensed-SemiBold.ttf"),
-        plain: assets.load("fonts/BarlowCondensed-Medium.ttf"),
-        wide: assets.load(UI_FONT_PATH),
+        strong,
+        plain,
+        wide,
+        known: HashSet::new(),
+        names: None,
     };
     let sheets = Sheets {
         glyphs: assets.load("ui/glyphs.png"),
         cameos: assets.load("ui/cameos.jpg"),
+        maps: assets.load("ui/maps.jpg"),
     };
     for font in [&fonts.strong, &fonts.plain, &fonts.wide] {
         arrivals.expect(font);
     }
-    arrivals.expect(&sheets.glyphs);
-    arrivals.expect(&sheets.cameos);
+    for sheet in [&sheets.glyphs, &sheets.cameos, &sheets.maps] {
+        arrivals.expect(sheet);
+    }
     commands.insert_resource(fonts);
     commands.insert_resource(sheets);
 }
 
-/// So often the cells of both sheets can be halved.
+/// So often the cells of all sheets can be halved.
 const SHEET_LEVELS: u32 = 5;
 
-/// Signs and portraits are drawn much smaller than they lie on their sheets, so the graphics card
-/// needs smaller copies of these.
+/// Most pictures are drawn much smaller than they lie on their sheets, so the graphics card needs
+/// smaller copies of these.
 fn add_smaller_copies(
     mut arrived: MessageReader<AssetEvent<Image>>,
     sheets: Res<Sheets>,
@@ -416,7 +524,8 @@ fn add_smaller_copies(
         let AssetEvent::Added { id } = event else {
             continue;
         };
-        if ![sheets.glyphs.id(), sheets.cameos.id()].contains(id) {
+        let all = [&sheets.glyphs, &sheets.cameos, &sheets.maps];
+        if all.iter().all(|sheet| sheet.id() != *id) {
             continue;
         }
         let Some(mut sheet) = images.get_mut(*id) else {
@@ -449,7 +558,14 @@ impl Plugin for StylePlugin {
         .add_systems(Update, add_smaller_copies)
         .add_systems(
             PostUpdate,
-            (set_letters, cut_plates, turn_clocks, cut_glyphs, cut_cameos)
+            (
+                (learn_signs, set_letters).chain(),
+                cut_plates,
+                turn_clocks,
+                cut_glyphs,
+                cut_cameos,
+                cut_maps,
+            )
                 .before(bevy::ui::UiSystems::Prepare),
         );
     }

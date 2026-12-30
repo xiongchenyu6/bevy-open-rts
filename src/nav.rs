@@ -77,6 +77,44 @@ impl Route {
     }
 }
 
+/// A rectangle of cells, some of which are open.
+struct Patch {
+    width: usize,
+    is_open: Vec<bool>,
+    /// So many were open in the beginning.
+    count: usize,
+}
+
+impl Patch {
+    fn new(low: Cell, high: Cell, is_open: impl Fn(Cell) -> bool) -> Self {
+        let cells = (low.1..=high.1).flat_map(|z| (low.0..=high.0).map(move |x| (x, z)));
+        let is_open = cells.map(is_open).collect::<Vec<_>>();
+        Self {
+            width: (high.0 - low.0 + 1) as usize,
+            count: is_open.iter().filter(|is_open| **is_open).count(),
+            is_open,
+        }
+    }
+
+    /// Closes all open cells that are connected with this one. Says how many there were.
+    fn flood_from(&mut self, start: usize) -> usize {
+        let mut reached = 0;
+        let mut next = vec![start];
+        while let Some(cell) = next.pop() {
+            if !std::mem::take(&mut self.is_open[cell]) {
+                continue;
+            }
+            reached += 1;
+            let column = cell % self.width;
+            next.extend((column > 0).then(|| cell - 1));
+            next.extend((column + 1 < self.width).then_some(cell + 1));
+            next.extend(cell.checked_sub(self.width));
+            next.extend(Some(cell + self.width).filter(|next| *next < self.is_open.len()));
+        }
+        reached
+    }
+}
+
 fn size_class(radius: f32) -> usize {
     BODY_SIZES
         .iter()
@@ -299,6 +337,68 @@ impl NavGrid {
             && self
                 .nearest_cell(self.cell_of(from), 12, is_on_it)
                 .is_some_and(|here| self.region_of(class, here) == region)
+    }
+
+    /// Whether something that is built there would shut one of these bodies off from most of the
+    /// ground that it can reach now. A body is a place and a radius.
+    pub(crate) fn would_wall_in(
+        &self,
+        plan: &Plot,
+        bodies: impl IntoIterator<Item = (Vec3, f32)>,
+    ) -> bool {
+        if self.room.is_empty() {
+            return false;
+        }
+        let mut bodies = bodies
+            .into_iter()
+            .filter_map(|(place, radius)| {
+                let class = size_class(radius);
+                let is_open = |cell: Cell| {
+                    self.region_of(class, cell) != 0
+                        && plan.gap(self.cell_centre(cell)) >= BODY_SIZES[class]
+                };
+                let cell = self.nearest_cell(self.cell_of(place), 2, is_open)?;
+                Some((class, self.region_of(class, cell), cell))
+            })
+            .collect::<Vec<_>>();
+        bodies.sort_unstable();
+        bodies
+            .chunk_by(|a, b| (a.0, a.1) == (b.0, b.1))
+            .any(|group| {
+                let (class, region, _) = group[0];
+                let starts = group.iter().map(|(.., cell)| *cell);
+                self.splits(plan, class, region, starts)
+            })
+    }
+
+    /// Whether one of these cells of a region keeps less than half of it.
+    fn splits(
+        &self,
+        plan: &Plot,
+        class: usize,
+        region: u16,
+        mut starts: impl Iterator<Item = Cell>,
+    ) -> bool {
+        let reach = Vec3::new(plan.extent(Vec2::X), 0.0, plan.extent(Vec2::Y)) + FAR_M;
+        let (low, high) = (self.cell_of(plan.at - reach), self.cell_of(plan.at + reach));
+        let stays_open = |cell: Cell| {
+            let is_near = (low.0..=high.0).contains(&cell.0) && (low.1..=high.1).contains(&cell.1);
+            self.region_of(class, cell) == region
+                && (!is_near || plan.gap(self.cell_centre(cell)) >= BODY_SIZES[class])
+        };
+        // What stays connected all around the building stays connected everywhere, and that is
+        // quickly seen.
+        let mut around = Patch::new(low, high, stays_open);
+        let first = around.is_open.iter().position(|is_open| *is_open);
+        if first.is_none_or(|first| around.flood_from(first) == around.count) {
+            return false;
+        }
+        let mut whole = Patch::new((0, 0), (self.width - 1, self.depth - 1), stays_open);
+        starts.any(|(x, z)| {
+            // Nothing: from there others have come here, and they could reach enough.
+            let reached = whole.flood_from((z * self.width + x) as usize);
+            reached > 0 && reached * 2 < whole.count
+        })
     }
 
     /// The nearest place to the wanted one where a body fits, that it can reach from `from`, and
@@ -693,6 +793,33 @@ mod tests {
             assert!(room.fold(f32::MAX, f32::min) > 0.3, "through a wall");
             before = *point;
         }
+    }
+
+    #[test]
+    fn whoever_loses_the_last_way_out_is_walled_in() {
+        // A yard of 9 m that is open to the south.
+        let walls = [
+            square(-7.0, 0.0, 2.5, 0.0),
+            square(-7.0, -5.0, 2.5, 0.0),
+            square(-2.0, -7.0, 2.5, 0.0),
+            square(3.0, -7.0, 2.5, 0.0),
+            square(7.0, -5.0, 2.5, 0.0),
+            square(7.0, 0.0, 2.5, 0.0),
+        ];
+        let grid = plain(&walls);
+        let inside = at(0.0, -3.3);
+        let (tank, soldier) = ((inside, 0.98), (inside, 0.32));
+        let outside = (at(0.0, 14.0), 0.98);
+        // The gaps on both sides of it are 1.5 m wide.
+        let door = square(0.0, 1.0, 3.0, 0.0);
+        assert!(grid.would_wall_in(&door, [outside, tank]));
+        assert!(!grid.would_wall_in(&door, [outside, soldier]));
+        // Here one can go round it.
+        let before_the_yard = square(0.0, 8.0, 3.0, 0.0);
+        assert!(!grid.would_wall_in(&before_the_yard, [outside, tank, soldier]));
+        // Who is shut in already is not the fault of the next building.
+        let shut = plain(&[&walls[..], &[door]].concat());
+        assert!(!shut.would_wall_in(&square(14.0, 14.0, 2.5, 0.0), [tank]));
     }
 
     #[test]

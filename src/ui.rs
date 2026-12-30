@@ -11,6 +11,8 @@ mod glyphs;
 mod hud;
 mod menu;
 mod pieces;
+#[cfg(test)]
+pub(crate) mod stage;
 mod style;
 mod tooltip;
 pub(crate) use controls::*;
@@ -23,6 +25,8 @@ pub(crate) use tooltip::*;
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Screen {
     pub(crate) is_phone: bool,
+    /// The player has a keyboard and a mouse at hand.
+    pub(crate) has_keys: bool,
     /// In the pixels in which screens are laid out.
     pub(crate) size: Vec2,
     pub(crate) language: Language,
@@ -48,6 +52,7 @@ impl Screen {
         (
             Self {
                 is_phone,
+                has_keys: !is_phone,
                 size: window / scale,
                 language: current_language(),
             },
@@ -59,13 +64,15 @@ impl Screen {
 fn fit_screen(
     windows: Query<&Window, With<PrimaryWindow>>,
     preferences: Res<Preferences>,
+    input: Res<PointerInput>,
     mut screen: ResMut<Screen>,
     mut scale: ResMut<UiScale>,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
-    let (new, wanted) = Screen::of(window.size(), preferences.interface_scale);
+    let (mut new, wanted) = Screen::of(window.size(), preferences.interface_scale);
+    new.has_keys &= !input.is_finger;
     screen.set_if_neq(new);
     if (scale.0 - wanted).abs() > 1e-3 {
         scale.0 = wanted;
@@ -98,7 +105,7 @@ pub(crate) struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Screen>()
-            .add_plugins((StylePlugin, ControlsPlugin, TooltipPlugin, PiecesPlugin))
+            .add_plugins((StylePlugin, ControlsPlugin, TooltipPlugin))
             .add_plugins((menu::MenuPlugin, hud::HudPlugin, cursor::CursorPlugin))
             .add_systems(PreUpdate, fit_screen);
     }

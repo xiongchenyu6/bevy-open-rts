@@ -477,6 +477,52 @@ fn the_dead_are_told_once_and_counted() {
     assert_eq!((tallies[0].units_destroyed, tallies[1].units_lost), (1, 1));
 }
 
+/// Otherwise more buildings are razed than there ever were.
+#[test]
+fn a_building_site_is_no_razed_building() {
+    let mut battle = battle();
+    battle.unit("Tank", US, at(0.0, 0.0));
+    for (is_site, razed) in [(true, 0), (false, 1)] {
+        let house = battle.building("Barracks", THEM, at(6.5, 0.0));
+        let mut house_now = battle.app.world_mut().entity_mut(house);
+        house_now.get_mut::<Health>().unwrap().current = 60.0;
+        if is_site {
+            house_now.insert(UnderConstruction {
+                remaining: 9.0,
+                total: 10.0,
+                cost: default(),
+            });
+        }
+        battle
+            .until(20.0, |world| world.get::<Health>(house).is_none())
+            .expect("it falls");
+        battle.run(FRAME);
+        let tallies = &battle.resource::<MatchState>().tallies;
+        let counted = (tallies[0].buildings_destroyed, tallies[1].buildings_lost);
+        assert_eq!(counted, (razed, razed), "a site: {is_site}");
+    }
+}
+
+/// The guns do not rest while the beaten side blows up.
+#[test]
+fn what_one_side_has_destroyed_the_other_has_lost() {
+    let mut battle = battle();
+    for i in 0..5 {
+        let x = i as f32 * 3.0;
+        battle.unit("Tank", US, at(x, 0.0));
+        for z in [5.0, 6.0, 7.0] {
+            battle.unit("LightRifleInfantry", THEM, at(x, z));
+        }
+    }
+    battle.run(1.0);
+    battle.tell(THEM, PlayerCommand::Surrender);
+    battle.run(LAST_SCENE_SECONDS);
+    assert!(battle.all(THEM, "LightRifleInfantry").is_empty());
+    let tallies = &battle.resource::<MatchState>().tallies;
+    assert_eq!(tallies[0].units_destroyed, tallies[1].units_lost);
+    assert_eq!(tallies[0].buildings_destroyed, tallies[1].buildings_lost);
+}
+
 #[test]
 fn an_attack_is_reported_once_until_it_pauses() {
     let mut battle = battle();

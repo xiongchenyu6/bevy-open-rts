@@ -23,10 +23,14 @@ const SEEN: f32 = 1.2;
 const ALARM_SECONDS: f32 = 3.5;
 
 #[derive(Component)]
-struct MapPicture;
+pub(crate) struct MapPicture;
 
 #[derive(Component)]
 struct RadarNote;
+
+/// A press here is one on the map.
+#[derive(Component)]
+struct OnMap;
 
 /// The picture and what it is painted from. It is there once the interface has a frame for it.
 #[derive(Resource)]
@@ -107,6 +111,8 @@ fn hang_up_map(
             .with_children(|frame| {
                 frame.spawn((
                     MapPicture,
+                    OnMap,
+                    Control::new(Act::Nothing),
                     Node {
                         width: px(shown.x),
                         height: px(shown.y),
@@ -144,17 +150,17 @@ fn show_radar(
         let text = match state {
             RadarState::Online => return,
             RadarState::MissingRadar => t(
-                "没有雷达,地图上看不到敌人。请建造雷达站。",
-                "Enemies don't show on the map without radar. Build one.",
+                "没有雷达，地图上看不到敌人。请建造雷达站。",
+                "The map shows no enemies without radar. Build a radar station.",
             ),
             RadarState::LowPower => t(
-                "电力不足,雷达停止工作。请建造发电站。",
-                "Not enough power for the radar. Build a reactor.",
+                "电力不足，雷达停止工作。请建造发电站。",
+                "Not enough power for the radar. Build a power plant.",
             ),
         };
         let hint = Hint::new(t("雷达离线", "Radar offline")).text(text);
         let control = Control::new(Act::Nothing).hint(hint);
-        parent.spawn((glyph_of(Glyph::RadarOff, 22.0, ink::BAD), control));
+        parent.spawn((OnMap, glyph_of(Glyph::RadarOff, 22.0, ink::BAD), control));
     });
 }
 
@@ -385,10 +391,12 @@ fn use_map(
     touches: Res<Touches>,
     bounds: Res<MapBounds>,
     mode: Res<CommandMode>,
+    hand: Res<Hand>,
     mut minimap: ResMut<Minimap>,
     mut input: ResMut<PointerInput>,
     mut camera: ResMut<RtsCamera>,
     pictures: Query<(&ComputedNode, &UiGlobalTransform), With<MapPicture>>,
+    on_map: Query<(), With<OnMap>>,
 ) {
     let (Ok(window), Ok((node, place))) = (windows.single(), pictures.single()) else {
         return;
@@ -397,8 +405,7 @@ fn use_map(
         .at
         .and_then(|at| node.normalize_point(*place, at * window.scale_factor()))
         .map(|share| share + 0.5);
-    let is_over =
-        share.is_some_and(|share| share.cmpge(Vec2::ZERO).all() && share.cmple(Vec2::ONE).all());
+    let is_over = hand.over().is_some_and(|thing| on_map.contains(thing));
     let (pressed, holds) = if input.is_finger {
         (touches.any_just_pressed(), touches.iter().next().is_some())
     } else {
@@ -418,8 +425,10 @@ fn use_map(
         input.order_on_map = ground;
         return;
     }
-    minimap.is_held = holds && (minimap.is_held || (pressed && is_over));
-    if minimap.is_held
+    // A quick press may begin and end within one picture.
+    let begins = pressed && is_over;
+    minimap.is_held = holds && (minimap.is_held || begins);
+    if (minimap.is_held || begins)
         && let Some(ground) = ground
     {
         camera.look_at(ground, *bounds);
@@ -436,6 +445,7 @@ impl Plugin for MinimapPlugin {
             (
                 use_map
                     .run_if(is_hung_up)
+                    .run_if(battlefield_is_open)
                     .before(SimulationPhase::UiAndManagement),
                 (hang_up_map, draw_map.run_if(is_hung_up), show_radar)
                     .chain()

@@ -66,7 +66,7 @@ pub(super) fn show_stores(
                 });
             };
             let hint = Hint::new(t("矿石", "Ore")).text(t(
-                "建造一切都需要矿石。工程车从矿脉运回精炼厂或指挥中心。",
+                "建造和训练都要用矿石。工程车把它从矿脉运回精炼厂或指挥中心。",
                 "Pays for everything. Workers haul it to a refinery or the command center.",
             ));
             fact(Glyph::Ore, stores.ore.to_string(), ink::GOLD, ink::TEXT, hint);
@@ -76,11 +76,11 @@ pub(super) fn show_stores(
             ));
             fact(Glyph::Crystal, stores.crystal.to_string(), ink::CRYSTAL, ink::TEXT, hint);
             let mut hint = Hint::new(t("电力", "Power")).text(t(
-                "已用 / 可用。电力不足时生产变慢,雷达与重型炮塔停止工作。",
+                "已用 / 可用。电力不足时生产变慢，雷达与重型炮塔停止工作。",
                 "Used / available. When it runs short, production slows, and radar and heavy guns shut down.",
             ));
             if stores.is_low {
-                hint.problem = Some(t("电力不足:建造发电站", "Low power: build a reactor").into());
+                hint.problem = Some(t("电力不足：请建造发电站", "Low power: build a power plant").into());
             }
             let colour = if stores.is_low { ink::BAD } else { ink::TEXT };
             let tint = if stores.is_low { ink::BAD } else { ink::POWER };
@@ -230,7 +230,8 @@ pub(super) fn show_alerts(
             let act = line
                 .place
                 .map_or(Act::Nothing, |place| HudAct::Look(place).into());
-            let hint = Hint::new(line.text.clone()).text(t("点击查看地点。", "Click to go there."));
+            let there = t("点按后镜头移到那里。", "Press to move the view there.");
+            let hint = Hint::new(line.text.clone()).text(there);
             let mut strip = parent.spawn((
                 strip,
                 BackgroundColor(Color::srgba(0.02, 0.03, 0.04, 0.55 * faint)),
@@ -257,6 +258,9 @@ pub(super) struct Controls {
     has_army: bool,
     /// The clock belongs to everybody in an online match.
     is_online: bool,
+    /// All that is left to do is to go back to the table.
+    is_over: bool,
+    has_keys: bool,
     size: f32,
 }
 
@@ -268,6 +272,7 @@ pub(super) fn show_buttons(
     speed: Res<MatchSpeed>,
     pause: Res<TacticalPause>,
     online: Res<OnlineSession>,
+    battle: Res<MatchState>,
     idle: Query<(&Team, &Unit), IdleUnitOrderFilter>,
     units: Query<(&Team, &Unit, Has<Weapon>)>,
     regions: Query<RegionItem<Controls>>,
@@ -277,7 +282,7 @@ pub(super) fn show_buttons(
     };
     let own = || units.iter().filter(|(team, ..)| **team == visible.team);
     let controls = Controls {
-        is_paused: pause.0,
+        is_paused: pause.is_on(),
         speed: speed.preset,
         idle_workers: idle
             .iter()
@@ -286,9 +291,17 @@ pub(super) fn show_buttons(
         has_workers: own().any(|(_, unit, _)| can_unit_collect_resources(unit)),
         has_army: own().any(|(.., is_armed)| is_armed),
         is_online: online.phase == OnlinePhase::InMatch,
+        is_over: !battle.is_running(),
+        has_keys: screen.has_keys,
         size: if screen.is_phone { 40.0 } else { 36.0 },
     };
     redraw(&mut commands, place, shown, controls, |parent, controls| {
+        if controls.is_over {
+            let name = t("返回战果", "Back to the results");
+            let back = menu::Bar::new(HudAct::Menu, Glyph::Back, name).call();
+            back.draw(parent, auto(), 42.0);
+            return;
+        }
         if controls.has_workers {
             let hint = Hint::new(t("选择工程车", "Select a worker"))
                 .key("F1")
@@ -301,10 +314,14 @@ pub(super) fn show_buttons(
         if controls.has_army {
             let hint = Hint::new(t("选择全部部队", "Select the army"))
                 .key("F2")
-                .text(t(
-                    "右键只选择屏幕上的部队。",
-                    "Right-click to select only those on screen.",
-                ));
+                .text(if controls.has_keys {
+                    t(
+                        "右键只选择屏幕上的部队。",
+                        "Right-click to select only those on screen.",
+                    )
+                } else {
+                    t("战场上的所有作战单位。", "Every combat unit you have.")
+                });
             Cell::new(HudAct::Army, Face::Sign(Glyph::SelectArmy), hint).draw(
                 parent,
                 controls.size,
@@ -326,10 +343,17 @@ pub(super) fn show_buttons(
             cell.draw(parent, controls.size, None);
             let hint = Hint::new(t("游戏速度", "Speed"))
                 .fact(Glyph::Faster, controls.speed.label(), ink::GOLD)
-                .text(t(
-                    "右键减慢。",
-                    "Click to speed up, right-click to slow down.",
-                ));
+                .text(if controls.has_keys {
+                    t(
+                        "点击加快，右键减慢。",
+                        "Click to speed up, right-click to slow down.",
+                    )
+                } else {
+                    t(
+                        "每按一次快一级，最快之后回到最慢。",
+                        "Each tap is one step faster. After the fastest comes the slowest.",
+                    )
+                });
             let mut cell = Cell::new(HudAct::Speed, Face::Sign(Glyph::Faster), hint);
             let scale = controls.speed.scale();
             cell.is_lit = scale > 1.0;

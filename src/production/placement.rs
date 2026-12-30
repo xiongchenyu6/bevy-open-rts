@@ -27,6 +27,7 @@ pub(crate) enum SiteProblem {
     Occupied,
     GateBlocked,
     UnevenGround,
+    WallsIn,
 }
 
 impl SiteProblem {
@@ -39,6 +40,7 @@ impl SiteProblem {
             Self::Occupied => t("位置已被占用", "Something is in the way"),
             Self::GateBlocked => t("会堵住大门", "Would block an exit"),
             Self::UnevenGround => t("地面不平整", "The ground is not level"),
+            Self::WallsIn => t("会把部队困在里面", "Your units could not get out"),
         }
     }
 }
@@ -85,6 +87,7 @@ pub(crate) fn plan_plot(def: &registry::EntityDef, place: Vec3, yaw: f32) -> Plo
 pub(crate) struct BuildingSites<'w, 's> {
     terrain: Res<'w, TerrainField>,
     bounds: Res<'w, MapBounds>,
+    grid: Res<'w, NavGrid>,
     relations: Res<'w, TeamRelations>,
     pub(crate) structures: Query<'w, 's, StructurePrereqItem<'static>>,
     bodies: Query<
@@ -127,6 +130,9 @@ impl BuildingSites<'_, '_> {
             return Err(SiteProblem::TooFarFromBase);
         }
         self.check_ground(team, def, place, yaw, GAP_M)?;
+        if self.walls_in(team, def, place, yaw) {
+            return Err(SiteProblem::WallsIn);
+        }
         if !economies.get(team).can_afford(def.cost) {
             return Err(SiteProblem::NoResources);
         }
@@ -197,6 +203,31 @@ impl BuildingSites<'_, '_> {
         Ok(())
     }
 
+    /// Whether a building would close the last way out: for units of this side or of a friend, or
+    /// for what their factories and this building itself make.
+    fn walls_in(&self, team: Team, def: &registry::EntityDef, place: Vec3, yaw: f32) -> bool {
+        let gate = |id: &str, building: &Transform, front: f32| {
+            let gate = gate_place(building, front, GATE_ROOM_M - GAP_M);
+            Some((gate, widest_product(id)?))
+        };
+        let own = gate(def.id, &plan_transform(place, yaw), def.radius);
+        let others = self.bodies.iter().filter(|(_, _, owner, ..)| {
+            **owner == team
+                || (**owner != Team::Neutral && self.relations.are_allied(team, **owner))
+        });
+        let others = others.filter_map(|(transform, body, _, structure, unit, domain, _)| {
+            match (structure, unit) {
+                (Some(structure), _) => gate(structure.id, transform, body.half_length()),
+                (None, Some(unit)) if unit.speed > 0.0 && domain != Some(&MovementDomain::Air) => {
+                    Some((transform.translation, body.half_width()))
+                }
+                _ => None,
+            }
+        });
+        let plan = plan_plot(def, place, yaw);
+        self.grid.would_wall_in(&plan, others.chain(own))
+    }
+
     /// Whether vehicles can drive over the whole of a round place.
     fn is_open(&self, place: Vec3, radius: f32) -> bool {
         (0..9).all(|i| {
@@ -257,8 +288,21 @@ impl BuildingSites<'_, '_> {
                     && self.is_near_base(team, &plan)
                     && self.check_ground(team, def, *place, yaw, lane).is_ok()
                     && !self.is_in_the_way_of_workers(team, &plan)
+                    && !self.walls_in(team, def, *place, yaw)
             })
     }
+}
+
+/// Radius of the widest body that comes out of the gate of a building.
+fn widest_product(id: &str) -> Option<f32> {
+    let factions = registry::FACTION_DEFS.iter();
+    let products = factions.filter_map(|faction| faction.production_for(id));
+    products
+        .flatten()
+        .filter_map(|product| registry::entity(product))
+        .filter(|product| product.domain == registry::MoveDomain::Terrain)
+        .map(|product| product.radius)
+        .reduce(f32::max)
 }
 
 /// Computer players leave this much room between buildings. The widest tank gets through, also

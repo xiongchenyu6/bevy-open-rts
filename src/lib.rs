@@ -111,6 +111,7 @@ pub(crate) use snapshot::*;
 pub(crate) use sound::*;
 pub(crate) use spawn::*;
 pub(crate) use sprites::*;
+pub(crate) use storage::Storage;
 pub(crate) use support_powers::*;
 pub(crate) use teams::*;
 pub(crate) use terrain::*;

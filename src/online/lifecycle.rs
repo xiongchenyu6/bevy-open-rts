@@ -4,8 +4,12 @@ use super::*;
 
 /// A player who is away longer than this is out of the match.
 const PATIENCE_SECONDS: f32 = 30.0;
-/// The host holds the clock until everybody sees the battlefield, but not longer than this.
+/// Nobody waits longer than this for others who are still loading.
 const LOADING_SECONDS: f32 = 30.0;
+/// A guest who has seen nothing new from the host for so long is told why.
+const SILENCE_SECONDS: f32 = 4.0;
+/// A door that nobody opens for so long stays shut.
+const KNOCKING_SECONDS: f32 = 20.0;
 
 #[derive(Resource, Default)]
 pub(crate) struct OnlineLifecycle {
@@ -14,9 +18,11 @@ pub(crate) struct OnlineLifecycle {
     /// The player wants out.
     pub(crate) leave: bool,
     pub(super) guest_wants_back: bool,
-    pub(super) closed_by_host: bool,
-    /// Why the connection was lost.
-    pub(super) connection_lost: Option<String>,
+    /// Why the player cannot stay, in words for the player.
+    reason_to_go: Option<String>,
+    is_connection_lost: bool,
+    /// How long the player has been at the door of a room.
+    knocking: f32,
     /// Who is away and how long the others still wait.
     away: HashMap<u64, f32>,
     pub(super) gave_up: HashSet<u64>,
@@ -33,6 +39,22 @@ impl OnlineLifecycle {
             loading: lobby.into_iter().flat_map(Lobby::guests).collect(),
             ..default()
         }
+    }
+
+    /// Out of the room or of the match, back to the list of the rooms.
+    pub(super) fn put_out(&mut self, reason: impl Into<String>) {
+        self.reason_to_go = Some(reason.into());
+    }
+
+    #[cfg(test)]
+    pub(super) fn reason_to_go(&self) -> Option<&str> {
+        self.reason_to_go.as_deref()
+    }
+
+    /// `reason` is for the log.
+    pub(super) fn lose_connection(&mut self, reason: &str) {
+        warn!("Online play: the connection is lost: {reason}");
+        self.is_connection_lost = true;
     }
 
     pub(super) fn note_loaded(&mut self, player: u64) {
@@ -53,6 +75,13 @@ impl OnlineLifecycle {
 
     pub(super) fn note_return(&mut self, player: u64) {
         self.away.remove(&player);
+    }
+
+    /// Nobody waits for a player who has left on purpose.
+    pub(super) fn note_goodbye(&mut self, player: u64) {
+        if let Some(left) = self.away.get_mut(&player) {
+            *left = 0.0;
+        }
     }
 
     /// Who has been away too long.
@@ -79,25 +108,45 @@ pub(super) fn process_lifecycle(
     mut next_state: ResMut<NextState<AppScreen>>,
 ) {
     let (session, transport) = (&mut *session, &mut *transport);
-    if lifecycle.closed_by_host {
-        disconnect(session, transport);
-        session.say(t("房主已关闭房间", "The host has closed the room"));
+    if session.phase == OnlinePhase::Connecting {
+        lifecycle.knocking += waited(&time);
+        if lifecycle.knocking > KNOCKING_SECONDS {
+            let knows_room = session.room.is_some();
+            lifecycle.put_out(if knows_room {
+                t(
+                    "房主没有回应，请稍后再试。",
+                    "The host does not answer. Try again in a moment.",
+                )
+            } else {
+                no_service()
+            });
+        }
+    } else {
+        lifecycle.knocking = 0.0;
+    }
+    let is_over = session.phase == OnlinePhase::InMatch && !match_state.is_running();
+    if let Some(reason) = lifecycle.reason_to_go.take() {
+        if is_over {
+            // There is no room any more, but the results can still be read.
+            hang_up(session, transport);
+            session.room = None;
+        } else {
+            disconnect(session, transport);
+            NextState::set_if_neq(&mut next_state, AppScreen::OnlineLobby);
+        }
+        session.say(reason);
         *lifecycle = default();
-        next_state.set(AppScreen::OnlineLobby);
         return;
     }
-    if let Some(reason) = lifecycle.connection_lost.take() {
+    if std::mem::take(&mut lifecycle.is_connection_lost) {
         lose_everybody(session, transport, &mut lifecycle);
         recovery::request_recovery(transport);
-        let text = t("正在恢复连接", "Reconnecting");
-        session.say(format!("{text}: {reason}"));
+        session.say(t(
+            "连接中断，正在重新连接…",
+            "The connection is lost. Reconnecting…",
+        ));
     }
     if std::mem::take(&mut lifecycle.leave) {
-        if session.is_host
-            && let Some(socket) = transport.socket.as_mut()
-        {
-            let _ = talk::send_to_all(socket, &Talk::Closed);
-        }
         disconnect(session, transport);
         *lifecycle = default();
         next_state.set(AppScreen::MainMenu);
@@ -108,9 +157,8 @@ pub(super) fn process_lifecycle(
     if session.phase != OnlinePhase::InMatch {
         return;
     }
-    let is_over = !match_state.is_running();
     if session.is_host {
-        for player in lifecycle.give_up_on(time.delta_secs()) {
+        for player in lifecycle.give_up_on(waited(&time)) {
             let team = session
                 .running
                 .as_ref()
@@ -122,36 +170,73 @@ pub(super) fn process_lifecycle(
         if wants_back || (guest_wants_back && is_over) {
             host_goes_back(session, transport, &mut lifecycle, &mut next_state);
         }
-    } else if wants_back && !is_over {
-        session.say(t(
-            "对局进行中，只有房主可以结束",
-            "Only the host can end a running match",
-        ));
-    } else if wants_back {
+    } else if wants_back && is_over {
         let host = transport.socket.as_mut().zip(session.host_peer);
         let asked = host.map(|(socket, host)| talk::send(socket, host, &Talk::MayWeGoBack));
         session.say(match asked {
             Some(Ok(())) => t("等待房主…", "Waiting for the host…").to_string(),
-            Some(Err(error)) => error,
-            None => t("房主不在线", "The host isn't responding").to_string(),
+            Some(Err(problem)) => problem,
+            None => host_has_left().to_string(),
         });
     }
 }
 
-/// Nobody starts to dig before the others see the battlefield.
+/// What everybody in a match has to know about the connections: what is wrong, and what one waits
+/// for.
+pub(crate) fn trouble(
+    session: &OnlineSession,
+    lifecycle: &OnlineLifecycle,
+) -> Option<(String, String)> {
+    if session.phase != OnlinePhase::InMatch {
+        return None;
+    }
+    if !session.status.is_empty() {
+        return Some((session.status.clone(), String::new()));
+    }
+    if !session.is_host && session.silence > SILENCE_SECONDS {
+        // The connection stands, but the machine of the host sleeps or has too much to do.
+        let host = session.lobby.as_ref()?.name_of(HOST_PLAYER)?;
+        let title = format!("{host}{}", t(" 没有响应", " does not answer"));
+        let text = t(
+            "对方恢复后战斗继续。",
+            "The battle goes on as soon as they do.",
+        );
+        return Some((title, text.into()));
+    }
+    let away = lifecycle.away.iter();
+    let (player, left) = away.min_by(|a, b| a.1.total_cmp(b.1))?;
+    let name = session.lobby.as_ref()?.name_of(*player)?;
+    let seconds = left.max(0.0).ceil() as u32;
+    let title = format!("{name}{}", t(" 掉线了", " has lost the connection"));
+    let text = match current_language() {
+        Language::Zh => format!("还等 {seconds} 秒"),
+        Language::En => format!("{seconds} seconds left to come back"),
+    };
+    Some((title, text))
+}
+
+/// Nobody starts to dig before the others see the battlefield, and a guest sees nothing before the
+/// host shows something.
 pub(super) fn wait_for_each_other(
     time: Res<Time<Real>>,
     session: Res<OnlineSession>,
+    replica: Res<world::Replica>,
     mut transport: ResMut<OnlineTransport>,
     mut lifecycle: ResMut<OnlineLifecycle>,
     mut flow: ResMut<MatchFlow>,
 ) {
-    if session.phase != OnlinePhase::InMatch {
-        return;
-    }
-    let waits = session.is_host && lifecycle.waits(time.delta_secs());
+    let waits = match (session.phase, session.is_host) {
+        (OnlinePhase::InMatch, true) => lifecycle.waits(time.delta_secs()),
+        (OnlinePhase::InMatch, false) => {
+            !replica.has_picture() && session.silence < LOADING_SECONDS
+        }
+        _ => false,
+    };
     if flow.is_waiting != waits {
         flow.is_waiting = waits;
+    }
+    if session.phase != OnlinePhase::InMatch {
+        return;
     }
     if !session.is_host
         && !flow.is_covered
@@ -174,7 +259,8 @@ fn lose_everybody(
     let is_running = session.phase == OnlinePhase::InMatch;
     if let Some((room, lobby)) = session.host_room.as_mut().zip(session.lobby.as_mut()) {
         for peer in room.peers() {
-            if let Some(player) = room.disconnect(lobby, peer).filter(|_| is_running) {
+            let player = room.disconnect(lobby, peer, is_running);
+            if let Some(player) = player.filter(|_| is_running) {
                 lifecycle.note_disconnect(player);
             }
         }
@@ -211,7 +297,7 @@ pub(super) fn go_back_to_lobby(
     session.phase = OnlinePhase::Lobby;
     session.say("");
     *lifecycle = default();
-    next_state.set(AppScreen::OnlineLobby);
+    next_state.set_if_neq(AppScreen::OnlineLobby);
 }
 
 #[cfg(test)]
@@ -231,6 +317,118 @@ mod tests {
     }
 
     #[test]
+    fn nobody_waits_for_a_player_who_has_said_goodbye() {
+        let mut lifecycle = OnlineLifecycle::default();
+        lifecycle.note_disconnect(2);
+        lifecycle.note_disconnect(3);
+        lifecycle.note_goodbye(3);
+        assert_eq!(lifecycle.give_up_on(0.01), [3]);
+    }
+
+    #[test]
+    fn a_door_that_nobody_opens_stays_shut_and_says_so() {
+        let mut app = build_game_app(GameAppMode::Headless);
+        let world = app.world_mut();
+        world.resource_mut::<OnlineSession>().phase = OnlinePhase::Connecting;
+        world.resource_mut::<OnlineLifecycle>().knocking = KNOCKING_SECONDS;
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_secs_f32(0.1));
+        world.run_system_cached(process_lifecycle).unwrap();
+        let session = world.resource::<OnlineSession>();
+        assert_eq!(session.phase, OnlinePhase::Home);
+        assert_eq!(session.status, no_service());
+    }
+
+    #[test]
+    fn the_host_sees_who_is_away_and_how_long_one_waits() {
+        let mut lobby = Lobby::new("Host".into());
+        lobby.seats[1].occupant = Occupant::Human {
+            player: 2,
+            name: "Bea".into(),
+            ready: true,
+        };
+        let mut session = OnlineSession {
+            lobby: Some(lobby),
+            phase: OnlinePhase::InMatch,
+            is_host: true,
+            ..default()
+        };
+        let mut lifecycle = OnlineLifecycle::default();
+        assert_eq!(trouble(&session, &lifecycle), None);
+        lifecycle.note_disconnect(2);
+        lifecycle.give_up_on(10.0);
+        let (title, text) = trouble(&session, &lifecycle).unwrap();
+        assert!(title.starts_with("Bea ") && text.starts_with("20 "));
+        lifecycle.note_return(2);
+        assert_eq!(trouble(&session, &lifecycle), None);
+        session.say("Reconnecting");
+        assert_eq!(trouble(&session, &lifecycle).unwrap().0, "Reconnecting");
+    }
+
+    /// A guest in a match, without a connection.
+    fn guest() -> App {
+        let mut app = build_game_app(GameAppMode::Headless);
+        let mut session = app.world_mut().resource_mut::<OnlineSession>();
+        session.sit_in(Lobby::new("Keen".into()), 2);
+        session.phase = OnlinePhase::InMatch;
+        app
+    }
+
+    #[test]
+    fn a_guest_is_told_when_the_host_shows_nothing_new() {
+        let mut app = guest();
+        let mut session = app.world_mut().resource_mut::<OnlineSession>();
+        let lifecycle = OnlineLifecycle::default();
+        session.silence = SILENCE_SECONDS;
+        assert_eq!(trouble(&session, &lifecycle), None);
+        session.silence += 1.0;
+        let (title, _) = trouble(&session, &lifecycle).unwrap();
+        assert!(title.starts_with("Keen "), "{title}");
+        session.is_host = true;
+        assert_eq!(trouble(&session, &lifecycle), None);
+    }
+
+    #[test]
+    fn a_guest_waits_for_the_first_picture_but_not_for_ever() {
+        let mut app = guest();
+        let world = app.world_mut();
+        let waits = |world: &mut World, silence: f32| {
+            world.resource_mut::<OnlineSession>().silence = silence;
+            world.run_system_cached(wait_for_each_other).unwrap();
+            world.resource::<MatchFlow>().is_waiting
+        };
+        assert!(waits(world, 1.0));
+        assert!(!waits(world, LOADING_SECONDS));
+        assert!(waits(world, 1.0));
+        world.resource_mut::<OnlineSession>().phase = OnlinePhase::Home;
+        assert!(!waits(world, 1.0), "nobody else is there");
+        world.resource_mut::<OnlineSession>().phase = OnlinePhase::InMatch;
+        world.resource_mut::<world::Replica>().show_something();
+        assert!(!waits(world, 1.0));
+    }
+
+    #[test]
+    fn who_reads_the_results_is_not_put_out_when_the_host_leaves() {
+        let mut app = build_game_app(GameAppMode::Headless);
+        let world = app.world_mut();
+        let mut session = world.resource_mut::<OnlineSession>();
+        session.sit_in(Lobby::new("Host".into()), 2);
+        session.phase = OnlinePhase::InMatch;
+        assert!(session.room_code().is_some());
+        let mut battle = world.resource_mut::<MatchState>();
+        battle.finish_if_not_set(MatchPhase::HumanVictory, "over");
+        world.resource_mut::<OnlineLifecycle>().put_out("gone");
+        world.run_system_cached(process_lifecycle).unwrap();
+        let session = world.resource::<OnlineSession>();
+        assert_eq!(session.phase, OnlinePhase::InMatch);
+        assert_eq!(session.status, "gone");
+        assert_eq!(session.room_code(), None, "nobody can go back to it");
+        let next = world.resource::<NextState<AppScreen>>();
+        assert!(matches!(next, NextState::Unchanged));
+    }
+
+    #[test]
     fn the_host_waits_for_guests_who_load_but_not_for_ever() {
         let mut lobby = Lobby::new("Host".into());
         for (seat, player) in [(1, 2), (2, 3)] {
@@ -238,7 +436,6 @@ mod tests {
                 player,
                 name: "Guest".into(),
                 ready: true,
-                connected: true,
             };
         }
         let mut lifecycle = OnlineLifecycle::of_match(Some(&lobby));

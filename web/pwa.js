@@ -10,19 +10,19 @@ let language = 'en';
 const copy = {
   en: {
     title: 'Add to your home screen', button: 'Add to home screen', native: 'Install game', close: 'Got it',
-    summary: 'More room for the battlefield. Launch from your home screen for the app experience.',
-    note: 'The first launch needs an internet connection. Adding a shortcut may still open a browser on some devices.',
-    ios: ['Open this page in Safari.', 'Tap Share, then “Add to Home Screen”.', 'Keep “Open as Web App” enabled if shown. Tap Add, then launch the new icon.'],
-    android: ['Open your browser menu (⋮ or ☰).', 'Choose “Install app” or “Add to Home screen”.', 'Confirm, then launch Open RTS from the new home screen icon.'],
-    desktop: ['Open your browser menu.', 'Choose “Install Open RTS” or “Install this site as an app”.', 'Launch the game from the installed app.'],
+    summary: 'From an icon on your home screen the game fills the whole screen.',
+    note: 'The first start needs a connection. On some devices the icon still opens the browser.',
+    ios: ['Open this page in Safari.', 'Tap Share, then “Add to Home Screen”.', 'Leave “Open as Web App” switched on if you see it. Tap “Add”, then start the game from its new icon.'],
+    android: ['Open your browser menu (⋮ or ☰).', 'Choose “Install app” or “Add to Home screen”.', 'Confirm, then start the game from its new icon.'],
+    desktop: ['Open your browser menu.', 'Choose “Install Open RTS” or “Install this site as an app”.', 'Start the game from its own icon.'],
   },
   'zh-CN': {
     title: '添加到桌面', button: '添加到桌面', native: '安装游戏', close: '知道了',
-    summary: '给战场更多空间。添加到桌面后，从游戏图标启动。',
-    note: '首次启动需要联网。部分设备添加的是快捷方式，仍可能显示浏览器栏。',
-    ios: ['使用 Safari 打开当前页面。', '点击分享按钮，再选择“添加到主屏幕”。', '如有“作为网页 App 打开”，请保持开启。点击添加，再从桌面图标启动。'],
-    android: ['打开浏览器菜单（⋮ 或 ☰）。', '选择“安装应用”或“添加到主屏幕／桌面”。', '确认添加，再从桌面的游戏图标启动。'],
-    desktop: ['打开浏览器菜单。', '选择“安装 Open RTS”或“将此站点作为应用安装”。', '从安装后的游戏图标启动。'],
+    summary: '添加到桌面后，从图标启动即可全屏游玩。',
+    note: '首次启动需要联网。在部分设备上，图标仍会用浏览器打开游戏。',
+    ios: ['使用 Safari 打开当前页面。', '点击“分享”，再选择“添加到主屏幕”。', '如果出现“作为网页 App 打开”，请保持开启。点击“添加”，然后从新图标启动游戏。'],
+    android: ['打开浏览器菜单（⋮ 或 ☰）。', '选择“安装应用”或“添加到主屏幕”。', '确认添加，然后从新图标启动游戏。'],
+    desktop: ['打开浏览器菜单。', '选择“安装 Open RTS”或“将此站点作为应用安装”。', '从游戏自己的图标启动。'],
   },
 };
 function render() {

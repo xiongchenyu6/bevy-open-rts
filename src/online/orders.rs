@@ -2,35 +2,20 @@
 
 use super::*;
 
-/// Commands in the order they were given, each with a number.
+/// Commands in the order they were given. Each is sent once, and the channel keeps the order.
 #[derive(Resource, Default)]
-pub(super) struct CommandOutbox {
-    last: u64,
-    waiting: VecDeque<(u64, PlayerCommand<StableId>)>,
-}
+pub(super) struct CommandOutbox(VecDeque<PlayerCommand<StableId>>);
 
 /// Commands that the host has got, with the player who gave them.
 #[derive(Resource, Default)]
-pub(super) struct CommandInbox {
-    last: HashMap<u64, u64>,
-    waiting: VecDeque<(u64, PlayerCommand<StableId>)>,
-}
+pub(super) struct CommandInbox(VecDeque<(u64, PlayerCommand<StableId>)>);
 
 impl CommandInbox {
-    /// Takes a command unless it is old or makes no sense.
-    pub(super) fn accept(
-        &mut self,
-        player: u64,
-        number: u64,
-        command: PlayerCommand<StableId>,
-    ) -> bool {
-        let last = self.last.entry(player).or_default();
-        let is_good = number > *last && command.is_sound();
-        if is_good {
-            *last = number;
-            self.waiting.push_back((player, command));
+    /// Takes a command unless it makes no sense.
+    pub(super) fn accept(&mut self, player: u64, command: PlayerCommand<StableId>) {
+        if command.is_sound() {
+            self.0.push_back((player, command));
         }
-        is_good
     }
 }
 
@@ -51,25 +36,20 @@ pub(super) fn send_commands(
             .command
             .with_names(|thing| ids.get(thing).ok().copied())
         {
-            outbox.last += 1;
-            let number = outbox.last;
-            outbox.waiting.push_back((number, command));
+            outbox.0.push_back(command);
         }
     }
     let Some((socket, host)) = transport.socket.as_mut().zip(session.host_peer) else {
         return;
     };
-    while let Some((number, command)) = outbox.waiting.front() {
-        let talk = Talk::PlayerCommand {
-            number: *number,
-            command: command.clone(),
-        };
+    while let Some(command) = outbox.0.front() {
+        let talk = Talk::PlayerCommand(command.clone());
         if let Err(error) = talk::send(socket, host, &talk) {
             // It stays in the queue until the host is there again.
             session.say(error);
             return;
         }
-        outbox.waiting.pop_front();
+        outbox.0.pop_front();
     }
 }
 
@@ -80,14 +60,14 @@ pub(super) fn receive_commands(
     mut told: MessageWriter<TeamCommand>,
     things: Query<(Entity, &StableId)>,
 ) {
-    if inbox.waiting.is_empty() {
+    if inbox.0.is_empty() {
         return;
     }
     let things = things
         .iter()
         .map(|(entity, id)| (*id, entity))
         .collect::<HashMap<_, _>>();
-    for (player, command) in std::mem::take(&mut inbox.waiting) {
+    for (player, command) in std::mem::take(&mut inbox.0) {
         let team = session
             .running
             .as_ref()
@@ -111,24 +91,16 @@ mod tests {
     }
 
     #[test]
-    fn each_command_of_a_player_counts_once_and_in_order() {
-        let mut inbox = CommandInbox::default();
-        assert!(inbox.accept(2, 1, stop(1)));
-        assert!(!inbox.accept(2, 1, stop(1)), "the same again");
-        assert!(inbox.accept(3, 1, stop(1)), "somebody else counts alone");
-        assert!(inbox.accept(2, 5, stop(1)));
-        assert!(!inbox.accept(2, 4, stop(1)), "too late");
-    }
-
-    #[test]
     fn nonsense_is_not_taken() {
         let mut inbox = CommandInbox::default();
-        assert!(!inbox.accept(2, 1, stop(100_000)));
+        inbox.accept(2, stop(100_000));
         let nowhere = PlayerCommand::Power {
             power: SupportPowerKind::RadarSweep,
             target: Vec3::NAN,
         };
-        assert!(!inbox.accept(2, 1, nowhere));
-        assert!(inbox.accept(2, 1, stop(1)), "the number is still free");
+        inbox.accept(2, nowhere);
+        assert!(inbox.0.is_empty());
+        inbox.accept(2, stop(1));
+        assert_eq!(inbox.0.len(), 1);
     }
 }

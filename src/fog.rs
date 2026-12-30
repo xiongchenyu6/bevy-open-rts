@@ -207,6 +207,12 @@ impl FogOfWar {
         &self.shown[row * FOG_TEXELS..(row + 1) * FOG_TEXELS]
     }
 
+    /// The picture shows everything that is known.
+    #[cfg(test)]
+    pub(crate) fn is_finished(&self) -> bool {
+        self.changed.is_empty() && self.gliding.is_empty()
+    }
+
     /// Whether the player sees the place now.
     pub(crate) fn is_seen(&self, place: Vec3, bounds: MapBounds) -> bool {
         self.shown[Self::cell(place, bounds)].x > 0.5
@@ -328,10 +334,11 @@ pub(crate) fn initial_visibility_state(team: Team, visible_team: Team) -> Visibi
 }
 
 /// Remembers what the viewing player and allies see now and draws it into the fog picture that
-/// every world material reads (red: seen now, green: seen before).
+/// every world material reads (red: seen now, green: seen before). The picture is finished also while
+/// the battle stands still.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_fog_of_war(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     visible_player: Res<VisiblePlayer>,
     relations: Res<TeamRelations>,
     bounds: Res<MapBounds>,

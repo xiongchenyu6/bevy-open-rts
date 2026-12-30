@@ -485,7 +485,7 @@ fn show_plan(
     ));
 }
 
-/// Pictures for the menus show the battlefield without bars and rings.
+/// Pictures for the menus show the battlefield without bars, rings and buttons.
 #[derive(Resource)]
 pub(crate) struct Unmarked;
 

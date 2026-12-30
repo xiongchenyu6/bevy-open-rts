@@ -9,7 +9,7 @@ pub(crate) struct CoversBattlefield;
 
 /// A mouse that moves further than this while pressed draws a frame.
 const MOUSE_SLACK_PX: f32 = 6.0;
-const FINGER_SLACK_PX: f32 = 12.0;
+pub(crate) const FINGER_SLACK_PX: f32 = 12.0;
 /// A finger that rests this long before it moves draws a frame instead of moving the view.
 const HOLD_SECONDS: f32 = 0.32;
 /// Room beside a thing in which it can still be hit, per metre from the camera.
@@ -36,15 +36,24 @@ pub(crate) struct PointerInput {
     pub(crate) frame: Option<Rect>,
     /// A frame that has just been finished.
     pub(crate) framed: Option<Rect>,
-    /// Way of the finger that moves the view, in pixels.
-    pub(crate) pan: Vec2,
-    /// How much further apart two fingers are than in the last frame.
-    pub(crate) spread: f32,
+    /// Fingers that hold the ground and move the view with it.
+    pub(crate) grip: Option<Grip>,
     press: Option<Press>,
+}
+
+/// The places are those of one finger, or of the middle between two.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Grip {
+    /// Where it took hold.
+    pub(crate) from: Vec2,
+    pub(crate) at: Vec2,
+    /// Pixels between two fingers.
+    pub(crate) apart: Option<f32>,
 }
 
 #[derive(Debug)]
 struct Press {
+    /// Where it began, or where the fingers took hold of the ground.
     start: Vec2,
     covered: bool,
     seconds: f32,
@@ -58,9 +67,6 @@ enum Gesture {
     Pan,
     Zoom,
 }
-
-/// Where the fingers are: place and movement of each.
-type Fingers = Vec<(Vec2, Vec2)>;
 
 impl PointerInput {
     fn next_frame(&mut self) {
@@ -106,39 +112,60 @@ impl PointerInput {
         }
     }
 
-    fn fingers(&mut self, fingers: &Fingers, lifted: Option<Vec2>, dt: f32) {
-        match fingers.as_slice() {
+    /// `fingers` are the places of all fingers, always in the same order, and `lifted` is where one
+    /// left the screen.
+    fn fingers(&mut self, fingers: &[Vec2], lifted: Option<Vec2>, dt: f32) {
+        match fingers {
             [] => {
                 if let Some(at) = lifted {
+                    self.finger(at, dt);
                     self.release(at);
                 }
                 self.press = None;
             }
-            [(at, moved)] => {
-                let covered = self.covered;
-                let press = self.press.get_or_insert_with(|| Press::new(*at, covered));
-                press.seconds += dt;
-                if press.gesture == Gesture::Click && at.distance(press.start) >= FINGER_SLACK_PX {
-                    press.gesture = if press.seconds >= HOLD_SECONDS {
-                        Gesture::Frame
-                    } else {
-                        Gesture::Pan
-                    };
-                }
-                self.frame = press.frame(*at);
-                if press.gesture == Gesture::Pan && !press.covered {
-                    self.pan = *moved;
-                }
-            }
-            [(a, a_moved), (b, b_moved), ..] => {
+            [at] => self.finger(*at, dt),
+            [a, b, ..] => {
+                let middle = a.midpoint(*b);
                 let press = self.press.get_or_insert_with(|| Press::new(*a, false));
-                press.gesture = Gesture::Zoom;
+                if press.gesture != Gesture::Zoom {
+                    press.gesture = Gesture::Zoom;
+                    press.start = middle;
+                }
                 if !press.covered {
-                    self.pan = (*a_moved + *b_moved) * 0.5;
-                    let before = (*a - *a_moved).distance(*b - *b_moved).max(1.0);
-                    self.spread = a.distance(*b) / before - 1.0;
+                    self.grip = Some(Grip {
+                        from: press.start,
+                        at: middle,
+                        apart: Some(a.distance(*b)),
+                    });
                 }
             }
+        }
+    }
+
+    /// The only finger, `dt` seconds after the last picture.
+    fn finger(&mut self, at: Vec2, dt: f32) {
+        let Some(press) = &mut self.press else {
+            self.press = Some(Press::new(at, self.covered));
+            return;
+        };
+        let way = at - press.start;
+        if press.gesture == Gesture::Click && way.length() >= FINGER_SLACK_PX {
+            press.gesture = if press.seconds >= HOLD_SECONDS {
+                Gesture::Frame
+            } else {
+                press.start += way.normalize() * FINGER_SLACK_PX;
+                Gesture::Pan
+            };
+        }
+        // Whoever moves now has rested until the last picture and not until this one.
+        press.seconds += dt;
+        self.frame = press.frame(at);
+        if press.gesture == Gesture::Pan && !press.covered {
+            self.grip = Some(Grip {
+                from: press.start,
+                at,
+                apart: None,
+            });
         }
     }
 
@@ -186,15 +213,17 @@ pub(crate) fn read_pointer(
         return;
     };
     input.next_frame();
-    let fingers = touches
+    let mut fingers = touches
         .iter()
-        .map(|touch| (touch.position(), touch.delta()))
-        .collect::<Fingers>();
+        .map(|touch| (touch.id(), touch.position()))
+        .collect::<Vec<_>>();
+    fingers.sort_unstable_by_key(|(id, _)| *id);
+    let fingers = fingers.into_iter().map(|(_, at)| at).collect::<Vec<_>>();
     let lifted = touches
         .iter_just_released()
         .next()
         .map(|touch| touch.position());
-    let finger = fingers.first().map(|finger| finger.0).or(lifted);
+    let finger = fingers.first().copied().or(lifted);
     input.follow(finger, window.cursor_position());
     input.covered = input.at.is_some_and(|at| {
         let at = at * window.scale_factor();
@@ -203,7 +232,15 @@ pub(crate) fn read_pointer(
             .any(|(node, place, visible)| visible.get() && node.contains_point(*place, at))
     });
     match input.at {
-        _ if input.is_finger => input.fingers(&fingers, lifted, time.delta_secs()),
+        _ if input.is_finger => {
+            // One can come and go between two pictures.
+            if fingers.is_empty()
+                && let Some(came) = touches.iter_just_pressed().next()
+            {
+                input.finger(came.position(), 0.0);
+            }
+            input.fingers(&fingers, lifted, time.delta_secs());
+        }
         Some(at) => input.mouse(at, &buttons),
         None => input.press = None,
     }
@@ -259,7 +296,8 @@ impl BattlePointer<'_, '_> {
             .map(|(_, thing)| thing)
     }
 
-    fn ray(&self, at: Vec2) -> Option<Ray3d> {
+    /// From the camera through a place on the screen.
+    pub(crate) fn ray(&self, at: Vec2) -> Option<Ray3d> {
         let (camera, view) = self.cameras.single().ok()?;
         camera.viewport_to_world(view, at).ok()
     }
@@ -284,47 +322,55 @@ fn pass(ray: Ray3d, foot: Vec3, radius: f32) -> (f32, f32) {
 mod tests {
     use super::*;
 
-    fn finger(input: &mut PointerInput, at: Vec2, moved: Vec2, dt: f32) {
+    fn finger(input: &mut PointerInput, at: Vec2, dt: f32) {
         input.next_frame();
-        input.fingers(&vec![(at, moved)], None, dt);
+        input.fingers(&[at], None, dt);
     }
 
     fn lift(input: &mut PointerInput, at: Vec2) {
         input.next_frame();
-        input.fingers(&Vec::new(), Some(at), 0.016);
+        input.fingers(&[], Some(at), 0.016);
     }
 
     #[test]
     fn a_short_touch_is_a_click() {
         let mut input = PointerInput::default();
         let at = Vec2::new(200.0, 100.0);
-        finger(&mut input, at, Vec2::ZERO, 0.05);
+        finger(&mut input, at, 0.05);
         assert_eq!(input.click, None);
-        lift(&mut input, at);
-        assert_eq!(input.click, Some(at));
+        lift(&mut input, at + 5.0);
+        assert_eq!(input.click, Some(at + 5.0));
     }
 
     #[test]
-    fn a_finger_that_moves_at_once_moves_the_view() {
+    fn a_finger_that_moves_at_once_holds_the_ground() {
         let mut input = PointerInput::default();
-        finger(&mut input, Vec2::splat(100.0), Vec2::ZERO, 0.016);
-        finger(
-            &mut input,
-            Vec2::new(140.0, 100.0),
-            Vec2::new(40.0, 0.0),
-            0.016,
-        );
-        assert_eq!(input.pan, Vec2::new(40.0, 0.0));
-        lift(&mut input, Vec2::new(140.0, 100.0));
+        let start = Vec2::splat(100.0);
+        let grip = |x: f32| {
+            Some(Grip {
+                from: start + Vec2::X * FINGER_SLACK_PX,
+                at: start + Vec2::X * x,
+                apart: None,
+            })
+        };
+        finger(&mut input, start, 0.2);
+        assert_eq!(input.grip, None);
+        finger(&mut input, start + Vec2::X * 40.0, 0.2);
+        assert_eq!(input.grip, grip(40.0));
+        finger(&mut input, start + Vec2::X * 40.0, 0.2);
+        assert_eq!(input.grip, grip(40.0));
+        lift(&mut input, start + Vec2::X * 60.0);
+        assert_eq!(input.grip, grip(60.0));
         assert_eq!((input.click, input.framed), (None, None));
     }
 
     #[test]
     fn a_finger_that_rests_first_draws_a_frame() {
         let mut input = PointerInput::default();
-        finger(&mut input, Vec2::splat(100.0), Vec2::ZERO, 0.4);
-        finger(&mut input, Vec2::splat(180.0), Vec2::splat(80.0), 0.016);
-        assert_eq!(input.pan, Vec2::ZERO);
+        finger(&mut input, Vec2::splat(100.0), 0.016);
+        finger(&mut input, Vec2::splat(100.0), 0.4);
+        finger(&mut input, Vec2::splat(180.0), 0.016);
+        assert_eq!(input.grip, None);
         lift(&mut input, Vec2::splat(180.0));
         assert_eq!(
             input.framed,
@@ -335,15 +381,21 @@ mod tests {
     #[test]
     fn two_fingers_zoom_and_never_click() {
         let mut input = PointerInput::default();
-        input.fingers(&vec![(Vec2::new(100.0, 0.0), Vec2::ZERO)], None, 0.016);
+        let one = Vec2::new(100.0, 0.0);
+        finger(&mut input, one, 0.016);
         input.next_frame();
-        let pair = vec![
-            (Vec2::new(100.0, 0.0), Vec2::ZERO),
-            (Vec2::new(300.0, 0.0), Vec2::new(100.0, 0.0)),
-        ];
-        input.fingers(&pair, None, 0.016);
-        assert!((input.spread - 1.0).abs() < 1e-4);
-        lift(&mut input, Vec2::new(100.0, 0.0));
+        input.fingers(&[one, Vec2::new(300.0, 0.0)], None, 0.016);
+        let middle = Vec2::new(200.0, 0.0);
+        let grip = Grip {
+            from: middle,
+            at: middle,
+            apart: Some(200.0),
+        };
+        assert_eq!(input.grip, Some(grip));
+        // The one that stays does nothing more.
+        finger(&mut input, Vec2::new(150.0, 0.0), 0.016);
+        assert_eq!(input.grip, None);
+        lift(&mut input, one);
         assert_eq!(input.click, None);
     }
 

@@ -2,18 +2,20 @@
 //! and keyboard, and a few things that a player cannot do.
 
 use bevy::{
-    camera::RenderTarget,
+    app::PluginGroupBuilder,
+    camera::{RenderTarget, ScalingMode, visibility::VisibilitySystems},
     diagnostic::DiagnosticsStore,
     ecs::system::RunSystemOnce,
     input::{
         ButtonState,
-        keyboard::KeyboardInput,
+        keyboard::{Key, KeyboardInput, NativeKey, NativeKeyCode},
         mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel},
         touch::{TouchInput, TouchPhase},
     },
     render::{diagnostic::RenderDiagnosticsPlugin, render_resource::TextureFormat},
+    transform::TransformSystems,
     ui::UiSystems,
-    window::{WindowRef, WindowResolution},
+    window::{WindowEvent, WindowRef, WindowResolution},
 };
 
 use crate::*;
@@ -28,27 +30,36 @@ pub struct ShotCanvas(pub Handle<Image>);
 #[derive(Component)]
 struct DrawsOnCanvas;
 
+/// What the game is made of, but for the window: pointer, keys and fingers come from whoever runs it.
+pub(crate) fn plugins_without_window(width: u32, height: u32) -> PluginGroupBuilder {
+    DefaultPlugins
+        .build()
+        .disable::<bevy::winit::WinitPlugin>()
+        .set(asset_plugin())
+        .set(WindowPlugin {
+            // Nobody opens it, but the pointer needs one to be in.
+            primary_window: Some(Window {
+                resolution: WindowResolution::new(width, height),
+                ..default()
+            }),
+            exit_condition: bevy::window::ExitCondition::DontExit,
+            ..default()
+        })
+}
+
 /// The whole game with sound and picture, but without a window. `frame` is the time that passes
 /// with every update. `CAPTURE_LOG=1` turns the log on.
 pub fn build_shot_app(width: u32, height: u32, frame: std::time::Duration) -> App {
-    let mut plugins = DefaultPlugins.build().disable::<bevy::winit::WinitPlugin>();
+    let mut plugins = plugins_without_window(width, height);
     plugins = if std::env::var_os("CAPTURE_LOG").is_some() {
         plugins.set(log_plugin())
     } else {
         plugins.disable::<bevy::log::LogPlugin>()
     };
     let mut app = App::new();
-    app.add_plugins(plugins.set(asset_plugin()).set(WindowPlugin {
-        // Nobody opens it, but the pointer needs one to be in.
-        primary_window: Some(Window {
-            resolution: WindowResolution::new(width, height),
-            ..default()
-        }),
-        exit_condition: bevy::window::ExitCondition::DontExit,
-        ..default()
-    }))
-    .add_plugins(RenderDiagnosticsPlugin)
-    .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
+    app.add_plugins(plugins)
+        .add_plugins(RenderDiagnosticsPlugin)
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
     add_match(&mut app);
     add_presentation(&mut app);
     // The pictures are sharp, however long they take.
@@ -63,6 +74,7 @@ pub fn build_shot_app(width: u32, height: u32, frame: std::time::Duration) -> Ap
         .add_systems(
             PreUpdate,
             (
+                apply_preferences,
                 look_at_window.before(UiSystems::Focus),
                 look_at_canvas.after(UiSystems::Focus),
             ),
@@ -113,17 +125,23 @@ pub fn shot_is_ready(app: &App) -> bool {
     *app.world().resource::<State<AppScreen>>().get() == AppScreen::MainMenu
 }
 
-/// Starts a match on a map: a person against a computer player, or alone with `None`.
+/// Starts a match on a map: a person against a computer player, as from the page for skirmishes.
 pub fn shot_start_match(app: &mut App, map: &str) -> Result<(), String> {
     let map = skirmish_map(map).ok_or_else(|| format!("{map}: no such map"))?;
-    app.insert_resource(MatchSetupSettings {
-        map_id: map.id,
-        ..default()
-    });
+    let mut lobby = Lobby::skirmish();
+    lobby.change(LobbyCommand::Map(map.id));
+    let settings = lobby.skirmish_settings();
+    app.insert_resource(settings.expect("there are two sides"));
     app.world_mut()
         .resource_mut::<NextState<AppScreen>>()
         .set(AppScreen::InMatch);
     Ok(())
+}
+
+pub fn shot_leave(app: &mut App) {
+    app.world_mut()
+        .resource_mut::<NextState<AppScreen>>()
+        .set(AppScreen::MainMenu);
 }
 
 /// Starts a match of two computer players that is seen from above, without fog.
@@ -250,53 +268,103 @@ pub fn shot_move_pointer(app: &mut App, at: Vec2) {
     if let Ok(mut window) = windows.single_mut(world) {
         window.set_cursor_position(Some(at));
     }
+    let window = window_of(app);
+    put_in(
+        app,
+        CursorMoved {
+            window,
+            position: at,
+            delta: None,
+        },
+    );
+}
+
+/// The engine passes all input on in two ways, and its parts listen to one or the other.
+fn put_in<T: Message + Clone + Into<WindowEvent>>(app: &mut App, input: T) {
+    let world = app.world_mut();
+    world.write_message::<WindowEvent>(input.clone().into());
+    world.write_message(input);
 }
 
 pub fn shot_press_button(app: &mut App, button: MouseButton, is_down: bool) {
     let window = window_of(app);
-    app.world_mut().write_message(MouseButtonInput {
-        button,
-        state: state(is_down),
-        window,
-    });
+    put_in(
+        app,
+        MouseButtonInput {
+            button,
+            state: state(is_down),
+            window,
+        },
+    );
 }
 
 pub fn shot_press_key(app: &mut App, key_code: KeyCode, is_down: bool) {
-    let window = window_of(app);
-    app.world_mut().write_message(KeyboardInput {
+    press_key(
+        app,
         key_code,
-        logical_key: bevy::input::keyboard::Key::Unidentified(
-            bevy::input::keyboard::NativeKey::Unidentified,
-        ),
-        state: state(is_down),
-        text: None,
-        repeat: false,
-        window,
-    });
+        Key::Unidentified(NativeKey::Unidentified),
+        is_down,
+    );
+}
+
+/// A key that writes this letter.
+pub fn shot_press_letter(app: &mut App, letter: char, is_down: bool) {
+    let nameless = KeyCode::Unidentified(NativeKeyCode::Unidentified);
+    press_key(
+        app,
+        nameless,
+        Key::Character(letter.to_string().into()),
+        is_down,
+    );
+}
+
+fn press_key(app: &mut App, key_code: KeyCode, logical_key: Key, is_down: bool) {
+    let window = window_of(app);
+    let text = match &logical_key {
+        Key::Character(text) if is_down => Some(text.clone()),
+        _ => None,
+    };
+    put_in(
+        app,
+        KeyboardInput {
+            key_code,
+            logical_key,
+            state: state(is_down),
+            text,
+            repeat: false,
+            window,
+        },
+    );
 }
 
 /// Turns the wheel, up is positive.
 pub fn shot_turn_wheel(app: &mut App, lines: f32) {
     let window = window_of(app);
-    app.world_mut().write_message(MouseWheel {
-        unit: MouseScrollUnit::Line,
-        x: 0.0,
-        y: lines,
-        window,
-        phase: TouchPhase::Moved,
-    });
+    put_in(
+        app,
+        MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: lines,
+            window,
+            phase: TouchPhase::Moved,
+        },
+    );
 }
 
 /// A finger touches the screen, moves on it or leaves it.
 pub fn shot_touch(app: &mut App, finger: u64, position: Vec2, phase: TouchPhase) {
     let window = window_of(app);
-    app.world_mut().write_message(TouchInput {
-        phase,
-        position,
-        window,
-        force: None,
-        id: finger,
-    });
+    put_in(
+        app,
+        TouchInput {
+            phase,
+            position,
+            window,
+            force: None,
+            id: finger,
+        },
+    );
 }
 
 /// The middle of a piece of the interface that can be pressed, by its name or by the text on it.
@@ -313,6 +381,11 @@ pub fn shot_find_control(app: &mut App, name: &str) -> Option<Vec2> {
         })
         .map(|(entity, ..)| entity)?;
     Some(world.get::<UiGlobalTransform>(found)?.translation / scale)
+}
+
+/// Opens the campaign up to the mission after these.
+pub fn shot_win_missions(app: &mut App, count: usize) {
+    app.insert_resource(CampaignProgress::with_missions_won(count));
 }
 
 /// Whether a piece of the interface or something in it bears this text.
@@ -393,6 +466,44 @@ pub fn shot_look(app: &mut App, x: f32, z: f32, distance: f32) {
             distance,
             ..default()
         });
+}
+
+/// Hangs the camera over the middle of the map, so that a square picture shows the whole of it, and
+/// takes away what the players have there.
+pub fn shot_look_from_above(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        (
+            hang_above.before(TransformSystems::Propagate),
+            clear_the_land.before(VisibilitySystems::VisibilityPropagate),
+        ),
+    );
+}
+
+fn hang_above(
+    bounds: Res<MapBounds>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<MainCamera>>,
+) {
+    let side = 2.0 * bounds.half_width.max(bounds.half_depth);
+    for (mut place, mut lens) in &mut cameras {
+        *place = Transform::from_xyz(0.0, 60.0, 0.0).looking_at(Vec3::ZERO, Vec3::NEG_Z);
+        *lens = Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::Fixed {
+                width: side,
+                height: side,
+            },
+            far: 100.0,
+            ..OrthographicProjection::default_3d()
+        });
+    }
+}
+
+fn clear_the_land(teams: Query<&Team>, mut figures: Query<(&Actor, &mut Visibility)>) {
+    for (figure, mut visibility) in &mut figures {
+        if matches!(teams.get(figure.thing), Ok(Team::Player(_))) {
+            *visibility = Visibility::Hidden;
+        }
+    }
 }
 
 /// The good place nearest to a point for the building that is in the hand.

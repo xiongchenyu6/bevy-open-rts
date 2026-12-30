@@ -15,14 +15,21 @@ struct Progress;
 struct Advice;
 
 /// Advice for the wait. A battle takes one after the other.
-fn advice(index: usize) -> &'static str {
+fn advice(index: usize, has_keys: bool) -> &'static str {
     let all = [
+        if has_keys {
+            t(
+                "闲着的工程车不会赚钱。按 F1 找到下一辆。",
+                "Idle workers earn nothing. Press F1 to find the next one.",
+            )
+        } else {
+            t(
+                "闲着的工程车不会赚钱。右上角的按钮可以找到它们。",
+                "Idle workers earn nothing. The button in the upper right corner finds them.",
+            )
+        },
         t(
-            "停在矿脉旁的工程车不会赚钱。按 F1 找到空闲的工程车。",
-            "Idle workers earn nothing. Press F1 to find the next one.",
-        ),
-        t(
-            "火箭步兵克制坦克,步枪兵克制步兵。",
+            "火箭步兵克制坦克，步枪兵克制步兵。",
             "Rockets beat tanks, rifles beat infantry. Bring both.",
         ),
         t(
@@ -30,7 +37,7 @@ fn advice(index: usize) -> &'static str {
             "Attack-move makes your army engage everything it meets on the way.",
         ),
         t(
-            "电力不足时,雷达与重型炮塔会停止工作。",
+            "电力不足时，雷达与重型炮塔会停止工作。",
             "When power runs short, radar and heavy guns stop working.",
         ),
         t(
@@ -42,15 +49,15 @@ fn advice(index: usize) -> &'static str {
             "Cliffs and boulders block shots and hide whatever is behind them.",
         ),
         t(
-            "己方车辆与建筑会挡住炮火,坦克要展开成弧形。",
+            "己方车辆与建筑会挡住炮火，坦克要展开成弧形。",
             "Your own vehicles and buildings block your shots. Spread your tanks around the target.",
         ),
         t(
-            "榴弹炮可以越过悬崖射击,只要有人看得见目标。",
+            "榴弹炮可以越过悬崖射击，只要有人看得见目标。",
             "Howitzers can fire over cliffs as long as another unit sees the target.",
         ),
         t(
-            "受损的车辆可以在维修台恢复。",
+            "受损的车辆可以在维修平台上修复。",
             "A repair pad brings damaged vehicles back to full strength.",
         ),
     ];
@@ -168,7 +175,8 @@ fn draw_curtain(
                 track.spawn((Progress, full, BackgroundColor(ink::GOLD)));
             });
             if is_battle {
-                let advice = words(advice(*battles), Letters::Plain(paper.text), ink::MUTED);
+                let advice = advice(*battles, paper.has_keys);
+                let advice = words(advice, Letters::Plain(paper.text), ink::MUTED);
                 page.spawn((Advice, advice));
             }
         });

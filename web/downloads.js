@@ -22,7 +22,7 @@ export function createDownloadUI({worker, request, language}) {
       close: 'Back', cancel: 'Stop', clear: 'Free the space',
       protected: 'A battle is still open. Close other windows of the game and return to the main menu first.',
       removed: 'The battlefields are removed. Your progress is kept.',
-      core: 'Game and menus', combat: 'Battlefields and units', optionalGroup: 'Licences',
+      core: 'Game and menus', combat: 'Battlefields and units', optionalGroup: 'Extras',
       saved: 'saved', missing: 'not saved'},
     'zh-CN': {chapter: '下载战场', manage: '离线游玩', checking: '正在检查已保存的内容…',
       size: n => `需要下载 ${n}`, decoding: '正在布置战场…', ready: '已全部保存，可以离线游玩。',
@@ -33,7 +33,7 @@ export function createDownloadUI({worker, request, language}) {
       online: '继续', download: '下载并开始', all: '全部下载', retry: '重试', close: '返回', cancel: '停止',
       clear: '释放空间', protected: '仍有战斗在进行。请关闭其他游戏窗口，并先返回主菜单。',
       removed: '战场内容已移除，游戏进度已保留。',
-      core: '游戏与菜单', combat: '战场与单位', optionalGroup: '许可文件', saved: '已保存', missing: '未保存'},
+      core: '游戏与菜单', combat: '战场与单位', optionalGroup: '附加文件', saved: '已保存', missing: '未保存'},
   };
   const bytes = n => n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
   let mode = 'manage', stage = 0, status = null, phase = 'checking', busy = false;
@@ -79,28 +79,38 @@ export function createDownloadUI({worker, request, language}) {
   }
   // While it could not be pressed the browser gave the focus to the way back.
   function offer() { if (mode === 'chapter' && dialog.open) confirm.focus(); }
+  function open() {
+    if (dialog.open) return;
+    window.rtsDownloadsOpen = true; dialog.showModal();
+  }
+  // Without storage every battle loads from the net. Saying so once is enough.
+  let isToldOnline = false;
   async function show(nextMode, nextStage = 0) {
     if (busy) return;
     const id = ++generation;
     mode = nextMode; stage = nextStage; status = null; phase = 'checking';
     if (mode === 'chapter') window.rtsMatchDownload = {stage, status: 'downloading'};
-    render(); if (!dialog.open) { window.rtsDownloadsOpen = true; dialog.showModal(); }
+    else { render(); open(); }
     try {
       const result = await rpc('STATUS', null, mode === 'chapter' ? ['combat'] : ['all']);
       if (id !== generation) return;
       status = result;
       phase = 'ready';
-      if (mode === 'chapter' && status.ready) await finishChapter(id);
+      // Whoever has everything is not asked.
+      if (mode === 'chapter' && status.ready) return await finishChapter(id);
     } catch (error) {
       if (id !== generation) return;
       console.warn('Resource status unavailable', error); phase = error.message === 'OFFLINE_STORAGE_UNAVAILABLE' ? 'unavailable' : 'error';
+      if (phase === 'unavailable' && mode === 'chapter' && isToldOnline) { window.rtsMatchDownload = {stage, status: 'ready'}; return; }
     }
     render();
+    open();
     offer();
   }
   confirm.addEventListener('click', async () => {
     if (busy) return;
     if (phase === 'unavailable' && mode === 'chapter') {
+      isToldOnline = true;
       window.rtsMatchDownload = {stage, status: 'ready'}; phase = 'decoding'; render(); return;
     }
     const id = generation; busy = true; phase = 'progress'; received = 0; total = status?.downloadBytes || 0; render();

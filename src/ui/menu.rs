@@ -1,10 +1,13 @@
 //! The pages around the battles. Every screen of the game but the battle itself has a page. It
 //! shows a plain description of its content and is built anew when that changes.
 
+use std::time::Duration;
+
 use super::*;
 
 mod campaign;
 mod curtain;
+mod name;
 mod online;
 mod options;
 mod pause;
@@ -34,29 +37,40 @@ pub(crate) enum MenuAct {
     Setup(LobbyCommand),
     StartSkirmish,
     Online(OnlineRequest),
-    /// Another name for online matches.
-    Rename,
     /// One sign of the code of a room, or its last one away.
     Code(char),
     Uncode,
+    /// Of the room, for the player to pass on.
+    CopyLink,
     Set(Setting, f32),
     /// The options show the list of keys, or the settings.
     Keys(bool),
     // In a battle.
+    /// Closes the page over the battlefield.
     Resume,
     Save(SaveRequest),
     Options(bool),
     Restart,
     Surrender,
-    /// Out of the battle: to the menu, or to the room of an online match.
+    /// Out of the battle, and out of the room of an online match.
     Leave,
-    /// Closes the results and looks at the battlefield.
-    LookAround,
+    /// After an online match, with everybody else.
+    BackToRoom,
 }
 
 impl From<MenuAct> for Act {
     fn from(act: MenuAct) -> Self {
         Act::Menu(act)
+    }
+}
+
+impl MenuAct {
+    /// It gives away the battle that is going on, so the player is asked first.
+    fn gives_battle_away(&self) -> bool {
+        matches!(
+            self,
+            Self::Restart | Self::Surrender | Self::Leave | Self::Save(SaveRequest::Load)
+        )
     }
 }
 
@@ -68,12 +82,17 @@ pub(crate) struct MenuMemory {
     mission: usize,
     /// The code of a room, as far as it is typed.
     code: String,
+    has_copied_link: bool,
     /// The options are open over a battle.
     shows_options: bool,
     /// They show the list of keys.
     shows_keys: bool,
-    /// The player has closed the results.
-    looks_around: bool,
+    /// What the player is asked about before it is done, and since when.
+    question: Option<(MenuAct, Duration)>,
+    /// The battle that the title offers to go on with, or why there is none.
+    unfinished: Option<SaveGame>,
+    save_problem: Option<String>,
+    /// The player has saved a game.
     has_save: bool,
 }
 
@@ -83,11 +102,21 @@ impl Default for MenuMemory {
             lobby: Lobby::skirmish(),
             mission: 0,
             code: String::new(),
+            has_copied_link: false,
             shows_options: false,
             shows_keys: false,
-            looks_around: false,
+            question: None,
+            unfinished: None,
+            save_problem: None,
             has_save: false,
         }
+    }
+}
+
+#[cfg(test)]
+impl MenuMemory {
+    pub(super) fn close_options(&mut self) {
+        self.shows_options = false;
     }
 }
 
@@ -95,6 +124,7 @@ impl Default for MenuMemory {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Paper {
     is_phone: bool,
+    has_keys: bool,
     size: Vec2,
     margin: f32,
     /// Height of a button.
@@ -109,12 +139,14 @@ impl Paper {
     fn of(screen: &Screen) -> Self {
         let Screen {
             is_phone,
+            has_keys,
             size,
             language,
         } = *screen;
         if is_phone {
             Self {
                 is_phone,
+                has_keys,
                 size,
                 margin: 10.0,
                 button: 38.0,
@@ -125,6 +157,7 @@ impl Paper {
         } else {
             Self {
                 is_phone,
+                has_keys,
                 size,
                 margin: 40.0,
                 button: 48.0,
@@ -132,6 +165,15 @@ impl Paper {
                 gap: 12.0,
                 language,
             }
+        }
+    }
+
+    /// The space between the edge of a box and what is in it.
+    fn pad(&self) -> Vec2 {
+        if self.is_phone {
+            vec2(12.0, 8.0)
+        } else {
+            Vec2::splat(16.0)
         }
     }
 
@@ -280,7 +322,7 @@ fn frame(
 }
 
 /// A long button.
-struct Bar<'a> {
+pub(super) struct Bar<'a> {
     act: Act,
     glyph: Option<Glyph>,
     text: &'a str,
@@ -293,7 +335,7 @@ struct Bar<'a> {
 }
 
 impl<'a> Bar<'a> {
-    fn new(act: impl Into<Act>, glyph: impl Into<Option<Glyph>>, text: &'a str) -> Self {
+    pub(super) fn new(act: impl Into<Act>, glyph: impl Into<Option<Glyph>>, text: &'a str) -> Self {
         Self {
             act: act.into(),
             glyph: glyph.into(),
@@ -307,7 +349,7 @@ impl<'a> Bar<'a> {
     }
 
     /// The most important one of the page.
-    fn call(mut self) -> Self {
+    pub(super) fn call(mut self) -> Self {
         self.kind = PlateKind::Call;
         self
     }
@@ -332,7 +374,7 @@ impl<'a> Bar<'a> {
         self
     }
 
-    fn draw(self, parent: &mut ChildSpawnerCommands, width: Val, height: f32) {
+    pub(super) fn draw(self, parent: &mut ChildSpawnerCommands, width: Val, height: f32) {
         let node = Node {
             width,
             height: px(height),
@@ -342,8 +384,13 @@ impl<'a> Bar<'a> {
         };
         let mut control = Control::new(self.act).on(self.is_on);
         control.hint = self.hint;
-        let plate = Plate::new(self.kind).off(!self.is_on).lit(self.is_lit);
-        let ink = if self.is_on { ink::TEXT } else { ink::FAINT };
+        // What cannot be pressed has no bright plate, so that its words can be read.
+        let (kind, ink) = if self.is_on {
+            (self.kind, ink::TEXT)
+        } else {
+            (PlateKind::Button, ink::MUTED)
+        };
+        let plate = Plate::new(kind).off(!self.is_on).lit(self.is_lit);
         parent.spawn((node, plate, control)).with_children(|bar| {
             if let Some(glyph) = self.glyph {
                 bar.spawn(glyph_of(glyph, (height * 0.52).round(), ink));
@@ -411,15 +458,15 @@ fn section(
     node: Node,
     content: impl FnOnce(&mut ChildSpawnerCommands),
 ) {
-    let pad = if paper.is_phone { 8.0 } else { 16.0 };
+    let pad = paper.pad();
     let node = Node {
-        padding: UiRect::all(px(pad)),
+        padding: UiRect::axes(px(pad.x), px(pad.y)),
         flex_direction: FlexDirection::Column,
-        row_gap: px(pad * 0.7),
+        row_gap: px(pad.y * 0.7),
         ..node
     };
     parent
-        .spawn((node, Plate::new(PlateKind::Page), TipsOutside))
+        .spawn((node, Plate::new(PlateKind::Page)))
         .with_children(|section| {
             if !title.is_empty() {
                 section.spawn(words(title, Letters::Title(paper.text * 1.15), ink::GOLD));
@@ -431,9 +478,12 @@ fn section(
 /// Carries out what the player chooses on the pages.
 #[allow(clippy::too_many_arguments)]
 fn serve_menu(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    battle: Res<MatchState>,
     mut chosen: MessageReader<Chosen>,
     mut memory: ResMut<MenuMemory>,
-    mut session: ResMut<OnlineSession>,
+    session: Res<OnlineSession>,
     mut lifecycle: ResMut<OnlineLifecycle>,
     mut settings: ResMut<MatchSetupSettings>,
     mut mission: ResMut<ActiveMission>,
@@ -449,6 +499,12 @@ fn serve_menu(
         let Act::Menu(act) = act else {
             continue;
         };
+        let question = memory.question.take();
+        let is_answer = question.is_some_and(|(asked, _)| asked == *act);
+        if act.gives_battle_away() && battle.is_running() && !is_answer {
+            memory.question = Some((act.clone(), time.elapsed()));
+            continue;
+        }
         match act.clone() {
             MenuAct::Go(screen) => next.set(screen),
             MenuAct::Quit => {
@@ -457,7 +513,10 @@ fn serve_menu(
             #[cfg(target_arch = "wasm32")]
             MenuAct::Downloads => web_delivery::open_downloads(),
             MenuAct::Continue => {
-                saves.write(SaveRequest::Load);
+                if let Some(save) = memory.unfinished.take() {
+                    commands.insert_resource(TacticalPause::BeforeTheStart);
+                    commands.queue(|world: &mut World| continue_from(world, save));
+                }
             }
             MenuAct::Mission(index) => memory.mission = index,
             MenuAct::StartMission(index) => {
@@ -490,9 +549,14 @@ fn serve_menu(
                 }
             }
             MenuAct::Online(request) => {
+                memory.has_copied_link = false;
                 asked.write(request);
             }
-            MenuAct::Rename => session.player_name = online::another_name(&session.player_name),
+            MenuAct::CopyLink => {
+                #[cfg(target_arch = "wasm32")]
+                web_delivery::copy_link();
+                memory.has_copied_link = true;
+            }
             MenuAct::Code(sign) if memory.code.len() < online::CODE_LENGTH => {
                 memory.code.push(sign)
             }
@@ -516,13 +580,13 @@ fn serve_menu(
                     command: PlayerCommand::Surrender,
                 });
             }
+            MenuAct::BackToRoom => lifecycle.back_to_lobby = true,
             MenuAct::Leave if is_online_match(Some(&session)) => lifecycle.leave = true,
             MenuAct::Leave => next.set(if mission.0.is_some() {
                 AppScreen::CampaignMenu
             } else {
                 AppScreen::MainMenu
             }),
-            MenuAct::LookAround => memory.looks_around = true,
         }
     }
 }
@@ -530,24 +594,27 @@ fn serve_menu(
 /// Escape goes one step back.
 fn step_back(
     keyboard: Res<ButtonInput<KeyCode>>,
+    typing: Typing,
     screen: Res<State<AppScreen>>,
     session: Res<OnlineSession>,
     in_hand: hud::InHand,
-    state: Res<MatchState>,
+    battle: Res<MatchState>,
+    flow: Res<MatchFlow>,
     mut memory: ResMut<MenuMemory>,
     mut match_menu: ResMut<MatchMenuState>,
     mut next: ResMut<NextState<AppScreen>>,
     mut asked: MessageWriter<OnlineRequest>,
     mut chosen: MessageWriter<Chosen>,
 ) {
-    if !keyboard.just_pressed(KeyCode::Escape) {
+    if !keyboard.just_pressed(KeyCode::Escape) || typing.is_on() {
         return;
     }
     match screen.get() {
+        AppScreen::InMatch if flow.is_behind_curtain() => {}
+        AppScreen::InMatch if memory.question.is_some() => memory.question = None,
         AppScreen::InMatch if memory.shows_options => memory.shows_options = false,
         AppScreen::InMatch if match_menu.visible => match_menu.visible = false,
-        AppScreen::InMatch if !state.is_running() => {}
-        AppScreen::InMatch if !in_hand.is_empty() => {
+        AppScreen::InMatch if battle.is_running() && !in_hand.is_empty() => {
             let act = hud::HudAct::GiveUp.into();
             chosen.write(Chosen {
                 act,
@@ -578,25 +645,95 @@ fn sound_pages(
     }
 }
 
-/// The pages of a new battle are closed, and the title knows whether there is a saved one.
+/// The pages of a new battle are closed.
 fn begin_anew(mut memory: ResMut<MenuMemory>) {
     memory.shows_options = false;
-    memory.looks_around = false;
-    memory.has_save = has_quicksave();
+}
+
+fn look_for_battle(mut storage: ResMut<Storage>, mut memory: ResMut<MenuMemory>) {
+    let found = unfinished_battle(&mut storage);
+    memory.save_problem = found.as_ref().err().cloned();
+    memory.unfinished = found.unwrap_or_default();
+}
+
+/// The menu over a battle opens or closes.
+fn prepare_menu(storage: Res<Storage>, mut memory: ResMut<MenuMemory>) {
+    memory.has_save = has_save_by_hand(&storage);
+    memory.question = None;
+}
+
+/// Goes to the door of the room to which the address of the page leads, and in if the player was
+/// there already.
+#[cfg(target_arch = "wasm32")]
+fn follow_link(
+    mut memory: ResMut<MenuMemory>,
+    mut next: ResMut<NextState<AppScreen>>,
+    mut asked: MessageWriter<OnlineRequest>,
+) {
+    let room = web_delivery::room_in_address().filter(|(code, _)| online::is_code(code));
+    if let Some((code, is_back)) = room {
+        if is_back {
+            asked.write(OnlineRequest::JoinRoom(code.clone()));
+        }
+        memory.code = code;
+        next.set(AppScreen::OnlineLobby);
+    }
+}
+
+/// What lies over the battle.
+#[derive(SystemParam)]
+pub(super) struct PageOver<'w> {
+    screen: Res<'w, Screen>,
+    menu: Res<'w, MatchMenuState>,
+    memory: Res<'w, MenuMemory>,
+    battle: Res<'w, MatchState>,
+}
+
+impl PageOver<'_> {
+    /// It takes the whole screen: the options or the table of a battle that is over. On a phone
+    /// even the small menu leaves only scraps of what is beneath.
+    pub(super) fn is_full(&self) -> bool {
+        let is_large =
+            self.screen.is_phone || self.memory.shows_options || !self.battle.is_running();
+        self.menu.visible && is_large
+    }
+}
+
+/// When the battle is over its table comes up, and nothing on the battlefield is hidden any more.
+pub(super) fn end_battle(
+    battle: Res<MatchState>,
+    mut was_running: Local<bool>,
+    mut match_menu: ResMut<MatchMenuState>,
+    mut memory: ResMut<MenuMemory>,
+    mut visible: ResMut<VisiblePlayer>,
+) {
+    let is_running = battle.is_running();
+    if std::mem::replace(&mut *was_running, is_running) && !is_running {
+        match_menu.visible = true;
+        memory.shows_options = false;
+        *visible = VisiblePlayer::all_players(visible.team);
+    }
 }
 
 pub(crate) struct MenuPlugin;
 
 impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(OnExit(AppScreen::AssetLoading), follow_link);
         app.init_resource::<MenuMemory>()
             .add_plugins(curtain::CurtainPlugin)
-            .add_systems(OnEnter(AppScreen::MainMenu), begin_anew)
+            .add_systems(OnEnter(AppScreen::MainMenu), (begin_anew, look_for_battle))
             .add_systems(OnEnter(AppScreen::InMatch), begin_anew)
+            .add_systems(OnEnter(AppScreen::CampaignMenu), campaign::go_on)
             .add_systems(
                 Update,
                 (
-                    (step_back, serve_menu)
+                    (
+                        step_back,
+                        serve_menu,
+                        prepare_menu.run_if(resource_changed::<MatchMenuState>),
+                    )
                         .chain()
                         .before(SimulationPhase::UiAndManagement),
                     (
@@ -610,7 +747,10 @@ impl Plugin for MenuPlugin {
                             online::show.run_if(in_state(AppScreen::OnlineLobby)),
                             online::type_code.run_if(in_state(AppScreen::OnlineLobby)),
                         ),
-                        (pause::show, results::show).run_if(in_state(AppScreen::InMatch)),
+                        (name::show, name::take_name).chain(),
+                        (end_battle, pause::show, results::show)
+                            .chain()
+                            .run_if(in_state(AppScreen::InMatch)),
                         move_backdrop,
                         sound_pages,
                     )
@@ -621,20 +761,5 @@ impl Plugin for MenuPlugin {
     }
 }
 
-/// Looks at a page as a person would: which controls are there and what they do.
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_page_has_room_for_its_content() {
-        for window in [[667.0, 375.0], [844.0, 390.0], [1280.0, 720.0]] {
-            let (screen, _) = Screen::of(window.into(), 1.0);
-            let paper = Paper::of(&screen);
-            assert!(
-                paper.body().x > 740.0 && paper.body().y > 280.0,
-                "{window:?} {paper:?}"
-            );
-        }
-    }
-}
+mod tests;

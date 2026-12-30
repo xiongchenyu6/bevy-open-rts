@@ -5,14 +5,65 @@ use super::*;
 
 /// Soldiers that make a first army. Two are there from the start.
 const FIRST_ARMY: usize = 5;
-/// What it takes to attack a base: so many units, among them tanks and vehicles against aircraft.
-const COMPANY: usize = 16;
-const TANKS: usize = 4;
-const FLAK: usize = 2;
 /// Metres that the view has to move to be noticed.
 const LOOK_M: f32 = 7.0;
 /// The last words stay for this long.
 const LAST_SECONDS: f32 = 14.0;
+
+/// What wins the battle. The steps lead there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Aim {
+    /// Time wins it. Who marches out only loses the army.
+    Hold,
+    Destroy(VictoryCondition),
+}
+
+/// So many units, among them tanks and vehicles against aircraft.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Company {
+    units: usize,
+    tanks: usize,
+    flak: usize,
+}
+
+impl Aim {
+    fn of(mission: &ActiveMission, settings: &MatchSetupSettings) -> Self {
+        if mission.is_about_time() {
+            Self::Hold
+        } else {
+            Self::Destroy(settings.victory_condition)
+        }
+    }
+
+    fn steps(self) -> &'static [Step] {
+        use Step::*;
+        match self {
+            Self::Hold => &[
+                Look, Worker, Power, Refinery, Barracks, Soldiers, March, Turret, Works, Company,
+                Win,
+            ],
+            Self::Destroy(_) => &[
+                Look, Worker, Power, Refinery, Barracks, Soldiers, March, Works, Company, Win,
+            ],
+        }
+    }
+
+    /// What it takes to beat the last wave, or a base.
+    fn company(self) -> Company {
+        match self {
+            Self::Hold => Company {
+                units: 12,
+                tanks: 3,
+                flak: 0,
+            },
+            Self::Destroy(_) => Company {
+                units: 16,
+                tanks: 4,
+                flak: 2,
+            },
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
@@ -23,31 +74,20 @@ enum Step {
     Barracks,
     Soldiers,
     March,
+    Turret,
     Works,
     Company,
     Win,
 }
 
 impl Step {
-    const ALL: [Self; 10] = [
-        Self::Look,
-        Self::Worker,
-        Self::Power,
-        Self::Refinery,
-        Self::Barracks,
-        Self::Soldiers,
-        Self::March,
-        Self::Works,
-        Self::Company,
-        Self::Win,
-    ];
-
     /// The building that this step is about.
     fn building(self) -> Option<registry::Id> {
         match self {
             Self::Power => Some("PowerReactor"),
             Self::Refinery => Some("Refinery"),
             Self::Barracks => Some("Barracks"),
+            Self::Turret => Some("AntiGroundTurret"),
             Self::Works => Some("VehicleFactory"),
             _ => None,
         }
@@ -55,20 +95,20 @@ impl Step {
 
     fn is_done(self, scene: &Scene) -> bool {
         match self {
-            Self::Look => scene.has_looked,
+            Self::Look => scene.has_looked || scene.is_resumed,
             Self::Worker => scene.has_worker_in_hand || scene.buildings.len() > 1,
-            Self::Power | Self::Refinery | Self::Barracks | Self::Works => self
+            Self::Power | Self::Refinery | Self::Barracks | Self::Turret | Self::Works => self
                 .building()
                 .is_some_and(|id| scene.buildings.contains(&id)),
             Self::Soldiers => scene.fighters >= FIRST_ARMY,
-            Self::March => scene.has_marched,
-            Self::Company => scene.company() == COMPANY,
+            Self::March => scene.has_marched || scene.is_resumed,
+            Self::Company => scene.company() == scene.wanted.units,
             Self::Win => scene.has_read,
         }
     }
 
-    fn title(self, faction: Option<SkirmishFaction>) -> String {
-        let build = |id| format!("{} {}", t("建造", "Build the"), entity_name(id, faction));
+    fn title(self, aim: Aim, faction: Option<SkirmishFaction>) -> String {
+        let build = |id| format!("{}{}", t("建造", "Build the "), entity_name(id, faction));
         match self {
             Self::Look => t("观察战场", "Look around").into(),
             Self::Worker => t("选择工程车", "Select a worker").into(),
@@ -76,30 +116,60 @@ impl Step {
             Self::Refinery => build("Refinery"),
             Self::Barracks => build("Barracks"),
             Self::Soldiers => t("训练三名士兵", "Train three soldiers").into(),
+            Self::March if aim == Aim::Hold => t("进入阵地", "Take up position").into(),
             Self::March => t("出发", "Send them out").into(),
+            Self::Turret => build("AntiGroundTurret"),
             Self::Works => build("VehicleFactory"),
-            Self::Company => t("组建十六人的部队", "Raise a force of sixteen").into(),
-            Self::Win => t("摧毁敌人", "Destroy the enemy").into(),
+            Self::Company if aim == Aim::Hold => t("加强防守", "Strengthen the defense").into(),
+            Self::Company => t("组建十六个单位的部队", "Raise a force of sixteen").into(),
+            Self::Win => match aim {
+                Aim::Hold => t("守住基地", "Hold your base").into(),
+                Aim::Destroy(rule) => rule.goal().into(),
+            },
         }
     }
 
-    fn text(self, is_finger: bool, faction: Option<SkirmishFaction>) -> String {
+    fn text(self, aim: Aim, is_finger: bool, faction: Option<SkirmishFaction>) -> String {
         let told = match (self, is_finger) {
+            (Self::March, false) if aim == Aim::Hold => t(
+                "按 F2 选择全部部队，右键点击基地前方敌人会来的方向。",
+                "Press F2 to select the whole army, then right-click in front of your base, on the side where the enemy will come.",
+            ),
+            (Self::March, true) if aim == Aim::Hold => t(
+                "用上方的按钮选择全部部队，再点击基地前方敌人会来的方向。",
+                "Select the whole army with the button at the top, then tap in front of your base, on the side where the enemy will come.",
+            ),
+            (Self::Works, _) if aim == Aim::Hold => t(
+                "坦克能挡住步兵挡不住的敌人。缺电时再建一座发电站。",
+                "Tanks stop what infantry cannot. If power runs low, add another power plant.",
+            ),
+            (Self::Company, _) if aim == Aim::Hold => t(
+                "十二个单位，其中三辆坦克：最后一波敌人会带着装甲部队来。",
+                "Twelve units, three of them tanks: the last wave comes with armor.",
+            ),
+            (Self::Win, _) if aim == Aim::Hold => t(
+                "时间一到，基地还在，你就赢了。不需要进攻，让部队留在基地。",
+                "When the time is up and your base still stands, you have won. There is no need to attack: keep your units at the base.",
+            ),
+            (Self::Turret, _) => t(
+                "打开右下角的防御页，把炮塔放在敌人会来的方向。它需要电力。",
+                "Open Defenses at the lower right and place it on the side where the enemy will come. It needs power.",
+            ),
             (Self::Look, false) => t(
                 "把指针推向屏幕边缘或按方向键。滚轮缩放。",
                 "Move the pointer to the edge of the screen or use the arrow keys. Zoom with the wheel.",
             ),
             (Self::Look, true) => t(
-                "用一根手指拖动战场,两指缩放。",
+                "用一根手指拖动战场，两指缩放。",
                 "Drag the ground with one finger. Pinch to zoom.",
             ),
             (Self::Worker, _) => t(
-                "工程车采矿,也负责建造。点选一辆,或使用上方的按钮。",
-                "Workers gather ore and put up buildings. Click one, or use the button at the top.",
+                "工程车采矿，也负责建造。点选一辆，或使用上方的按钮。",
+                "Workers gather ore and put up buildings. Select one, or use the button at the top.",
             ),
             (Self::Power, _) => t(
-                "在命令面板打开建筑页,选择它,再放在轮廓显示为蓝色的地方。",
-                "Open Buildings on the command card, choose it, and place it where the outline is blue.",
+                "打开右下角的建筑页，选择它，再放在轮廓显示为蓝色的地方。",
+                "Open Buildings at the lower right, choose it, and place it where the outline is blue.",
             ),
             (Self::Refinery, _) => t(
                 "尽量靠近矿脉。它自带一辆工程车。",
@@ -107,35 +177,35 @@ impl Step {
             ),
             (Self::Barracks, _) => t("这里训练步兵。", "This is where infantry is trained."),
             (Self::Soldiers, _) => t(
-                "选择完工的兵营,在命令面板训练士兵。",
-                "Select the finished barracks and train them from the command card.",
+                "选择完工的兵营，用右下角的按钮训练士兵。",
+                "Select the finished barracks, then train them with the buttons at the lower right.",
             ),
             (Self::March, false) => t(
-                "按 F2 选择全部部队,右键点击目的地。",
+                "按 F2 选择全部部队，右键点击目的地。",
                 "Press F2 to select the whole army, then right-click where they should go.",
             ),
             (Self::March, true) => t(
-                "用上方的按钮选择全部部队,再点击目的地。",
+                "用上方的按钮选择全部部队，再点击目的地。",
                 "Select the whole army with the button at the top, then tap where they should go.",
             ),
             (Self::Works, _) => t(
-                "步兵攻不下基地,坦克可以。缺电时再建一座反应堆。",
-                "Infantry alone cannot take a base. Tanks can. If power runs low, add another reactor.",
+                "步兵攻不下基地，坦克可以。缺电时再建一座发电站。",
+                "Infantry alone cannot take a base. Tanks can. If power runs low, add another power plant.",
             ),
             (Self::Company, _) => {
                 let flak = flak_name(faction);
                 let text = t(
-                    "至少四辆坦克,以及两辆对付飞机的{}。兵力太少的进攻会全军覆没。",
-                    "At least four tanks, and two of the {} against aircraft. A smaller force will not survive the enemy base.",
+                    "至少四辆坦克，以及两辆对付飞机的{}。兵力太少的进攻会全军覆没。",
+                    "At least four tanks, plus two {}s against aircraft. A smaller force will not survive the enemy base.",
                 );
                 return text.replace("{}", flak);
             }
             (Self::Win, false) => t(
-                "按 F2 选择全部部队,再按 Q,然后在小地图上点击敌方基地。部队会攻击途中的一切。",
+                "按 F2 选择全部部队，再按 Q，然后在小地图上点击敌方基地。部队会攻击途中的一切。",
                 "Press F2, then Q, and click the far end of the minimap. They fight everything on the way.",
             ),
             (Self::Win, true) => t(
-                "选择全部部队,点击攻击移动,再点击小地图的另一端。部队会攻击途中的一切。",
+                "选择全部部队，点击攻击移动，再点击小地图的另一端。部队会攻击途中的一切。",
                 "Select the army, tap Attack-move, then the far end of the minimap. They fight everything on the way.",
             ),
         };
@@ -144,12 +214,17 @@ impl Step {
 
     /// What has to be pressed, the most direct way first.
     fn way(self, lacking: Option<Id>) -> Vec<HudAct> {
+        let page = if self == Self::Turret {
+            card::Page::Defences
+        } else {
+            card::Page::Buildings
+        };
         match self {
-            Self::Power | Self::Refinery | Self::Barracks | Self::Works => self
+            Self::Power | Self::Refinery | Self::Barracks | Self::Turret | Self::Works => self
                 .building()
                 .map(HudAct::Build)
                 .into_iter()
-                .chain([HudAct::Turn(card::Page::Buildings)])
+                .chain([HudAct::Turn(page)])
                 .collect(),
             Self::Worker => vec![HudAct::IdleWorker],
             Self::Soldiers => vec![HudAct::Train("LightRifleInfantry")],
@@ -167,8 +242,10 @@ fn flak_name(faction: Option<SkirmishFaction>) -> &'static str {
 }
 
 /// What has happened so far, as far as the steps go by it.
-#[derive(Default)]
 struct Scene {
+    wanted: Company,
+    /// The battle was going on before: it comes out of a save.
+    is_resumed: bool,
     has_looked: bool,
     has_worker_in_hand: bool,
     buildings: Vec<registry::Id>,
@@ -182,19 +259,36 @@ struct Scene {
 }
 
 impl Scene {
+    fn of(wanted: Company) -> Self {
+        Self {
+            wanted,
+            is_resumed: false,
+            has_looked: false,
+            has_worker_in_hand: false,
+            buildings: Vec::new(),
+            fighters: 0,
+            tanks: 0,
+            flak: 0,
+            flak_id: None,
+            has_marched: false,
+            has_read: false,
+        }
+    }
+
     /// How much of the company stands. Others do not make up for a kind that is lacking.
     fn company(&self) -> usize {
-        let flak = self.flak_id.map_or(0, |_| FLAK.saturating_sub(self.flak));
-        let lacking = TANKS.saturating_sub(self.tanks) + flak;
-        self.fighters.min(COMPANY - lacking)
+        let Company { units, tanks, flak } = self.wanted;
+        let flak = self.flak_id.map_or(0, |_| flak.saturating_sub(self.flak));
+        let lacking = tanks.saturating_sub(self.tanks) + flak;
+        self.fighters.min(units - lacking)
     }
 
     /// The vehicle that the company needs next.
     fn lacking(&self) -> Option<Id> {
-        if self.tanks < TANKS {
+        if self.tanks < self.wanted.tanks {
             Some("Tank")
         } else {
-            self.flak_id.filter(|_| self.flak < FLAK)
+            self.flak_id.filter(|_| self.flak < self.wanted.flak)
         }
     }
 }
@@ -202,8 +296,8 @@ impl Scene {
 #[derive(Resource, Default)]
 pub(super) struct Guide {
     step: usize,
-    /// Where the view was when the battle began.
-    view: Option<Vec3>,
+    /// Where the view was when the battle came up, and whether it had been going on before.
+    start: Option<(Vec3, bool)>,
     seconds: f32,
     lacking: Option<Id>,
     company: usize,
@@ -212,6 +306,7 @@ pub(super) struct Guide {
 /// The step as it is shown.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Task {
+    aim: Aim,
     step: Step,
     /// How much of the company stands.
     company: Option<usize>,
@@ -227,6 +322,14 @@ type ThingItem<'a> = (
     Has<Selected>,
 );
 
+impl Guide {
+    /// The step to show. There is none while the battle waits for the player to begin.
+    fn step(&self, aim: Aim, preferences: &Preferences, pause: TacticalPause) -> Option<Step> {
+        let is_wanted = preferences.first_steps && pause != TacticalPause::BeforeTheStart;
+        aim.steps().get(self.step).copied().filter(|_| is_wanted)
+    }
+}
+
 fn begin(mut guide: ResMut<Guide>) {
     *guide = Guide::default();
 }
@@ -237,6 +340,10 @@ fn go_on(
     visible: Res<VisiblePlayer>,
     camera: Res<RtsCamera>,
     flow: Res<MatchFlow>,
+    battle: Res<MatchState>,
+    pause: Res<TacticalPause>,
+    mission: Res<ActiveMission>,
+    settings: Res<MatchSetupSettings>,
     factions: Res<PlayerFactions>,
     mut orders: MessageReader<OrderGiven>,
     mut guide: ResMut<Guide>,
@@ -244,21 +351,24 @@ fn go_on(
     things: Query<ThingItem>,
 ) {
     let has_ordered = orders.read().any(|order| order.mark != OrderMark::Work);
-    let Some(step) = Step::ALL.get(guide.step) else {
+    let aim = Aim::of(&mission, &settings);
+    let Some(step) = guide.step(aim, &preferences, *pause) else {
         return;
     };
-    if !preferences.first_steps || !flow.is_active() {
+    if !flow.is_active() {
         return;
     }
     guide.seconds += time.delta_secs();
     let focus = camera.goal.focus;
-    let start = *guide.view.get_or_insert(focus);
+    let is_resumed = battle.clock > WORTH_KEEPING_SECONDS;
+    let (start, is_resumed) = *guide.start.get_or_insert((focus, is_resumed));
     let faction = factions.faction(visible.team);
     let mut scene = Scene {
+        is_resumed,
         has_looked: xz_distance(focus, start) > LOOK_M,
         has_read: guide.seconds > LAST_SECONDS,
         flak_id: faction.and_then(|faction| answer_to(registry::Armour::Air, faction)),
-        ..default()
+        ..Scene::of(aim.company())
     };
     for (_, unit, structure, is_armed, is_selected) in
         things.iter().filter(|(team, ..)| **team == visible.team)
@@ -280,30 +390,34 @@ fn go_on(
     if step.is_done(&scene) {
         guide.step += 1;
         guide.seconds = 0.0;
-        if guide.step == Step::ALL.len() {
+        if guide.step == aim.steps().len() {
             preferences.first_steps = false;
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn show(
     mut commands: Commands,
     guide: Res<Guide>,
+    pause: Res<TacticalPause>,
     preferences: Res<Preferences>,
     input: Res<PointerInput>,
     visible: Res<VisiblePlayer>,
+    mission: Res<ActiveMission>,
+    settings: Res<MatchSetupSettings>,
     factions: Res<PlayerFactions>,
     regions: Query<(Entity, &Region, Option<&Shown<Option<Task>>>)>,
 ) {
     let Some((place, _, shown)) = regions.iter().find(|item| *item.1 == Region::Guide) else {
         return;
     };
-    let step = Step::ALL
-        .get(guide.step)
-        .filter(|_| preferences.first_steps);
+    let aim = Aim::of(&mission, &settings);
+    let step = guide.step(aim, &preferences, *pause);
     let task = step.map(|step| Task {
-        step: *step,
-        company: (*step == Step::Company).then_some(guide.company),
+        aim,
+        step,
+        company: (step == Step::Company).then_some(guide.company),
         is_finger: input.is_finger,
         faction: factions.faction(visible.team),
     });
@@ -324,19 +438,17 @@ pub(super) fn show(
                     ..row(8.0)
                 })
                 .with_children(|head| {
-                    let index = Step::ALL
-                        .iter()
-                        .position(|step| *step == task.step)
-                        .unwrap_or(0);
-                    let count = format!("{}/{}", index + 1, Step::ALL.len());
+                    let steps = task.aim.steps();
+                    let index = steps.iter().position(|step| *step == task.step);
+                    let count = format!("{}/{}", index.unwrap_or(0) + 1, steps.len());
                     head.spawn(words(count, Letters::Strong(14.0), ink::GOLD));
                     head.spawn(words(
-                        task.step.title(task.faction),
+                        task.step.title(task.aim, task.faction),
                         Letters::Strong(17.0),
                         ink::TEXT,
                     ));
                     if let Some(company) = task.company {
-                        let count = format!("{company}/{COMPANY}");
+                        let count = format!("{company}/{}", task.aim.company().units);
                         head.spawn(words(count, Letters::Strong(17.0), ink::GOLD));
                     }
                     head.spawn(Node {
@@ -351,7 +463,7 @@ pub(super) fn show(
                         .draw(head, 24.0, None);
                 });
                 card.spawn(words(
-                    task.step.text(task.is_finger, task.faction),
+                    task.step.text(task.aim, task.is_finger, task.faction),
                     Letters::Plain(14.0),
                     ink::TEXT,
                 ));
@@ -363,11 +475,16 @@ pub(super) fn show(
 #[derive(Component)]
 pub(super) struct Ring;
 
+#[allow(clippy::too_many_arguments)]
 fn move_ring(
     mut commands: Commands,
     time: Res<Time<Real>>,
     guide: Res<Guide>,
+    pause: Res<TacticalPause>,
+    mission: Res<ActiveMission>,
+    settings: Res<MatchSetupSettings>,
     preferences: Res<Preferences>,
+    menu: Res<MatchMenuState>,
     controls: Query<(&Control, &ComputedNode, &UiGlobalTransform)>,
     mut rings: Query<(&mut Node, &mut BorderColor, &mut Visibility), With<Ring>>,
 ) {
@@ -388,9 +505,9 @@ fn move_ring(
         ));
         return;
     };
-    let step = Step::ALL
-        .get(guide.step)
-        .filter(|_| preferences.first_steps);
+    let step = guide
+        .step(Aim::of(&mission, &settings), &preferences, *pause)
+        .filter(|_| !menu.visible);
     let way = step.map(|step| step.way(guide.lacking));
     let way = way.unwrap_or_default();
     let wanted = way.into_iter().find_map(|act| {
@@ -436,13 +553,20 @@ impl Plugin for GuidePlugin {
 mod tests {
     use super::*;
 
+    const RAID: Aim = Aim::Destroy(VictoryCondition::Annihilation);
+
     #[test]
     fn the_steps_follow_what_the_player_has() {
         let mut scene = Scene {
             has_looked: true,
-            ..default()
+            ..Scene::of(RAID.company())
         };
-        let next = |scene: &Scene| Step::ALL.into_iter().find(|step| !step.is_done(scene));
+        let next = |scene: &Scene| {
+            RAID.steps()
+                .iter()
+                .find(|step| !step.is_done(scene))
+                .copied()
+        };
         assert_eq!(next(&scene), Some(Step::Worker));
         scene.buildings = vec!["CommandCenter", "PowerReactor"];
         assert_eq!(next(&scene), Some(Step::Refinery));
@@ -453,22 +577,62 @@ mod tests {
         scene.has_marched = true;
         assert_eq!(next(&scene), Some(Step::Works));
         scene.buildings.push("VehicleFactory");
-        scene.fighters = COMPANY;
+        let Company { units, tanks, flak } = RAID.company();
+        scene.fighters = units;
         scene.flak_id = Some("FlakHoverTank");
         assert_eq!(scene.lacking(), Some("Tank"));
-        scene.tanks = TANKS;
+        scene.tanks = tanks;
         assert_eq!(scene.lacking(), Some("FlakHoverTank"));
-        scene.fighters = 3 * COMPANY;
-        assert_eq!(scene.company(), COMPANY - FLAK);
+        scene.fighters = 3 * units;
+        assert_eq!(scene.company(), units - flak);
         assert_eq!(next(&scene), Some(Step::Company));
-        scene.flak = FLAK;
+        scene.flak = flak;
         assert_eq!(next(&scene), Some(Step::Win));
+    }
+
+    /// Who comes back to a battle does not look around and march for the guide once more.
+    #[test]
+    fn a_battle_out_of_a_save_begins_with_what_is_lacking() {
+        let scene = Scene {
+            is_resumed: true,
+            buildings: vec!["CommandCenter", "PowerReactor", "Refinery", "Barracks"],
+            fighters: FIRST_ARMY,
+            ..Scene::of(Aim::Hold.company())
+        };
+        let next = Aim::Hold.steps().iter().find(|step| !step.is_done(&scene));
+        assert_eq!(next, Some(&Step::Turret));
+    }
+
+    /// The last step of every mission is what wins it, and nobody is sent to the enemy where
+    /// holding out wins.
+    #[test]
+    fn the_steps_of_every_mission_lead_to_what_wins_it() {
+        for (index, mission) in CAMPAIGN_MISSIONS.iter().enumerate() {
+            let settings = match_settings_for_mission(mission);
+            let aim = Aim::of(&ActiveMission(Some(index)), &settings);
+            let faction = Some(mission.player_faction);
+            let last = aim.steps().last().unwrap();
+            assert_eq!(
+                last.title(aim, faction),
+                mission.objective(),
+                "{}",
+                mission.id
+            );
+            let is_about_time = matches!(mission.victory, MissionVictory::SurviveFor(_));
+            for is_finger in [false, true] {
+                let attacks = aim.steps().iter().any(|step| {
+                    let text = step.text(aim, is_finger, faction);
+                    text.contains("far end") || text.contains("take a base")
+                });
+                assert_ne!(attacks, is_about_time, "{}", mission.id);
+            }
+        }
     }
 
     /// The names in the steps are those of the registry.
     #[test]
     fn every_step_speaks_of_things_that_exist() {
-        for step in Step::ALL {
+        for step in Aim::Hold.steps() {
             for act in step.way(None) {
                 if let HudAct::Build(id) | HudAct::Train(id) = act {
                     for faction in SkirmishFaction::ALL {

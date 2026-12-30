@@ -215,11 +215,7 @@ impl VisiblePlayer {
         }
     }
 
-    /// For the simulator and the capture tool.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(dead_code, reason = "no tools in a browser")
-    )]
+    /// Sees everything and commands nobody.
     pub(crate) fn all_players(team: Team) -> Self {
         Self {
             team,

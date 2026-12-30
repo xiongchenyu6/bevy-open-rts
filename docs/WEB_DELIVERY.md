@@ -11,6 +11,8 @@ can be installed, and it keeps what has been downloaded for playing without a ne
 - `MENU_FILES` in `src/web_delivery.rs` lists what the menus may read. `tools/generate_web_manifest.py` and
   `web/sw.js` sort files by the same list. The game waits with everything else until the page says that the battle
   files are there.
+- Eight files are fetched at a time, two of them the largest that are missing: most files are small and mostly
+  waited for. A file that breaks off, or brings nothing for twenty seconds, is fetched again up to three times.
 - Every file is known by its hash and never changes under its address. An update therefore loads only what is new,
   and only after the player has agreed. A running match is never reloaded.
 - **Downloads** on the page shows what is kept, loads everything at once, or removes it.
@@ -31,13 +33,15 @@ python3 -m unittest discover -s tools -p 'test_*.py'    # list of files, release
 node tools/test_pwa_cache.cjs                           # the keeper of the files
 node tools/test_pwa_demand.cjs                          # what is fetched when, and playing offline
 node tools/test_pwa_update_ui.cjs                       # the page before the game, and updates
+node tools/test_start_page.cjs                          # no graphics card, and a phone held upright
+node tools/test_room_page.cjs                           # the page of somebody who is in a room with others
 node tools/test_download_retry.cjs                      # broken downloads
 npm --prefix scripts/browser-smoke run smoke            # a battle at a desk
 npm --prefix scripts/browser-smoke run offline          # a battle on a phone's screen, then without a connection
 npm --prefix scripts/browser-smoke run multiplayer      # two browsers in one match
 ```
 
-The first five put a stand-in in the place of the engine. The last three play the real game: they need
+The first seven put a stand-in in the place of the engine. The last three play the real game: they need
 `target/web-dist` on `OPEN_BEVY_GAME_URL` (default `http://127.0.0.1:8080/`) and a browser with WebGPU. They find the
 controls by their places, which are written in `scripts/browser-smoke/game.mjs`.
 Real phones have not been tested.

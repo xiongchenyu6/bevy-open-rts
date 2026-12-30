@@ -9,6 +9,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     task::{Poll, Waker},
+    time::Duration,
 };
 
 use bevy::asset::io::{
@@ -20,8 +21,9 @@ use js_sys::wasm_bindgen::{JsCast, JsValue};
 use crate::*;
 
 /// How the paths of files begin that the menus need. `web/sw.js` and `tools/generate_web_manifest.py`
-/// have the same list.
-const MENU_FILES: [&str; 6] = [
+/// have the same list, but for the names: that font comes only when it is asked for.
+const MENU_FILES: [&str; 7] = [
+    "names/",
     "fonts/",
     "ui/",
     "shaders/",
@@ -97,11 +99,16 @@ impl AssetReader for GatedReader {
     }
 }
 
+/// After a longer wait for the files the player has to begin the battle: nobody looks at a bar for
+/// that long.
+const LONG_WAIT: Duration = Duration::from_secs(8);
+
 /// How far the page is with the files of the battles.
 #[derive(Resource, Default)]
 struct Delivery {
     gate: Arc<Gate>,
     stage: Stage,
+    asked_at: Duration,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,8 +146,11 @@ fn download_status() -> Option<String> {
 
 /// Before the first battle the page has to fetch its files. Whoever refuses is back in the menu.
 fn deliver_battle(
+    time: Res<Time<Real>>,
     screen: Res<State<AppScreen>>,
+    session: Res<OnlineSession>,
     mut delivery: ResMut<Delivery>,
+    mut pause: ResMut<TacticalPause>,
     mut next: ResMut<NextState<AppScreen>>,
 ) {
     let needs_files = matches!(screen.get(), AppScreen::InMatch | AppScreen::OnlineLobby);
@@ -148,12 +158,19 @@ fn deliver_battle(
         Stage::Untouched if needs_files => {
             call("rtsPrepareMatch", &0.into());
             delivery.stage = Stage::Asked;
+            delivery.asked_at = time.elapsed();
         }
         Stage::Asked => match download_status().as_deref() {
             Some("ready") => {
                 delivery.gate.open();
                 delivery.stage = Stage::Held;
                 call("rtsAssetsDecoded", &0.into());
+                let waited = time.elapsed() - delivery.asked_at;
+                let is_own_battle =
+                    *screen.get() == AppScreen::InMatch && !is_online_match(Some(&session));
+                if waited > LONG_WAIT && is_own_battle {
+                    *pause = TacticalPause::BeforeTheStart;
+                }
             }
             Some("cancelled") => {
                 delivery.stage = Stage::Untouched;
@@ -167,6 +184,48 @@ fn deliver_battle(
         }
         _ => {}
     }
+}
+
+/// Puts the page's field for the player's name where the game shows one, or takes it away.
+pub(crate) fn lend_name_field(place: Option<&str>) {
+    call("rtsNameField", &place.unwrap_or("null").into());
+}
+
+/// Something that the page keeps for the game.
+fn noted(name: &str) -> Option<JsValue> {
+    js_sys::Reflect::get(web_sys::window()?.as_ref(), &name.into()).ok()
+}
+
+/// What stands in that field since somebody has typed there.
+pub(crate) fn typed_name() -> Option<String> {
+    noted("rtsTypedName")?.as_string()
+}
+
+/// The room to which the address of the page leads, and whether the player was in it already and
+/// only had to load the page anew.
+pub(crate) fn room_in_address() -> Option<(String, bool)> {
+    let search = web_sys::window()?.location().search().ok()?;
+    let search = web_sys::UrlSearchParams::new_with_str(&search).ok()?;
+    let is_back = noted("rtsIsBack").is_some_and(|is_back| is_back.is_truthy());
+    Some((search.get("room")?, is_back))
+}
+
+/// Copies the address of the page, which leads to the room of its player.
+pub(crate) fn copy_link() {
+    call("rtsCopyLink", &0.into());
+}
+
+/// What this tab of the browser keeps under a name until it is closed: `new`, if there is nothing.
+pub(crate) fn kept_in_tab(name: &str, new: String) -> String {
+    let store = web_sys::window().and_then(|window| window.session_storage().ok()?);
+    let Some(store) = store else {
+        return new;
+    };
+    if let Ok(Some(kept)) = store.get_item(name) {
+        return kept;
+    }
+    let _ = store.set_item(name, &new);
+    new
 }
 
 fn mark_canvas(name: &str, value: &str) {
@@ -196,7 +255,9 @@ fn tell_page(
     screen: Res<State<AppScreen>>,
     arrivals: Res<Arrivals>,
     battle: Res<MatchState>,
+    pause: Res<TacticalPause>,
     session: Res<OnlineSession>,
+    flow: Res<MatchFlow>,
 ) {
     let (done, total) = arrivals.count();
     mark_canvas("data-assets-done", &done.to_string());
@@ -204,9 +265,14 @@ fn tell_page(
     mark_canvas("data-app-screen", &format!("{:?}", screen.get()));
     let clock = battle.clock as u32;
     mark_canvas("data-match", &format!("{:?} {clock}", battle.phase));
+    mark_canvas("data-pause", &format!("{:?}", *pause));
     mark_canvas("data-room", session.room_code().unwrap_or_default());
     let (ready, people) = session.lobby.as_ref().map_or((0, 0), Lobby::attendance);
     mark_canvas("data-ready", &format!("{ready}/{people}"));
+    let role = if session.is_host { "host" } else { "guest" };
+    mark_canvas("data-role", role);
+    let is_down = flow.is_behind_curtain();
+    mark_canvas("data-curtain", if is_down { "down" } else { "up" });
     let is_ready = *screen.get() != AppScreen::AssetLoading;
     mark_canvas(
         "data-game-assets-ready",
@@ -268,6 +334,7 @@ fn fit_canvas(mut windows: Query<&mut Window, With<PrimaryWindow>>) {
 
 /// Has to come before the plugins of Bevy: the files of the game come through the gate.
 pub(crate) fn install(app: &mut App) {
+    save::on_page::install(app);
     let delivery = Delivery::default();
     let gate = delivery.gate.clone();
     app.register_asset_source(

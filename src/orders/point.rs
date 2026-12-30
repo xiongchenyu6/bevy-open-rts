@@ -2,17 +2,25 @@
 
 use super::*;
 
-/// What the next click is for, if it is not an ordinary one.
-#[derive(Resource, Default)]
+/// What the next click is for, if it is not an ordinary one, or what waits for a second press.
+#[derive(Resource, Debug, Default)]
 pub(crate) struct CommandMode {
     pub(crate) attack_move: bool,
     pub(crate) patrol: bool,
     pub(crate) rally_point: bool,
     pub(crate) support_power: Option<SupportPowerKind>,
     pub(crate) pending_structure_placement: Option<PendingStructurePlacement>,
+    /// Pressed once more, "Sell" sells what is selected. Clicks stay ordinary ones.
+    pub(crate) sell: bool,
 }
 
 impl CommandMode {
+    /// There is nothing to put away.
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.has_pending_interaction() && !self.sell
+    }
+
+    /// The next click is not an ordinary one.
     pub(crate) fn has_pending_interaction(&self) -> bool {
         self.gives_orders()
             || self.support_power.is_some()
