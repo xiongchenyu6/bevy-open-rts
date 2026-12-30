@@ -44,8 +44,9 @@ pub(crate) const CAMERA_BOOKMARK_KEYS: [KeyCode; 4] = [
 pub(crate) struct MainCamera;
 
 /// A place the camera looks at.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct CameraView {
+    #[serde(with = "as_numbers")]
     pub(crate) focus: Vec3,
     pub(crate) distance: f32,
     pub(crate) yaw: f32,
@@ -62,7 +63,11 @@ impl Default for CameraView {
 }
 
 impl CameraView {
-    fn clamped(self, bounds: MapBounds) -> Self {
+    pub(crate) fn is_finite(&self) -> bool {
+        self.focus.is_finite() && self.distance.is_finite() && self.yaw.is_finite()
+    }
+
+    pub(crate) fn clamped(self, bounds: MapBounds) -> Self {
         Self {
             focus: safe_camera_focus(self.focus, bounds),
             distance: safe_camera_distance(self.distance),
@@ -70,12 +75,35 @@ impl CameraView {
         }
     }
 
+    /// From what it looks at to the camera.
+    fn back(self, tilt: f32) -> Vec3 {
+        Quat::from_rotation_y(self.yaw) * Vec3::new(0.0, tilt.cos(), tilt.sin()) * self.distance
+    }
+
     fn transform(self, tilt: f32) -> Transform {
         let turn = Quat::from_rotation_y(self.yaw);
-        let back = turn * Vec3::new(0.0, tilt.cos(), tilt.sin());
-        Transform::from_translation(self.focus + back * self.distance)
+        Transform::from_translation(self.focus + self.back(tilt))
             .looking_at(self.focus, turn * Vec3::NEG_Z)
     }
+
+    /// Moved over the ground until the camera sees `place` in this direction.
+    fn seeing(self, place: Vec3, direction: Vec3, tilt: f32) -> Self {
+        let back = self.back(tilt);
+        let height = self.focus.y + back.y - place.y;
+        let eye = place - direction * (height / -direction.y);
+        Self {
+            focus: eye - back,
+            ..self
+        }
+    }
+}
+
+/// What fingers hold: the ground under them, and how far apart they were at which distance.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    place: Vec3,
+    apart: Option<f32>,
+    distance: f32,
 }
 
 /// Where the camera is heading, and where it is.
@@ -85,6 +113,7 @@ pub(crate) struct RtsCamera {
     shown: CameraView,
     /// Skip the glide on the next frame.
     jump: bool,
+    held: Option<Held>,
 }
 
 impl RtsCamera {
@@ -106,6 +135,47 @@ impl RtsCamera {
 
     pub(crate) fn look_at(&mut self, focus: Vec3, bounds: MapBounds) {
         self.jump_to(CameraView { focus, ..self.goal }.clamped(bounds));
+    }
+
+    /// Fingers hold the ground: what was under them when they took it stays there, whether they
+    /// move or rest.
+    fn follow(
+        &mut self,
+        grip: Grip,
+        pointer: &BattlePointer,
+        tilt: f32,
+        field: &TerrainField,
+        bounds: MapBounds,
+    ) -> Option<()> {
+        let is_same_grip = |held: &Held| held.apart.is_some() == grip.apart.is_some();
+        let held = match self.held.filter(is_same_grip) {
+            Some(held) => held,
+            None => {
+                // The picture stops where it is.
+                self.goal = self.shown;
+                Held {
+                    place: pointer.ground_at(grip.from, field)?,
+                    apart: grip.apart,
+                    distance: self.goal.distance,
+                }
+            }
+        };
+        let closer = grip.apart.zip(held.apart);
+        let closer = closer.map_or(1.0, |(now, before)| now.max(1.0) / before.max(1.0));
+        let wanted = CameraView {
+            distance: safe_camera_distance(held.distance / closer),
+            ..self.goal
+        };
+        let wanted = wanted.seeing(held.place, *pointer.ray(grip.at)?.direction, tilt);
+        let view = wanted.clamped(bounds);
+        // At the edge of the map the ground slips through the fingers, and they take hold anew.
+        self.held = Some(Held {
+            place: held.place + view.focus - wanted.focus,
+            apart: grip.apart,
+            distance: view.distance,
+        });
+        self.jump_to(view);
+        Some(())
     }
 }
 
@@ -153,7 +223,7 @@ pub(crate) fn picture_finish() -> impl Bundle {
     )
 }
 
-/// Keys, screen edges, wheel and middle mouse button move the goal.
+/// Keys, screen edges, wheel and middle mouse button move the goal; fingers move the ground.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn steer_camera(
     time: Res<Time<Real>>,
@@ -222,23 +292,17 @@ pub(crate) fn steer_camera(
         }
     }
 
-    // Fingers hold the ground.
-    if input.pan != Vec2::ZERO {
-        let metres = 2.0 * goal.distance * (CAMERA_FOV * 0.5).tan() / window.height();
-        let away = Vec3::new(
-            input.pan.x,
-            0.0,
-            input.pan.y / preferences.camera_tilt.cos(),
-        );
-        goal.focus -= turn * away * metres;
-    }
-    if input.spread != 0.0 {
-        goal.distance = safe_camera_distance(goal.distance / (1.0 + input.spread));
-    }
-
     let goal = goal.clamped(*bounds);
     if goal != camera.goal {
         camera.goal = goal;
+    }
+
+    let follows = input.grip.and_then(|grip| {
+        let tilt = preferences.camera_tilt;
+        camera.follow(grip, &pointer, tilt, &field, *bounds)
+    });
+    if follows.is_none() && camera.held.is_some() {
+        camera.held = None;
     }
 }
 
@@ -250,8 +314,11 @@ pub(crate) fn place_camera(
     mut camera: ResMut<RtsCamera>,
     mut cameras: Query<&mut Transform, With<MainCamera>>,
 ) {
-    let ground = field.height_at(camera.goal.focus);
-    camera.goal.focus.y = ground;
+    // While fingers hold the ground, hills under the middle of the picture do not lift it.
+    if camera.held.is_none() {
+        let ground = field.height_at(camera.goal.focus);
+        camera.goal.focus.y = ground;
+    }
     if camera.jump {
         camera.shown = camera.goal;
         camera.jump = false;
@@ -296,7 +363,101 @@ pub(crate) fn use_camera_bookmarks(
 
 #[cfg(test)]
 mod tests {
+    use bevy::{ecs::system::RunSystemOnce, input::touch::TouchPhase};
+
     use super::*;
+    use crate::testing::*;
+
+    /// What the player sees at a place on the screen.
+    fn ground_under(game: &mut Battle, at: Vec2) -> Vec3 {
+        let find = move |pointer: BattlePointer, field: Res<TerrainField>| {
+            pointer.ground_at(at, &field).expect("the ground is there")
+        };
+        game.app.world_mut().run_system_once(find).unwrap()
+    }
+
+    /// Fingers do this, and the next picture comes.
+    fn touch(game: &mut Battle, phase: TouchPhase, fingers: &[Vec2]) {
+        for (finger, at) in fingers.iter().enumerate() {
+            shot_touch(&mut game.app, finger as u64, *at, phase);
+        }
+        game.app.update();
+    }
+
+    #[track_caller]
+    fn assert_same_place(a: Vec3, b: Vec3) {
+        assert!(a.distance(b) < 0.1, "{a} is not {b}");
+    }
+
+    /// Everything that fingers do with the view has to come out the same at every pace.
+    fn fingers_hold_the_ground(frame: f32) {
+        use TouchPhase::{Ended, Moved, Started};
+        let mut game = Battle::whole_game(frame);
+        game.app
+            .world_mut()
+            .resource_mut::<Preferences>()
+            .first_steps = false;
+        shot_start_match(&mut game.app, "dust_basin").unwrap();
+        game.wait_for("the battle", shot_match_runs);
+        shot_look(&mut game.app, 0.0, 0.0, 36.0);
+        game.run(1.0);
+
+        let start = Vec2::new(500.0, 300.0);
+        let step = Vec2::new(24.0, 10.0);
+        let held = ground_under(&mut game, start + step.normalize() * FINGER_SLACK_PX);
+        touch(&mut game, Started, &[start]);
+        for i in 1..=10 {
+            let at = start + step * i as f32;
+            touch(&mut game, Moved, &[at]);
+            assert_same_place(ground_under(&mut game, at), held);
+        }
+        let end = start + step * 10.0;
+        game.run(1.5);
+        assert_same_place(ground_under(&mut game, end), held);
+        touch(&mut game, Ended, &[end]);
+        game.run(1.0);
+        assert_same_place(ground_under(&mut game, end).with_y(0.0), held.with_y(0.0));
+
+        // All of it between two pictures.
+        let held = ground_under(&mut game, start + step.normalize() * FINGER_SLACK_PX);
+        shot_touch(&mut game.app, 7, start, Started);
+        shot_touch(&mut game.app, 7, end, Moved);
+        shot_touch(&mut game.app, 7, end, Ended);
+        game.app.update();
+        assert_same_place(ground_under(&mut game, end), held);
+        assert_eq!(game.resource::<PointerInput>().click, None);
+
+        let pair = |middle: Vec2, apart: f32| [middle - apart * 0.5, middle + apart * 0.5];
+        let distance = |game: &Battle| game.resource::<RtsCamera>().view().distance;
+        game.run(1.0);
+        let before = distance(&game);
+        let held = ground_under(&mut game, start);
+        touch(&mut game, Started, &pair(start, 100.0));
+        for i in 1..=5 {
+            let middle = start + step * i as f32;
+            touch(&mut game, Moved, &pair(middle, 100.0 + 10.0 * i as f32));
+            assert_same_place(ground_under(&mut game, middle), held);
+        }
+        game.run(1.5);
+        assert_same_place(ground_under(&mut game, start + step * 5.0), held);
+        let after = distance(&game);
+        assert!((before / after - 1.5).abs() < 0.01, "{before} -> {after}");
+    }
+
+    #[test]
+    fn fingers_hold_the_ground_on_a_slow_phone() {
+        fingers_hold_the_ground(1.0 / 5.0);
+    }
+
+    #[test]
+    fn fingers_hold_the_ground_at_thirty_pictures_a_second() {
+        fingers_hold_the_ground(1.0 / 30.0);
+    }
+
+    #[test]
+    fn fingers_hold_the_ground_on_a_fast_screen() {
+        fingers_hold_the_ground(1.0 / 120.0);
+    }
 
     #[test]
     fn the_camera_looks_at_its_focus_from_the_south() {
