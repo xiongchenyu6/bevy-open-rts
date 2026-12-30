@@ -8,7 +8,7 @@ from pathlib import Path
 TOKEN = '/* BUILD_MANIFEST */ null'
 # What the menus need; `src/web_delivery.rs` and `web/sw.js` have the same list.
 MENU_FILES = tuple('assets/' + start for start in ('fonts/', 'ui/', 'shaders/', 'campaign/', 'sfx/ui_', 'music/menu.'))
-EXCLUDED = {'sw.js', 'asset-manifest.json', 'build.json', 'release-index.json', '.nojekyll'}
+EXCLUDED = {'sw.js', 'asset-manifest.json', 'build.json', 'release-index.json', 'share.jpg', '.nojekyll'}
 
 
 def resource_group(path: str):

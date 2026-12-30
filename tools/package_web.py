@@ -10,7 +10,7 @@ if len(sys.argv)>1 and sys.argv[1]!=current_inputs:
 root=Path('target/web-dist')
 shutil.rmtree(root, ignore_errors=True)
 root.mkdir(parents=True)
-for name in ('index.html','styles.css','manifest.webmanifest','game-cache.js','downloads.js','pwa.js','icons','pkg','assets'):
+for name in ('index.html','styles.css','manifest.webmanifest','game-cache.js','downloads.js','pwa.js','share.jpg','icons','pkg','assets'):
     source=Path('web')/name
     if source.is_dir(): shutil.copytree(source,root/name)
     elif source.is_file(): shutil.copy2(source,root/name)

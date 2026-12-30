@@ -1,6 +1,6 @@
 name: Build, Release, and Deploy WebGPU
 
-# Flow: build the wasm bundle -> publish it as a GitHub Release asset ->
+# Flow: build the wasm bundle -> play it in real browsers -> publish it as a GitHub Release asset ->
 # deploy to GitHub Pages FROM that release asset. Pages therefore always serves
 # exactly what was released, and every deploy has a downloadable, versioned record.
 #
@@ -91,8 +91,7 @@ jobs:
         env:
           WASM_REUSE_BASE_URL: https://xiongchenyu6.github.io/bevy-open-rts/
 
-      # Upload the immutable build before runtime gates. A failed browser gate
-      # still blocks release/deploy, while leaving a debuggable bundle behind.
+      # The checks in browsers get exactly this bundle. One that fails blocks release and deployment.
       - name: Package web bundle
         run: |
           set -euo pipefail
@@ -107,105 +106,93 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Install display support for WebGPU screenshots
-        run: sudo apt-get update && sudo apt-get install -y xvfb xauth
+  # Hosted runners have no graphics card: Chrome's software adapter runs the same WebGPU code at about one
+  # picture in five seconds. So each game gets a runner of its own and minutes to reach the same marks.
+  play:
+    name: Play ${{ matrix.name }} in Chrome
+    needs: build-web
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: a battle
+            game: smoke
+          - name: an online match
+            game: multiplayer
+    env:
+      OPEN_BEVY_GAME_URL: http://127.0.0.1:8080/
+      OPEN_BEVY_BROWSER_OUTPUT: ${{ github.workspace }}/browser-smoke-output
+      OPEN_BEVY_SOFTWARE_WEBGPU: "1"
+      OPEN_BEVY_HEADED: "1"
+      OPEN_BEVY_PATIENCE_MS: "900000"
+      # Both players of the online match go through the authenticated relay; the test reads the route that the
+      # browser has chosen.
+      OPEN_BEVY_FORCE_RELAY: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
 
-      - name: Verify WebGPU startup in Chrome
-        env:
-          OPEN_BEVY_GAME_URL: http://127.0.0.1:8080/
-          OPEN_BEVY_BROWSER_OUTPUT: ${{ github.workspace }}/browser-smoke-output
-          # Hosted runners have no physical GPU. Force Chrome's bundled Vulkan
-          # software adapter while exercising the same WebGPU/WASM code path.
-          OPEN_BEVY_SOFTWARE_WEBGPU: "1"
-          OPEN_BEVY_HEADED: "1"
+      - name: Download web bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: web-dist-${{ github.sha }}
+
+      - name: Install the browser driver and a display
+        run: |
+          set -euo pipefail
+          unzip -q web-dist.zip -d web-dist
+          npm ci --prefix scripts/browser-smoke
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth
+
+      - name: Play
         run: |
           set -euo pipefail
           mkdir -p browser-smoke-output
-          npm ci --prefix scripts/browser-smoke
-          python3 -m http.server 8080 --directory target/web-dist \
-            > /tmp/open-bevy-browser-server.log 2>&1 &
-          server_pid=$!
-          cleanup() {
-            cp /tmp/open-bevy-browser-server.log \
-              browser-smoke-output/static-server.log 2>/dev/null || true
-            kill "$server_pid" 2>/dev/null || true
-          }
-          trap cleanup EXIT
-          for attempt in {1..30}; do
-            if curl --fail --silent http://127.0.0.1:8080/ >/dev/null; then
-              break
-            fi
-            if [[ "$attempt" == 30 ]]; then
-              cat /tmp/open-bevy-browser-server.log
-              exit 1
-            fi
-            sleep 1
-          done
-          node --test scripts/browser-smoke/visible_frame.test.mjs
-          xvfb-run -a -s "-screen 0 1600x1000x24" npm --prefix scripts/browser-smoke run smoke 2>&1 \
+          python3 -m http.server 8080 --directory web-dist > browser-smoke-output/static-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --fail --silent --output /dev/null --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/
+          xvfb-run -a -s "-screen 0 1600x1000x24" npm --prefix scripts/browser-smoke run ${{ matrix.game }} 2>&1 \
             | tee browser-smoke-output/report.log
+
+      - name: Upload what the browser showed
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-${{ matrix.game }}-${{ github.sha }}
+          path: browser-smoke-output/
+          if-no-files-found: warn
+          retention-days: 14
+
+  updates:
+    name: Update, restart offline, retry downloads
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
 
       - name: Verify immutable updates and offline restart
         run: |
           set -euo pipefail
+          npm ci --prefix scripts/browser-smoke
           export NODE_PATH="$PWD/scripts/browser-smoke/node_modules"
           export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
+          node --test scripts/browser-smoke/visible_frame.test.mjs
           python3 -m unittest discover -s tools -p 'test_*.py'
           node tools/test_pwa_cache.cjs
           node tools/test_pwa_demand.cjs
           node tools/test_pwa_update_ui.cjs
           node tools/test_download_retry.cjs
 
-      - name: Complete a two-browser online match
-        env:
-          OPEN_BEVY_GAME_URL: http://127.0.0.1:8080/
-          OPEN_BEVY_BROWSER_OUTPUT: ${{ github.workspace }}/browser-smoke-output/multiplayer
-          OPEN_BEVY_SOFTWARE_WEBGPU: "1"
-          OPEN_BEVY_HEADED: "1"
-          # Force both peers onto authenticated TURN candidates and verify the
-          # selected ICE pair through browser WebRTC stats.
-          OPEN_BEVY_FORCE_RELAY: "1"
-          # SwiftShader can spend minutes on both battlefields before the clock starts.
-          OPEN_BEVY_PATIENCE_MS: "600000"
-        run: |
-          set -euo pipefail
-          mkdir -p browser-smoke-output/multiplayer
-          python3 -m http.server 8080 --directory target/web-dist \
-            > /tmp/open-bevy-multiplayer-server.log 2>&1 &
-          server_pid=$!
-          cleanup() {
-            cp /tmp/open-bevy-multiplayer-server.log \
-              browser-smoke-output/multiplayer/static-server.log 2>/dev/null || true
-            kill "$server_pid" 2>/dev/null || true
-          }
-          trap cleanup EXIT
-          for attempt in {1..30}; do
-            if curl --fail --silent http://127.0.0.1:8080/ >/dev/null; then
-              break
-            fi
-            if [[ "$attempt" == 30 ]]; then
-              cat /tmp/open-bevy-multiplayer-server.log
-              exit 1
-            fi
-            sleep 1
-          done
-          xvfb-run -a -s "-screen 0 1600x1000x24" npm --prefix scripts/browser-smoke run multiplayer 2>&1 \
-            | tee browser-smoke-output/multiplayer/report.log
-
-      - name: Upload browser smoke evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: browser-smoke-${{ github.sha }}
-          path: browser-smoke-output/
-          if-no-files-found: warn
-          retention-days: 14
-
   release-web:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: build-web
+    needs: [build-web, play, updates]
     if: github.event_name != 'pull_request'
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
