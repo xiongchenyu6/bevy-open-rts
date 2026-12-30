@@ -1,0 +1,125 @@
+/* The page around the game: same painting, letters and colours as its main menu. */
+@font-face { font-family: Barlow; font-weight: 600; src: url(./assets/fonts/BarlowCondensed-SemiBold.ttf); }
+@font-face { font-family: Barlow; font-weight: 500; src: url(./assets/fonts/BarlowCondensed-Medium.ttf); }
+:root {
+  --text: #e6e8e3; --muted: #94a3ad; --gold: #ffc24d; --bad: #ff664d;
+  --plate: rgb(17 23 29 / .88); --edge: #38444e;
+}
+* { box-sizing: border-box; }
+html, body {
+  width: 100%; height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none;
+  background: #05080b; color: var(--text); font: 500 18px/1.4 Barlow, system-ui, sans-serif;
+}
+[hidden] { display: none !important; }
+#game-surface {
+  position: fixed;
+  inset: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
+}
+#bevy-canvas { display: block; width: 100% !important; height: 100% !important; outline: none; touch-action: none; user-select: none; }
+#player-name { position: absolute; margin: 0; padding: 0 .6em; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--text); font: 600 1em Barlow, system-ui, sans-serif; outline: none; }
+#player-name:focus { border-color: var(--gold); }
+#player-name::placeholder { color: var(--text); opacity: 1; }
+#player-name:focus::placeholder { color: #7d8a93; }
+
+button {
+  min-height: 44px; padding: 6px 20px; border: 1px solid var(--edge); border-radius: 3px;
+  background: var(--plate); color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+}
+button:hover { border-color: var(--gold); }
+button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+button:disabled { opacity: .55; cursor: default; }
+#start, button.main { border-color: var(--gold); background: linear-gradient(#ffcb62, #e79c26); color: #1a1206; }
+p { margin: 0; }
+
+#loading {
+  --side: max(84px, env(safe-area-inset-left));
+  position: fixed; inset: 0; z-index: 30; overflow: auto; overscroll-behavior: contain;
+  display: grid; align-items: safe center; padding: 24px var(--side) 64px;
+  background:
+    linear-gradient(90deg, rgb(3 5 7 / .9), rgb(3 5 7 / .76) 34%, transparent 66%),
+    #05080b url(./assets/ui/title.jpg) center / cover;
+  transition: opacity .45s;
+}
+#loading.gone { opacity: 0; pointer-events: none; }
+.panel { width: min(460px, 100%); }
+h1 { margin: 0; font-size: clamp(60px, 10vw, 118px); font-weight: 600; line-height: 1; text-shadow: 3px 3px 0 rgb(0 0 0 / .6); white-space: nowrap; }
+.stripes { display: flex; gap: 6px; margin: 12px 0 18px; }
+.stripes i { width: min(108px, 26%); height: 6px; background: #52c2ff; }
+.stripes i:nth-child(2) { background: #ff7329; }
+.stripes i:nth-child(3) { background: #c270ff; }
+#subtitle { font-size: 22px; }
+#start { width: min(372px, 100%); min-height: 64px; margin: 26px 0 14px; font-size: 26px; }
+#loading.busy #start:disabled { opacity: 1; background: var(--plate); color: var(--muted); border-color: var(--edge); }
+.bar { width: min(372px, 100%); height: 4px; background: rgb(255 255 255 / .12); visibility: hidden; }
+.busy .bar { visibility: visible; }
+#progress-fill { width: 0; height: 100%; background: var(--gold); }
+#status, #hint, #cache-card, #install-summary { text-shadow: 0 1px 3px rgb(0 0 0 / .9); }
+#status { max-width: 400px; min-height: 26px; margin-top: 6px; }
+.failed #status { color: var(--bad); }
+#hint { position: absolute; left: var(--side); right: var(--side); bottom: 22px; color: var(--muted); }
+#language-switch { position: absolute; top: max(20px, env(safe-area-inset-top)); right: max(20px, env(safe-area-inset-right)); display: flex; gap: 6px; }
+#language-switch [aria-pressed=true] { border-color: var(--gold); color: var(--gold); }
+
+#cache-card, #install-card { margin-top: 14px; color: var(--muted); font-size: 17px; }
+#cache-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#cache-actions button { margin-top: 8px; }
+#cache-update { border-color: var(--gold); color: var(--gold); }
+#install-button { margin-top: 8px; }
+progress { display: block; width: min(372px, 100%); height: 4px; margin-top: 8px; border: 0; background: rgb(255 255 255 / .12); appearance: none; }
+progress::-webkit-progress-bar { background: rgb(255 255 255 / .12); }
+progress::-webkit-progress-value { background: var(--gold); }
+progress::-moz-progress-bar { background: var(--gold); }
+
+dialog {
+  width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; padding: 24px;
+  border: 1px solid var(--edge); border-top: 3px solid var(--gold); border-radius: 4px; background: #11171d; color: var(--text);
+}
+dialog::backdrop { background: rgb(0 0 0 / .7); }
+dialog h2 { margin: 0 0 12px; font-size: 30px; font-weight: 600; line-height: 1.1; }
+dialog p { margin: 8px 0; }
+dialog progress { width: 100%; }
+#install-steps { padding-left: 22px; }
+#install-steps li { padding: 4px 0; }
+#install-note, #downloads-note, #downloads-groups { color: var(--muted); }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+
+#rotate { display: none; position: fixed; inset: 0; z-index: 40; place-content: center; gap: 10px; padding: 28px; text-align: center; background: #05080b; touch-action: none; }
+.playing #rotate:not([hidden]) { display: grid; }
+#rotate strong { font-size: 34px; }
+
+@media (max-height: 540px) and (orientation: landscape) {
+  #loading {
+    --side: max(26px, env(safe-area-inset-left)); padding: 10px var(--side) 34px;
+    background:
+      linear-gradient(0deg, rgb(3 5 7 / .8), transparent 24%),
+      linear-gradient(90deg, rgb(3 5 7 / .9), rgb(3 5 7 / .76) 52%, transparent 84%),
+      #05080b url(./assets/ui/title.jpg) center / cover;
+  }
+  .panel { width: min(520px, 100%); }
+  h1 { font-size: 52px; }
+  .stripes { margin: 6px 0 8px; }
+  .stripes i { width: 47px; height: 3px; }
+  #subtitle { font-size: 18px; }
+  #start { min-height: 46px; margin: 10px 0 8px; font-size: 20px; }
+  #status { max-width: none; min-height: 22px; margin-top: 2px; font-size: 16px; }
+  #hint { bottom: 9px; font-size: 15px; }
+  #language-switch { top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); }
+  #cache-card, #install-card { margin-top: 4px; font-size: 15px; }
+  #cache-actions button, #install-button { margin-top: 4px; }
+  #install-card { display: flex; align-items: center; gap: 12px; }
+  #install-card p { flex: 1; }
+  #install-button { white-space: nowrap; }
+  dialog { padding: 14px 18px; font-size: 16px; }
+  dialog h2 { margin-bottom: 6px; font-size: 24px; }
+  dialog p { margin: 4px 0; }
+  .actions { margin-top: 10px; }
+}
+@media (orientation: portrait) {
+  #loading {
+    --side: 22px; padding-top: 74px;
+    background:
+      linear-gradient(rgb(3 5 7 / .55), rgb(3 5 7 / .8)),
+      #05080b url(./assets/ui/title.jpg) 62% center / cover;
+  }
+  h1 { font-size: clamp(56px, 20vw, 100px); }
+}

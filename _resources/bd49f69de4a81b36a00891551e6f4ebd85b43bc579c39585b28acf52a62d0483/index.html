@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Open RTS</title>
+  <!-- What a chat shows for the address. -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Open RTS" />
+  <meta property="og:description" content="A real-time strategy game for the browser: three factions, a campaign, skirmishes and online battles." />
+  <meta property="og:url" content="https://xiongchenyu6.github.io/bevy-open-rts/" />
+  <meta property="og:image" content="https://xiongchenyu6.github.io/bevy-open-rts/share.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="description" content="A real-time strategy game for the browser: three factions, a campaign, skirmishes and online battles." />
+  <link rel="icon" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-180.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="theme-color" content="#05080b" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Open RTS" />
+  <link rel="preload" as="image" href="./assets/ui/title.jpg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="game-surface">
+    <canvas id="bevy-canvas" tabindex="0"></canvas>
+    <input id="player-name" type="text" maxlength="16" autocomplete="off" spellcheck="false" enterkeyhint="done" hidden />
+  </div>
+  <main id="loading">
+    <nav id="language-switch" aria-label="Language">
+      <button data-language="en" aria-pressed="true">English</button>
+      <button data-language="zh-CN" aria-pressed="false">中文</button>
+    </nav>
+    <div class="panel">
+      <h1>OPEN RTS</h1>
+      <div class="stripes" aria-hidden="true"><i></i><i></i><i></i></div>
+      <p id="subtitle"></p>
+      <button id="start" type="button"></button>
+      <div class="bar" aria-hidden="true"><div id="progress-fill"></div></div>
+      <p id="status" aria-live="polite"></p>
+      <section id="cache-card" aria-live="polite">
+        <p id="cache-status"></p>
+        <progress id="cache-progress" hidden max="1" value="0"></progress>
+        <div id="cache-actions">
+          <button id="cache-update" hidden></button>
+          <button id="cache-later" hidden></button>
+        </div>
+      </section>
+      <section id="install-card" hidden>
+        <p id="install-summary"></p>
+        <button id="install-button"><span id="install-label"></span></button>
+      </section>
+    </div>
+    <p id="hint"></p>
+  </main>
+  <dialog id="install-dialog" aria-labelledby="install-title">
+    <h2 id="install-title"></h2>
+    <ol id="install-steps"></ol>
+    <p id="install-note"></p>
+    <div class="actions"><button id="install-close" class="main"></button></div>
+  </dialog>
+  <dialog id="lost" aria-labelledby="lost-title">
+    <h2 id="lost-title"></h2>
+    <p id="lost-copy"></p>
+    <div class="actions"><button id="lost-again" class="main"></button></div>
+  </dialog>
+  <aside id="rotate" hidden><strong id="rotate-title"></strong><span id="rotate-copy"></span></aside>
+  <script type="module">
+    import {setInstallLanguage} from './pwa.js';
+    import {setCacheLanguage, prepareGameCache, markGameStarted, consumeCacheResume} from './game-cache.js';
+
+    const buildId = "fb84293e25f6b23d";
+    const $ = id => document.getElementById(id);
+    const canvas = $('bevy-canvas'), loading = $('loading'), start = $('start');
+    const byTouch = matchMedia('(pointer: coarse)');
+    const copy = {
+      en: {
+        subtitle: 'Build a base, lead an army, take the field.', invited: 'A friend is waiting for you in a room.',
+        start: 'Play', busy: 'Loading…', again: 'Try again',
+        loading: 'Getting ready', download: 'Loading the game', assets: 'Opening the main menu',
+        error: 'Loading failed. Check your connection and try again.',
+        unsupported: 'This game draws with WebGPU, which this browser does not offer. Current versions of Chrome, Edge and Safari do.',
+        waiting: 'The graphics card does not answer just now. Trying again…',
+        silent: 'The graphics card does not answer. Restart the browser and try again. If that does not help, use another browser or device.',
+        wechat: 'The game does not run inside WeChat. Tap “…” at the top right and choose “Open in Browser”.',
+        mouse: 'Left button selects · Right button gives orders · Wheel zooms',
+        touch: 'Tap to select and to give orders · Drag to look around · Hold and drag to select a group · Two fingers zoom',
+        rotate: 'Turn your phone', rotateCopy: 'The battlefield needs the long side.',
+        lost: 'The picture is gone', lostAgain: 'Open again',
+        lostCopy: 'The browser has taken it away, as it does with pages that wait in the background. Open the game again to play on: your campaign is kept.',
+        link: 'Send this link to a friend:',
+      },
+      'zh-CN': {
+        subtitle: '建设基地，指挥军队，夺取战场。', invited: '朋友正在房间里等你。',
+        start: '开始游戏', busy: '加载中…', again: '重试',
+        loading: '正在准备', download: '正在加载游戏', assets: '正在打开主菜单',
+        error: '加载失败，请检查网络后重试。',
+        unsupported: '游戏使用 WebGPU 绘制画面，当前浏览器不支持。请使用新版 Chrome、Edge 或 Safari。',
+        waiting: '显卡暂时没有响应，正在重试…',
+        silent: '显卡没有响应。请重启浏览器后重试；如果仍然不行，请换一个浏览器或设备。',
+        wechat: '在微信里还玩不了：请点右上角的“…”，选“在浏览器打开”。',
+        mouse: '左键选择 · 右键下令 · 滚轮缩放',
+        touch: '点击选择与下令 · 拖动移动视角 · 长按后拖动框选 · 双指缩放',
+        rotate: '请横屏游玩', rotateCopy: '横屏时战场更宽阔。',
+        lost: '画面中断了', lostAgain: '重新打开',
+        lostCopy: '浏览器收回了画面，页面在后台放久了就会这样。重新打开就能接着玩，战役进度都在。',
+        link: '把这个链接发给朋友：',
+      },
+    };
+    const role = history.state?.role;
+    const isInvited = new URLSearchParams(location.search).has('room') && !role;
+    let language = 'en', phase = 'start', received = 0, total = 0;
+
+    function render() {
+      const text = copy[language];
+      const failed = ['error', 'unsupported', 'silent', 'wechat'].includes(phase);
+      document.documentElement.lang = language;
+      loading.dataset.phase = phase;
+      loading.classList.toggle('busy', start.disabled);
+      loading.classList.toggle('failed', failed);
+      $('subtitle').textContent = isInvited ? text.invited : text.subtitle;
+      start.textContent = start.disabled ? text.busy : failed ? text.again : text.start;
+      const megabytes = bytes => (bytes / 1048576).toFixed(1);
+      $('status').textContent = phase === 'start' ? ''
+        : text[phase] + (total ? ` · ${megabytes(received)} / ${megabytes(total)} MB` : '');
+      $('hint').textContent = byTouch.matches ? text.touch : text.mouse;
+      $('rotate-title').textContent = text.rotate;
+      $('rotate-copy').textContent = text.rotateCopy;
+      $('lost-title').textContent = text.lost;
+      $('lost-copy').textContent = text.lostCopy;
+      $('lost-again').textContent = text.lostAgain;
+      for (const button of document.querySelectorAll('[data-language]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.language === language));
+      }
+      setInstallLanguage(language);
+      setCacheLanguage(language);
+    }
+
+    function enter(next, part = 0) {
+      phase = next;
+      received = total = 0;
+      $('progress-fill').style.width = `${part * 100}%`;
+      render();
+    }
+
+    window.rtsSetLanguage = value => {
+      language = value === 'zh-CN' ? 'zh-CN' : 'en';
+      try { localStorage.setItem('open-rts-language', language); } catch { /* the choice lasts for this visit */ }
+      render();
+    };
+    let saved;
+    try { saved = localStorage.getItem('open-rts-language'); } catch { /* nothing was saved */ }
+    window.rtsSetLanguage(new URLSearchParams(location.search).get('lang') || saved
+      || (/^zh/i.test(navigator.language) ? 'zh-CN' : 'en'));
+    for (const button of document.querySelectorAll('[data-language]')) {
+      button.onclick = () => window.rtsSetLanguage(button.dataset.language);
+    }
+
+    // The game writes on its canvas how far it is.
+    function follow() {
+      const done = Number(canvas.dataset.assetsDone || 0), count = Number(canvas.dataset.assetsTotal || 0);
+      if (canvas.dataset.gameAssetsReady === 'true' && count > 0 && done >= count) {
+        // The game shows the same painting: the page fades into it.
+        loading.classList.add('gone');
+        setTimeout(() => { loading.hidden = true; }, 500);
+        document.body.classList.add('playing');
+        markGameStarted();
+        canvas.focus();
+      } else if (count > 0) {
+        enter('assets', done / count);
+      }
+    }
+    new MutationObserver(follow).observe(canvas, {
+      attributes: true,
+      attributeFilter: ['data-assets-done', 'data-assets-total', 'data-game-assets-ready'],
+    });
+
+    // Where the game shows a field for the player's name, there lies one of the page: only the browser opens the keyboard
+    // of a phone and writes Chinese.
+    const nameField = $('player-name');
+    window.rtsNameField = text => {
+      const place = JSON.parse(text);
+      nameField.hidden = !place;
+      if (!place) return;
+      for (const side of ['left', 'top', 'width', 'height', 'fontSize']) nameField.style[side] = `${place[side]}px`;
+      nameField.placeholder = place.callSign;
+      nameField.setAttribute('aria-label', place.label);
+      if (nameField.value !== place.name) nameField.value = place.name;
+    };
+    const nameIsTyped = event => { if (!event.isComposing) window.rtsTypedName = nameField.value; };
+    for (const kind of ['input', 'compositionend', 'change']) nameField.addEventListener(kind, nameIsTyped);
+    nameField.onkeydown = event => { if (['Enter', 'Escape'].includes(event.key) && !event.isComposing) canvas.focus(); };
+
+    // While the player is in a room, the address of the page leads there, and a friend can follow it. The history of
+    // the tab knows the role of the player: when the page has to be loaded anew, a guest goes back in without being
+    // asked. The room of a host goes with the page.
+    window.rtsIsBack = role === 'guest';
+    let room = '';
+    function lead(code, state) {
+      room = code;
+      const address = new URL(location.href);
+      if (room) address.searchParams.set('room', room);
+      else address.searchParams.delete('room');
+      history.replaceState(state, '', address);
+    }
+    if (role === 'host') lead('', null);
+    else history.replaceState(null, '');
+    function showRoom() {
+      const {room: code, role} = canvas.dataset;
+      if (code !== room) lead(code, code ? {role} : null);
+    }
+    new MutationObserver(showRoom).observe(canvas, {attributes: true, attributeFilter: ['data-room']});
+    window.rtsCopyLink = async () => {
+      try { await navigator.clipboard.writeText(location.href); }
+      catch { prompt(copy[language].link, location.href); }
+    };
+
+    async function engine() {
+      const {default: init} = await import(`./pkg/bevy_open_rts.js?v=${buildId}`);
+      let module_or_path = `./pkg/bevy_open_rts_bg.wasm?v=${buildId}`;
+      if (typeof DecompressionStream === 'function') {
+        const response = await fetch(`./pkg/bevy_open_rts_bg.wasm.gz?v=${buildId}`);
+        if (!response.ok) throw Error('The engine did not arrive: ' + response.status);
+        enter('download');
+        total = Number(response.headers.get('content-length') || 0);
+        const meter = new TransformStream({transform(chunk, controller) {
+          received += chunk.length;
+          $('progress-fill').style.width = `${total ? received / total * 100 : 0}%`;
+          render();
+          controller.enqueue(chunk);
+        }});
+        const unpacked = response.body.pipeThrough(meter).pipeThrough(new DecompressionStream('gzip'));
+        module_or_path = await new Response(unpacked).arrayBuffer();
+      }
+      enter('assets');
+      await init({module_or_path});
+    }
+
+    // A phone gives the game its whole screen, on the long side, where the browser allows it.
+    async function fill() {
+      if (!byTouch.matches || document.fullscreenElement) return;
+      try {
+        await document.documentElement.requestFullscreen({navigationUI: 'hide'});
+        await screen.orientation.lock('landscape');
+      } catch { /* the page stays as it is */ }
+    }
+
+    // Why the game cannot draw here, if it cannot. For a while after it has taken a picture away a browser gives nobody
+    // the graphics card, so it is asked again and again.
+    async function obstacle() {
+      if (!navigator.gpu) return /MicroMessenger/.test(navigator.userAgent) ? 'wechat' : 'unsupported';
+      const end = performance.now() + 60_000;
+      while (!await navigator.gpu.requestAdapter().catch(() => null)) {
+        if (performance.now() > end) return 'silent';
+        enter('waiting');
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+      return null;
+    }
+
+    start.onclick = async () => {
+      start.disabled = true;
+      enter('loading');
+      void fill();
+      try {
+        const problem = await obstacle();
+        if (problem) {
+          start.disabled = false;
+          enter(problem);
+          return;
+        }
+        enter('loading');
+        await prepareGameCache();
+        await engine();
+        follow();
+      } catch (error) {
+        // winit leaves the start function this way.
+        if (String(error).includes('Using exceptions for control flow')) { follow(); return; }
+        console.error(error);
+        start.disabled = false;
+        enter('error');
+      }
+    };
+    // Before anything has been chosen, the keyboard means the one large button.
+    addEventListener('keydown', event => {
+      const free = document.activeElement === document.body && !document.body.classList.contains('playing');
+      if (free && event.key === 'Enter' && !event.repeat) start.click();
+    });
+    if (consumeCacheResume() || window.rtsIsBack) start.click();
+
+    // A browser lets a page sleep that nobody looks at, and everybody else in the room would wait for it. There the
+    // game goes on, up to ten times a second. The timers of such a page sleep as well, those of a worker do not. Its
+    // beats are asked for one by one, when the graphics are done with the last picture: on a slow machine pictures would
+    // pile up, and the words of the others would wait behind them.
+    const drawNext = window.requestAnimationFrame.bind(window);
+    const drawings = new Map();
+    let lastDrawing = 0, clock, graphics;
+    const draw = id => {
+      const drawing = drawings.get(id);
+      drawings.delete(id);
+      drawing?.(performance.now());
+    };
+    const drawSoon = id => drawNext(() => draw(id));
+    window.requestAnimationFrame = drawing => {
+      lastDrawing += 1;
+      drawings.set(lastDrawing, drawing);
+      if (!document.hidden) drawSoon(lastDrawing);
+      return lastDrawing;
+    };
+    window.cancelAnimationFrame = id => { drawings.delete(id); };
+    document.addEventListener('visibilitychange', () => {
+      clock?.terminate();
+      clock = null;
+      if (!document.hidden) {
+        [...drawings.keys()].forEach(drawSoon);
+      } else if (room) {
+        const beats = new Worker(URL.createObjectURL(new Blob(['onmessage = () => setTimeout(() => postMessage(0), 100)'])));
+        beats.onmessage = async () => {
+          [...drawings.keys()].forEach(draw);
+          await graphics?.queue.onSubmittedWorkDone();
+          beats.postMessage(0);
+        };
+        beats.postMessage(0);
+        clock = beats;
+      }
+    });
+
+    // Now and then a browser takes the graphics away from a page, above all from one that waited in the background of a
+    // phone. The game cannot draw after that.
+    const requestDevice = window.GPUAdapter?.prototype.requestDevice;
+    if (requestDevice) GPUAdapter.prototype.requestDevice = async function (...wishes) {
+      graphics = await requestDevice.apply(this, wishes);
+      void graphics.lost.then(({reason}) => { if (reason !== 'destroyed') $('lost').showModal(); });
+      return graphics;
+    };
+    $('lost').oncancel = event => event.preventDefault();
+    $('lost-again').onclick = () => location.reload();
+
+    function fit() { $('rotate').hidden = !(byTouch.matches && innerHeight > innerWidth); }
+    byTouch.addEventListener('change', () => { fit(); render(); });
+    addEventListener('resize', fit);
+    fit();
+    canvas.addEventListener('contextmenu', event => event.preventDefault());
+  </script>
+</body>
+</html>
