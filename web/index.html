@@ -292,7 +292,8 @@
     if (consumeCacheResume() || window.rtsIsBack) start.click();
 
     // A browser lets a page sleep that nobody looks at, and everybody else in the room would wait for it. There the
-    // game goes on, ten times a second. The timers of such a page sleep as well, those of a worker do not.
+    // game goes on, up to ten times a second. The timers of such a page sleep as well, those of a worker do not. Its
+    // beats are asked for one by one: they would pile up where drawing is slow, with the words of the others behind them.
     const drawNext = window.requestAnimationFrame.bind(window);
     const drawings = new Map();
     let lastDrawing = 0, clock;
@@ -315,8 +316,12 @@
       if (!document.hidden) {
         [...drawings.keys()].forEach(drawSoon);
       } else if (room) {
-        clock = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 100)'])));
-        clock.onmessage = () => [...drawings.keys()].forEach(draw);
+        clock = new Worker(URL.createObjectURL(new Blob(['onmessage = () => setTimeout(() => postMessage(0), 100)'])));
+        clock.onmessage = () => {
+          [...drawings.keys()].forEach(draw);
+          clock.postMessage(0);
+        };
+        clock.postMessage(0);
       }
     });
 

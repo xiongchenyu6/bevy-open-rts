@@ -59,6 +59,20 @@ const DRAWINGS = `new Promise(resolve => {
   setTimeout(() => resolve({count, isHidden: document.hidden}), 3000);
 })`;
 
+// How long an answer from outside is on its way, in milliseconds, after three seconds of drawings that take 300 each.
+const ANSWER = `new Promise(resolve => {
+  const draw = () => {
+    for (const end = performance.now() + 300; performance.now() < end;);
+    requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+  setTimeout(async () => {
+    const asked = performance.now();
+    await fetch(location.href);
+    resolve(performance.now() - asked);
+  }, 3000);
+})`;
+
 async function main() {
   const server = http.createServer(async (request, response) => {
     const name = new URL(request.url, 'http://page').pathname.slice(1) || 'index.html';
@@ -82,6 +96,10 @@ async function main() {
       assert.ok(count >= least && count <= most, `${count} drawings in the room "${room}"`);
     }
     console.log('PASS a page that nobody looks at sleeps, unless others in a room wait for it');
+
+    const wait = await page.run(ANSWER);
+    assert.ok(wait < 1500, `an answer took ${Math.round(wait)} ms`);
+    console.log('PASS slow drawing does not keep a page that nobody looks at from hearing the others');
 
     const context = await browser.newContext({serviceWorkers: 'block', permissions: ['clipboard-read', 'clipboard-write']});
     const player = await context.newPage();
