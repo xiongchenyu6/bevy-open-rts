@@ -195,14 +195,16 @@ pub(crate) struct ReplayTimeline {
     next: f32,
 }
 
-/// A new match has no past. One that was loaded keeps it.
+/// Whoever goes back in a match keeps its moments. Any other match has no past.
 pub(crate) fn reset_replay_timeline(
     pending: Res<PendingLoadedSave>,
     mut timeline: ResMut<ReplayTimeline>,
 ) {
     match &pending.0 {
-        Some(save) => timeline.next = save.battlefield.clock + MOMENT_SECONDS,
-        None => *timeline = ReplayTimeline::default(),
+        Some(save) if timeline.moments.contains(save) => {
+            timeline.next = save.battlefield.clock + MOMENT_SECONDS;
+        }
+        _ => *timeline = ReplayTimeline::default(),
     }
 }
 

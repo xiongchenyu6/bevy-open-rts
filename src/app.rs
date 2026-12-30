@@ -370,7 +370,7 @@ fn add_phases(app: &mut App) {
                 .run_if(match_in_progress),
             record_campaign_completion,
             watch_power.run_if(match_in_progress),
-            (tell_news, tell_fates),
+            (tell_news, tell_fates.run_if(match_in_progress)),
             age_battle_log,
             update_visibility,
             update_fog_of_war,

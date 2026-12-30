@@ -1,13 +1,19 @@
-//! Battles for tests: the real rules at a fixed pace, without a window.
+//! Battles for tests: the real rules at a fixed pace, without a window. Most tests run only the
+//! rules; [`Battle::whole_game`] has the interface and the view around them.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use bevy::time::TimeUpdateStrategy;
+use bevy::{
+    render::{RenderPlugin, settings::WgpuSettings, sync_world::SyncWorldPlugin},
+    time::TimeUpdateStrategy,
+};
 
 use crate::*;
 
 /// Seconds of one frame.
 pub(crate) const FRAME: f32 = 1.0 / 30.0;
+/// Whatever takes longer to load hangs.
+const PATIENCE: Duration = Duration::from_secs(180);
 
 pub(crate) const US: Team = Team::Player(0);
 pub(crate) const THEM: Team = Team::Player(1);
@@ -43,6 +49,8 @@ struct Heard(Vec<News>);
 
 pub(crate) struct Battle {
     pub(crate) app: App,
+    /// Seconds of one frame.
+    frame: f32,
 }
 
 impl Battle {
@@ -62,9 +70,47 @@ impl Battle {
         app.world_mut()
             .resource_mut::<NextState<AppScreen>>()
             .set(AppScreen::InMatch);
-        let mut battle = Self { app };
+        let mut battle = Self { app, frame: FRAME };
         battle.run(0.1);
         battle
+    }
+
+    /// The whole game with interface, view and sound, on its main menu. It draws nothing and so
+    /// needs no graphics card. `frame` is the time that passes with every picture.
+    pub(crate) fn whole_game(frame: f32) -> Self {
+        let no_card = WgpuSettings {
+            backends: None,
+            ..default()
+        };
+        let plugins = plugins_without_window(1280, 720)
+            .disable::<bevy::log::LogPlugin>()
+            .set(RenderPlugin {
+                render_creation: no_card.into(),
+                ..default()
+            });
+        let mut app = App::new();
+        // Without a graphics card Bevy leaves out the plugin that the hooks of its components need.
+        app.add_plugins((plugins, SyncWorldPlugin)).insert_resource(
+            TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(frame)),
+        );
+        add_match(&mut app);
+        add_presentation(&mut app);
+        app.world_mut().resource_mut::<Preferences>().master_volume = 0.0;
+        app.finish();
+        app.cleanup();
+        let mut game = Self { app, frame };
+        game.wait_for("the main menu", shot_is_ready);
+        game
+    }
+
+    /// Lets the game load until something is the case.
+    pub(crate) fn wait_for(&mut self, what: &str, is_there: impl Fn(&App) -> bool) {
+        let begin = Instant::now();
+        while !is_there(&self.app) {
+            assert!(begin.elapsed() < PATIENCE, "{what} does not come");
+            self.app.update();
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Flat, empty ground, 96 m wide. Two people lead the teams [`US`] and [`THEM`]. Each has only
@@ -161,7 +207,7 @@ impl Battle {
     }
 
     pub(crate) fn run(&mut self, seconds: f32) {
-        for _ in 0..(seconds / FRAME).round().max(1.0) as usize {
+        for _ in 0..(seconds / self.frame).round().max(1.0) as usize {
             self.app.update();
         }
     }
@@ -172,9 +218,10 @@ impl Battle {
         limit: f32,
         mut is_done: impl FnMut(&mut World) -> bool,
     ) -> Option<f32> {
-        (0..(limit / FRAME) as usize).find_map(|i| {
+        let frame = self.frame;
+        (0..(limit / frame) as usize).find_map(|i| {
             self.app.update();
-            is_done(self.app.world_mut()).then_some((i + 1) as f32 * FRAME)
+            is_done(self.app.world_mut()).then_some((i + 1) as f32 * frame)
         })
     }
 

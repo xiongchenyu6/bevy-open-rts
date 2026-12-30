@@ -120,6 +120,23 @@ fn a_player_can_go_back_half_a_minute() {
 }
 
 #[test]
+fn nobody_goes_back_into_another_match() {
+    let mut battle = running();
+    let save = collect_save_game(battle.app.world_mut()).unwrap();
+    battle.run(40.0);
+    continue_from(battle.app.world_mut(), save);
+    battle.run(5.0);
+    battle.press(KeyCode::PageUp);
+    battle.run(0.1);
+    let clock = battle.resource::<MatchState>().clock;
+    assert!((3.0..3.5).contains(&clock), "at {clock}");
+    battle.press(KeyCode::PageDown);
+    battle.run(0.1);
+    let clock = battle.resource::<MatchState>().clock;
+    assert!((3.0..4.0).contains(&clock), "at {clock}");
+}
+
+#[test]
 fn the_nearest_other_moment_is_found() {
     let clocks = [0.0, 30.0, 60.0];
     assert_eq!(nearest_moment(&clocks, 45.0, true), Some(1));
@@ -131,4 +148,82 @@ fn the_nearest_other_moment_is_found() {
     assert_eq!(nearest_moment(&clocks, 45.0, false), Some(2));
     assert_eq!(nearest_moment(&clocks, 0.5, true), None);
     assert_eq!(nearest_moment(&clocks, 60.0, false), None);
+}
+
+/// Seconds of a frame in the long tests, as on a slow phone.
+const SLOW: f32 = 1.0 / 15.0;
+
+fn assert_nothing_is_lost(before: &SaveGame, after: &SaveGame) {
+    let (field, field_after) = (&before.battlefield, &after.battlefield);
+    let clock = field.clock;
+    for (thing, thing_after) in field.things.iter().zip(&field_after.things) {
+        assert_eq!(thing, thing_after, "at {clock} s");
+    }
+    assert_eq!(field, field_after, "at {clock} s");
+    assert_eq!(before.settings, after.settings);
+    assert_eq!(before.mission, after.mission, "at {clock} s");
+    assert_eq!(before.ai_waves, after.ai_waves, "at {clock} s");
+    assert_eq!(before.weather, after.weather, "at {clock} s");
+    assert_eq!(before.remembered, after.remembered, "at {clock} s");
+    // Everybody looks around at once, so there may be more.
+    let explored = cells_from_runs(&before.explored);
+    let explored_after = cells_from_runs(&after.explored);
+    let mut cells = explored.iter().zip(&explored_after);
+    assert!(cells.all(|(before, after)| after >= before), "at {clock} s");
+}
+
+/// Plays a battle in the whole game, writes it down at these seconds, and goes on with each of them
+/// in another whole game, like somebody who comes back to the page.
+fn goes_on_in_a_fresh_game(settings: MatchSetupSettings, mission: Option<usize>, moments: &[f32]) {
+    let mut first = Battle::whole_game(SLOW);
+    first.app.insert_resource(settings);
+    let world = first.app.world_mut();
+    world.resource_mut::<ActiveMission>().0 = mission;
+    let mut screen = world.resource_mut::<NextState<AppScreen>>();
+    screen.set(AppScreen::InMatch);
+    first.wait_for("the battle", shot_match_runs);
+    for moment in moments {
+        while shot_clock(&first.app) < *moment {
+            first.app.update();
+            assert!(
+                first.resource::<MatchState>().is_running(),
+                "it is over before {moment} s"
+            );
+        }
+        let save = written(&collect_save_game(first.app.world_mut()).unwrap());
+
+        let mut fresh = Battle::whole_game(SLOW);
+        continue_from(fresh.app.world_mut(), save.clone());
+        fresh.wait_for("the battlefield", |app| {
+            *app.world().resource::<State<AppScreen>>().get() == AppScreen::InMatch
+        });
+        let again = collect_save_game(fresh.app.world_mut()).unwrap();
+        assert_nothing_is_lost(&save, &again);
+
+        fresh.wait_for("the battle", shot_match_runs);
+        let begin = shot_clock(&fresh.app);
+        assert!((begin - save.battlefield.clock).abs() < 0.2);
+        fresh.run(60.0);
+        let state = fresh.resource::<MatchState>();
+        assert!(
+            state.clock - begin > 59.0 || !state.is_running(),
+            "it stands still at {} s",
+            state.clock
+        );
+    }
+}
+
+fn mission_goes_on(index: usize) {
+    let mission = &CAMPAIGN_MISSIONS[index];
+    let last = match mission.victory {
+        MissionVictory::SurviveFor(seconds) => seconds - 20.0,
+        _ => 200.0,
+    };
+    let settings = match_settings_for_mission(mission);
+    goes_on_in_a_fresh_game(settings, Some(index), &[2.0, 100.0, last]);
+}
+
+#[test]
+fn the_third_mission_goes_on_in_a_fresh_game() {
+    mission_goes_on(2);
 }

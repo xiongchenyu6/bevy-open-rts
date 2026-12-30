@@ -136,7 +136,14 @@ impl Plugin for LoadingPlugin {
                     .chain()
                     .before(SimulationPhase::UiAndManagement),
             );
-        app.sub_app_mut(RenderApp)
-            .add_systems(ExtractSchedule, note_pipelines);
+        match app.get_sub_app_mut(RenderApp) {
+            Some(render_app) => {
+                render_app.add_systems(ExtractSchedule, note_pipelines);
+            }
+            // Where nothing is drawn, nothing has to be there for it.
+            None => {
+                app.insert_resource(PipelinesReady(true));
+            }
+        }
     }
 }

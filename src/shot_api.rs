@@ -2,6 +2,7 @@
 //! and keyboard, and a few things that a player cannot do.
 
 use bevy::{
+    app::PluginGroupBuilder,
     camera::RenderTarget,
     diagnostic::DiagnosticsStore,
     ecs::system::RunSystemOnce,
@@ -28,27 +29,36 @@ pub struct ShotCanvas(pub Handle<Image>);
 #[derive(Component)]
 struct DrawsOnCanvas;
 
+/// What the game is made of, but for the window: pointer, keys and fingers come from whoever runs it.
+pub(crate) fn plugins_without_window(width: u32, height: u32) -> PluginGroupBuilder {
+    DefaultPlugins
+        .build()
+        .disable::<bevy::winit::WinitPlugin>()
+        .set(asset_plugin())
+        .set(WindowPlugin {
+            // Nobody opens it, but the pointer needs one to be in.
+            primary_window: Some(Window {
+                resolution: WindowResolution::new(width, height),
+                ..default()
+            }),
+            exit_condition: bevy::window::ExitCondition::DontExit,
+            ..default()
+        })
+}
+
 /// The whole game with sound and picture, but without a window. `frame` is the time that passes
 /// with every update. `CAPTURE_LOG=1` turns the log on.
 pub fn build_shot_app(width: u32, height: u32, frame: std::time::Duration) -> App {
-    let mut plugins = DefaultPlugins.build().disable::<bevy::winit::WinitPlugin>();
+    let mut plugins = plugins_without_window(width, height);
     plugins = if std::env::var_os("CAPTURE_LOG").is_some() {
         plugins.set(log_plugin())
     } else {
         plugins.disable::<bevy::log::LogPlugin>()
     };
     let mut app = App::new();
-    app.add_plugins(plugins.set(asset_plugin()).set(WindowPlugin {
-        // Nobody opens it, but the pointer needs one to be in.
-        primary_window: Some(Window {
-            resolution: WindowResolution::new(width, height),
-            ..default()
-        }),
-        exit_condition: bevy::window::ExitCondition::DontExit,
-        ..default()
-    }))
-    .add_plugins(RenderDiagnosticsPlugin)
-    .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
+    app.add_plugins(plugins)
+        .add_plugins(RenderDiagnosticsPlugin)
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
     add_match(&mut app);
     add_presentation(&mut app);
     // The pictures are sharp, however long they take.
