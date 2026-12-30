@@ -28,8 +28,8 @@ struct MapPicture;
 #[derive(Component)]
 struct RadarNote;
 
-/// The picture and what it is painted from.
-#[derive(Resource, Default)]
+/// The picture and what it is painted from. It is there once the interface has a frame for it.
+#[derive(Resource)]
 struct Minimap {
     image: Handle<Image>,
     ground: Vec<u8>,
@@ -78,21 +78,23 @@ fn hang_up_map(
     mut commands: Commands,
     screen: Res<Screen>,
     field: Res<TerrainField>,
-    mut minimap: ResMut<Minimap>,
     mut images: ResMut<Assets<Image>>,
     places: Query<(Entity, &Region), Added<Region>>,
 ) {
     let Some((place, _)) = places.iter().find(|(_, region)| **region == Region::Map) else {
         return;
     };
-    let height = overview_height(&field, ACROSS);
-    minimap.size = uvec2(ACROSS as u32, height as u32);
-    minimap.ground = overview_pixels(&field, ACROSS);
-    minimap.veiled = minimap.ground.clone();
-    minimap.veil = None;
-    minimap.since_veil = VEIL_SECONDS;
-    minimap.image = images.add(canvas_of(&field));
-    minimap.since_redraw = REDRAW_SECONDS;
+    let ground = overview_pixels(&field, ACROSS);
+    let minimap = Minimap {
+        image: images.add(canvas_of(&field)),
+        veiled: ground.clone(),
+        ground,
+        veil: None,
+        size: uvec2(ACROSS as u32, overview_height(&field, ACROSS) as u32),
+        since_redraw: REDRAW_SECONDS,
+        since_veil: VEIL_SECONDS,
+        is_held: false,
+    };
     let shape = minimap.size.as_vec2();
     let shown = shape * Measures::of(&screen).map / shape.max_element();
     let frame = Node {
@@ -121,6 +123,7 @@ fn hang_up_map(
                 frame.spawn((RadarNote, corner));
             });
     });
+    commands.insert_resource(minimap);
 }
 
 /// Says why no enemies are on the map.
@@ -427,11 +430,14 @@ pub(super) struct MinimapPlugin;
 
 impl Plugin for MinimapPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Minimap>().add_systems(
+        let is_hung_up = resource_exists::<Minimap>;
+        app.add_systems(
             Update,
             (
-                use_map.before(SimulationPhase::UiAndManagement),
-                (hang_up_map, draw_map, show_radar)
+                use_map
+                    .run_if(is_hung_up)
+                    .before(SimulationPhase::UiAndManagement),
+                (hang_up_map, draw_map.run_if(is_hung_up), show_radar)
                     .chain()
                     .after(SimulationPhase::PostCombat),
             )

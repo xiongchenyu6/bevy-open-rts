@@ -61,7 +61,10 @@ const SCREENS = {
   },
 };
 
-export const optionsOf = (kind) => SCREENS[kind].options;
+// Pixels for one point of the page: 1 on an old screen, 2 or 3 on a sharp one.
+const deviceScaleFactor = Number(process.env.OPEN_BEVY_PIXEL_RATIO ?? 1);
+
+export const optionsOf = (kind) => ({ ...SCREENS[kind].options, deviceScaleFactor });
 
 export class Game {
   problems = [];
@@ -108,6 +111,8 @@ export class Game {
     for (;;) {
       const marks = await this.marks();
       if (isReached(marks)) return marks;
+      const crash = this.problems.find((problem) => problem.includes("panicked at"));
+      if (crash) throw new Error(`The game has crashed: ${crash}`);
       if (Date.now() > end) throw new Error(`Stuck at ${JSON.stringify(marks)}: ${isReached}`);
       await this.page.waitForTimeout(250);
     }

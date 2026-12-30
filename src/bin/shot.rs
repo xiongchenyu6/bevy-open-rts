@@ -23,6 +23,8 @@
 //!       look=x,z,distance see=<name of an own unit or building> site=x,z (looks at the best place
 //!       around there for the building in the hand) reveal unit=<id>,<side>,<x>,<z> (puts a unit
 //!       on the battlefield); places in parts of the screen, 0..1
+//!
+//! `CAPTURE_FRAME=0.2` lets so many seconds pass from picture to picture, like a slow computer.
 #![cfg_attr(target_arch = "wasm32", no_main)]
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -436,7 +438,9 @@ fn open(size: &str) -> Outcome<App> {
         .split_once('x')
         .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
         .ok_or_else(|| format!("{size}: expected a size like 1920x1080"))?;
-    let mut app = build_shot_app(width, height, Duration::from_secs_f32(1.0 / 30.0));
+    let frame = std::env::var("CAPTURE_FRAME").map_or(Ok(1.0 / 30.0), |text| text.parse());
+    let frame = Duration::from_secs_f32(frame.map_err(|error| format!("CAPTURE_FRAME: {error}"))?);
+    let mut app = build_shot_app(width, height, frame);
     wait_for(&mut app, "the main menu", shot_is_ready)?;
     run(&mut app, 30);
     Ok(app)
