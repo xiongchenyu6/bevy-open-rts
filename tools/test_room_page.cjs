@@ -32,9 +32,12 @@ async function ownChrome() {
     input.write(`${JSON.stringify({id: last, method, params, sessionId})}\0`);
   });
   return {
-    async open(url) {
-      const {targetId} = await send('Target.createTarget', {url});
+    async open(url, source = '') {
+      const {targetId} = await send('Target.createTarget', {url: 'about:blank'});
       const {sessionId} = await send('Target.attachToTarget', {targetId, flatten: true});
+      await send('Page.enable', {}, sessionId);
+      await send('Page.addScriptToEvaluateOnNewDocument', {source}, sessionId);
+      await send('Page.navigate', {url}, sessionId);
       const run = async expression => {
         const {result, exceptionDetails} = await send('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true}, sessionId);
         if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
@@ -58,6 +61,13 @@ const DRAWINGS = `new Promise(resolve => {
   requestAnimationFrame(draw);
   setTimeout(() => resolve({count, isHidden: document.hidden}), 3000);
 })`;
+
+// Graphics that take 400 ms for every picture.
+const SLOW_GRAPHICS = `window.GPUAdapter ??= class {};
+GPUAdapter.prototype.requestDevice = async () => ({
+  lost: new Promise(() => {}),
+  queue: {onSubmittedWorkDone: () => new Promise(resolve => setTimeout(resolve, 400))},
+});`;
 
 // How long an answer from outside is on its way, in milliseconds, after three seconds of drawings that take 300 each.
 const ANSWER = `new Promise(resolve => {
@@ -86,7 +96,7 @@ async function main() {
   const chrome = await ownChrome();
   const browser = await chromium.launch({executablePath, headless: true});
   try {
-    const page = await chrome.open(home), other = await chrome.open('about:blank');
+    const page = await chrome.open(home, SLOW_GRAPHICS), other = await chrome.open('about:blank');
     for (const [room, least, most] of [['', 0, 0], ['482BC0C8', 15, 40]]) {
       await page.show();
       await page.run(goInto(room));
@@ -96,6 +106,11 @@ async function main() {
       assert.ok(count >= least && count <= most, `${count} drawings in the room "${room}"`);
     }
     console.log('PASS a page that nobody looks at sleeps, unless others in a room wait for it');
+
+    await page.run('GPUAdapter.prototype.requestDevice().then(() => null)');
+    const {count} = await page.run(DRAWINGS);
+    assert.ok(count > 0 && count <= 8, `${count} drawings for slow graphics`);
+    console.log('PASS a page that nobody looks at draws no faster than the graphics can');
 
     const wait = await page.run(ANSWER);
     assert.ok(wait < 1500, `an answer took ${Math.round(wait)} ms`);

@@ -293,10 +293,11 @@
 
     // A browser lets a page sleep that nobody looks at, and everybody else in the room would wait for it. There the
     // game goes on, up to ten times a second. The timers of such a page sleep as well, those of a worker do not. Its
-    // beats are asked for one by one: they would pile up where drawing is slow, with the words of the others behind them.
+    // beats are asked for one by one, when the graphics are done with the last picture: on a slow machine pictures would
+    // pile up, and the words of the others would wait behind them.
     const drawNext = window.requestAnimationFrame.bind(window);
     const drawings = new Map();
-    let lastDrawing = 0, clock;
+    let lastDrawing = 0, clock, graphics;
     const draw = id => {
       const drawing = drawings.get(id);
       drawings.delete(id);
@@ -316,12 +317,14 @@
       if (!document.hidden) {
         [...drawings.keys()].forEach(drawSoon);
       } else if (room) {
-        clock = new Worker(URL.createObjectURL(new Blob(['onmessage = () => setTimeout(() => postMessage(0), 100)'])));
-        clock.onmessage = () => {
+        const beats = new Worker(URL.createObjectURL(new Blob(['onmessage = () => setTimeout(() => postMessage(0), 100)'])));
+        beats.onmessage = async () => {
           [...drawings.keys()].forEach(draw);
-          clock.postMessage(0);
+          await graphics?.queue.onSubmittedWorkDone();
+          beats.postMessage(0);
         };
-        clock.postMessage(0);
+        beats.postMessage(0);
+        clock = beats;
       }
     });
 
@@ -329,9 +332,9 @@
     // phone. The game cannot draw after that.
     const requestDevice = window.GPUAdapter?.prototype.requestDevice;
     if (requestDevice) GPUAdapter.prototype.requestDevice = async function (...wishes) {
-      const device = await requestDevice.apply(this, wishes);
-      void device.lost.then(({reason}) => { if (reason !== 'destroyed') $('lost').showModal(); });
-      return device;
+      graphics = await requestDevice.apply(this, wishes);
+      void graphics.lost.then(({reason}) => { if (reason !== 'destroyed') $('lost').showModal(); });
+      return graphics;
     };
     $('lost').oncancel = event => event.preventDefault();
     $('lost-again').onclick = () => location.reload();
