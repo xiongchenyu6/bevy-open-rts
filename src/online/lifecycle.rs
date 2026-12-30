@@ -196,7 +196,7 @@ pub(crate) fn trouble(
     if !session.is_host && session.silence > SILENCE_SECONDS {
         // The connection stands, but the machine of the host sleeps or has too much to do.
         let host = session.lobby.as_ref()?.name_of(HOST_PLAYER)?;
-        let title = format!("{host}{}", t("没有响应", " does not answer"));
+        let title = format!("{host}{}", t(" 没有响应", " does not answer"));
         let text = t(
             "对方恢复后战斗继续。",
             "The battle goes on as soon as they do.",
@@ -207,7 +207,7 @@ pub(crate) fn trouble(
     let (player, left) = away.min_by(|a, b| a.1.total_cmp(b.1))?;
     let name = session.lobby.as_ref()?.name_of(*player)?;
     let seconds = left.max(0.0).ceil() as u32;
-    let title = format!("{name}{}", t("掉线了", " has lost the connection"));
+    let title = format!("{name}{}", t(" 掉线了", " has lost the connection"));
     let text = match current_language() {
         Language::Zh => format!("还等 {seconds} 秒"),
         Language::En => format!("{seconds} seconds left to come back"),
@@ -225,16 +225,18 @@ pub(super) fn wait_for_each_other(
     mut lifecycle: ResMut<OnlineLifecycle>,
     mut flow: ResMut<MatchFlow>,
 ) {
-    if session.phase != OnlinePhase::InMatch {
-        return;
-    }
-    let waits = if session.is_host {
-        lifecycle.waits(time.delta_secs())
-    } else {
-        !replica.has_picture() && session.silence < LOADING_SECONDS
+    let waits = match (session.phase, session.is_host) {
+        (OnlinePhase::InMatch, true) => lifecycle.waits(time.delta_secs()),
+        (OnlinePhase::InMatch, false) => {
+            !replica.has_picture() && session.silence < LOADING_SECONDS
+        }
+        _ => false,
     };
     if flow.is_waiting != waits {
         flow.is_waiting = waits;
+    }
+    if session.phase != OnlinePhase::InMatch {
+        return;
     }
     if !session.is_host
         && !flow.is_covered
@@ -399,6 +401,9 @@ mod tests {
         assert!(waits(world, 1.0));
         assert!(!waits(world, LOADING_SECONDS));
         assert!(waits(world, 1.0));
+        world.resource_mut::<OnlineSession>().phase = OnlinePhase::Home;
+        assert!(!waits(world, 1.0), "nobody else is there");
+        world.resource_mut::<OnlineSession>().phase = OnlinePhase::InMatch;
         world.resource_mut::<world::Replica>().show_something();
         assert!(!waits(world, 1.0));
     }

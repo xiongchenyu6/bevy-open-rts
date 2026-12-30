@@ -421,11 +421,16 @@ fn turn_clocks(
 #[derive(Component, Clone, Debug, PartialEq)]
 pub(crate) struct Cameo(pub(crate) &'static str);
 
+/// The picture of a map from above.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub(crate) struct MapPlan(pub(crate) Id);
+
 /// Sheets of pictures.
 #[derive(Resource)]
 struct Sheets {
     glyphs: Handle<Image>,
     cameos: Handle<Image>,
+    maps: Handle<Image>,
 }
 
 fn cut_glyphs(
@@ -463,6 +468,20 @@ fn cut_cameos(
     }
 }
 
+fn cut_maps(
+    mut commands: Commands,
+    sheets: Res<Sheets>,
+    maps: Query<(Entity, &MapPlan), Changed<MapPlan>>,
+) {
+    for (entity, map) in &maps {
+        commands.entity(entity).try_insert(ImageNode {
+            image: sheets.maps.clone(),
+            rect: Some(map_place(map.0)),
+            ..default()
+        });
+    }
+}
+
 /// A picture of something that cannot be had now.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Faded(pub(crate) bool);
@@ -479,21 +498,23 @@ fn fetch_style(mut commands: Commands, assets: Res<AssetServer>, mut arrivals: R
     let sheets = Sheets {
         glyphs: assets.load("ui/glyphs.png"),
         cameos: assets.load("ui/cameos.jpg"),
+        maps: assets.load("ui/maps.jpg"),
     };
     for font in [&fonts.strong, &fonts.plain, &fonts.wide] {
         arrivals.expect(font);
     }
-    arrivals.expect(&sheets.glyphs);
-    arrivals.expect(&sheets.cameos);
+    for sheet in [&sheets.glyphs, &sheets.cameos, &sheets.maps] {
+        arrivals.expect(sheet);
+    }
     commands.insert_resource(fonts);
     commands.insert_resource(sheets);
 }
 
-/// So often the cells of both sheets can be halved.
+/// So often the cells of all sheets can be halved.
 const SHEET_LEVELS: u32 = 5;
 
-/// Signs and portraits are drawn much smaller than they lie on their sheets, so the graphics card
-/// needs smaller copies of these.
+/// Most pictures are drawn much smaller than they lie on their sheets, so the graphics card needs
+/// smaller copies of these.
 fn add_smaller_copies(
     mut arrived: MessageReader<AssetEvent<Image>>,
     sheets: Res<Sheets>,
@@ -503,7 +524,8 @@ fn add_smaller_copies(
         let AssetEvent::Added { id } = event else {
             continue;
         };
-        if ![sheets.glyphs.id(), sheets.cameos.id()].contains(id) {
+        let all = [&sheets.glyphs, &sheets.cameos, &sheets.maps];
+        if all.iter().all(|sheet| sheet.id() != *id) {
             continue;
         }
         let Some(mut sheet) = images.get_mut(*id) else {
@@ -542,6 +564,7 @@ impl Plugin for StylePlugin {
                 turn_clocks,
                 cut_glyphs,
                 cut_cameos,
+                cut_maps,
             )
                 .before(bevy::ui::UiSystems::Prepare),
         );

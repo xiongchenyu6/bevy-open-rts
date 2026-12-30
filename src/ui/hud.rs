@@ -281,10 +281,14 @@ fn raise_hud(
         });
 }
 
-/// A page that takes the whole screen stands alone on it.
-fn make_way(page: menu::PageOver, mut roots: Query<&mut Visibility, With<HudRoot>>) {
+/// A page that takes the whole screen stands alone on it, and so does the battlefield on a picture.
+fn make_way(
+    page: menu::PageOver,
+    bare: Option<Res<marks::Unmarked>>,
+    mut roots: Query<&mut Visibility, With<HudRoot>>,
+) {
     for mut root in &mut roots {
-        root.set_if_neq(if page.is_full() {
+        root.set_if_neq(if page.is_full() || bare.is_some() {
             Visibility::Hidden
         } else {
             Visibility::Inherited

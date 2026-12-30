@@ -128,6 +128,15 @@ pub(crate) struct BattleLog {
     /// Units that fell lately: seconds since then, and who did it.
     losses: Vec<(f32, Killer)>,
     loss_silence: f32,
+    /// How each team stood in the last frame.
+    standings: Vec<Standing>,
+}
+
+#[derive(Clone, Copy)]
+struct Standing {
+    fate: Fate,
+    /// It has no command center.
+    is_exposed: bool,
 }
 
 impl BattleLog {
@@ -430,43 +439,41 @@ fn heavy_losses(
     format!("{told}{}{hint}", t("。", ". "))
 }
 
-/// Says who is out of the match, and whose base lies open.
+/// Says who is out of the match, and whose base lies open. What is so when a match begins is no
+/// news: a saved one may go on in the middle of it.
 pub(crate) fn tell_fates(
     battle: Res<MatchState>,
     visible_player: Res<VisiblePlayer>,
     relations: Res<TeamRelations>,
-    mut before: Local<(Vec<Fate>, Vec<bool>)>,
     mut battle_log: ResMut<BattleLog>,
     mut cues: MessageWriter<Cue>,
 ) {
-    let (fates, exposed) = &mut *before;
     let player = visible_player.team;
-    if battle.is_running() && fates.len() == battle.fates.len() {
-        for team in player_teams(fates.len()) {
-            let index = team.index();
-            let is_out = fates[index] == Fate::Fights && battle.fates[index] != Fate::Fights;
-            let is_open = battle.exposed[index] && exposed.get(index) == Some(&false);
-            let is_enemy = relations.are_enemies(player, team);
-            let told = if is_out && team != player {
-                fate_told(battle.fates[index], is_enemy)
-            } else if is_open {
-                Some(opening_told(is_enemy, team == player))
-            } else {
-                None
-            };
-            let Some((tone, text, line)) = told else {
-                continue;
-            };
-            battle_log.say(tone, text, None);
-            // The last word says it too.
-            let is_last = battle.ending.is_some() && battle.fates[index] == Fate::Beaten;
-            if let Some(line) = line.filter(|_| !is_last) {
-                cues.write(Cue::Line(line));
-            }
+    let teams = player_teams(battle.fates.len()).map(|team| Standing {
+        fate: battle.fate(team),
+        is_exposed: battle.is_exposed(team),
+    });
+    let now = teams.collect::<Vec<_>>();
+    let before = std::mem::replace(&mut battle_log.standings, now.clone());
+    for ((team, before), now) in player_teams(now.len()).zip(before).zip(now) {
+        let is_enemy = relations.are_enemies(player, team);
+        let told = if now.fate != before.fate && team != player {
+            fate_told(now.fate, is_enemy)
+        } else if now.is_exposed && !before.is_exposed {
+            Some(opening_told(is_enemy, team == player))
+        } else {
+            None
+        };
+        let Some((tone, text, line)) = told else {
+            continue;
+        };
+        battle_log.say(tone, text, None);
+        // The last word says it too.
+        let is_last = battle.ending.is_some() && now.fate == Fate::Beaten;
+        if let Some(line) = line.filter(|_| !is_last) {
+            cues.write(Cue::Line(line));
         }
     }
-    fates.clone_from(&battle.fates);
-    exposed.clone_from(&battle.exposed);
 }
 
 fn fate_told(fate: Fate, is_enemy: bool) -> Option<(Tone, &'static str, Option<Line>)> {
@@ -613,6 +620,34 @@ mod tests {
         assert_eq!(
             lines(&log),
             [("Base under attack", 1), ("Not enough ore", 3)]
+        );
+    }
+
+    #[test]
+    fn who_comes_into_a_running_battle_hears_what_happens_from_then_on() {
+        use Fate::{Beaten, Fights, Surrendered};
+        let mut app = App::new();
+        app.init_resource::<MatchState>()
+            .init_resource::<BattleLog>()
+            .add_message::<Cue>()
+            .insert_resource(VisiblePlayer::per_player(Team::Player(0)))
+            .insert_resource(TeamRelations::default())
+            .add_systems(Update, tell_fates);
+        let mut told = |fates: [Fate; 3]| {
+            // It comes from the host, and nobody has looked at the bases here so far.
+            app.world_mut().resource_mut::<MatchState>().fates = fates.into();
+            app.update();
+            let log = app.world().resource::<BattleLog>();
+            log.lines
+                .iter()
+                .map(|line| line.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(told([Fights, Fights, Beaten]).is_empty());
+        assert!(told([Fights, Fights, Beaten]).is_empty());
+        assert_eq!(
+            told([Fights, Surrendered, Beaten]),
+            ["The enemy surrenders"]
         );
     }
 }

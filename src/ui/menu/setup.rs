@@ -71,14 +71,17 @@ struct Division {
     plan: f32,
     /// Width inside the box of the seats.
     seats: f32,
-    /// Height that is left there for the factions.
+    /// Heights there: of the list of seats, of what is left for the factions, and of the rules.
+    list: f32,
     factions: f32,
+    rules: f32,
 }
 
 impl Table {
     /// Height of the line of a seat, and the gap to the next one.
     fn line(&self) -> (f32, f32) {
         match (self.paper.is_phone, self.lobby.seats.len()) {
+            (true, ..=4) => (32.0, 7.0),
             (true, _) => (31.0, 3.0),
             (_, 5..) => (36.0, 4.0),
             _ => (46.0, 6.0),
@@ -94,7 +97,8 @@ impl Table {
         let seats = room.x - plan - paper.gap - pad.x * 4.0;
         let (height, gap) = self.line();
         let columns = if self.is_narrow() { 2 } else { 1 };
-        let lines = self.lobby.seats.len().div_ceil(columns) as f32 * (height + gap);
+        let lines = self.lobby.seats.len().div_ceil(columns) as f32;
+        let list = lines * (height + gap) - gap;
         // The rules take a second line where one is too short for them.
         let rule = paper.button * 0.76;
         let rules = if seats < 470.0 {
@@ -105,7 +109,9 @@ impl Table {
         Division {
             plan,
             seats,
-            factions: room.y - pad.y * 3.4 - lines - rules,
+            list,
+            factions: room.y - pad.y * 3.4 - gap - list - rules,
+            rules,
         }
     }
 
@@ -119,7 +125,9 @@ impl Table {
         let Division {
             plan,
             seats,
+            list,
             factions,
+            rules,
         } = self.division();
         let pads = paper.pad().x * 2.0;
         page.spawn(Node {
@@ -138,13 +146,13 @@ impl Table {
                 ..default()
             };
             section(sides, paper, "", node, |side| {
-                self.draw_seats(side);
+                self.draw_seats(side, list);
                 if self.has_cards() {
                     self.draw_cards(side, seats, factions);
                 } else if factions >= paper.text * 4.4 {
                     self.draw_faction(side, factions.min(paper.text * 5.0));
                 }
-                self.draw_rules(side);
+                self.draw_rules(side, rules);
             });
         });
     }
@@ -227,10 +235,11 @@ impl Table {
         });
     }
 
-    fn draw_seats(&self, side: &mut ChildSpawnerCommands) {
+    fn draw_seats(&self, side: &mut ChildSpawnerCommands, whole: f32) {
         let (height, gap) = self.line();
         let list = Node {
             width: percent(100),
+            height: px(whole),
             flex_wrap: FlexWrap::Wrap,
             row_gap: px(gap),
             justify_content: JustifyContent::SpaceBetween,
@@ -263,6 +272,7 @@ impl Table {
         let tall = tall.min(inside / 1.5 - 2.0);
         let line = Node {
             width: percent(100),
+            height: px(pad * 2.0 + head + fact * 3.0 + 20.0 + tall),
             align_items: AlignItems::Stretch,
             ..row(gap)
         };
@@ -561,10 +571,11 @@ impl Table {
         choice(line, height, computers.chain(person).chain(nobody), true);
     }
 
-    fn draw_rules(&self, side: &mut ChildSpawnerCommands) {
+    fn draw_rules(&self, side: &mut ChildSpawnerCommands, whole: f32) {
         let paper = &self.paper;
         let height = paper.button * 0.76;
         side.spawn(Node {
+            height: px(whole),
             flex_wrap: FlexWrap::Wrap,
             row_gap: px(6),
             margin: UiRect::top(auto()),
@@ -603,20 +614,20 @@ impl Table {
     }
 }
 
-/// How a faction fights, in one line.
+/// How a faction fights, in two short lines.
 pub(super) fn character(faction: SkirmishFaction) -> &'static str {
     match faction {
         SkirmishFaction::Alliance => t(
-            "火力更猛，射程更远。建筑会自行修复。",
-            "Guns hit harder and reach further. Buildings repair themselves.",
+            "火力更猛，射程更远。\n建筑会自行修复。",
+            "Guns hit harder and reach further.\nBuildings repair themselves.",
         ),
         SkirmishFaction::Demon => t(
-            "重装甲与火焰。部队便宜且会自愈。",
-            "Heavy armor and fire. Cheap units that heal themselves.",
+            "重装甲与火焰。\n部队便宜且会自愈。",
+            "Heavy armor and fire.\nCheap units that heal themselves.",
         ),
         SkirmishFaction::Chaos => t(
-            "速度与能量。所有单位都有护盾。",
-            "Speed and energy weapons. Every unit carries a shield.",
+            "速度与能量。\n所有单位都有护盾。",
+            "Speed and energy weapons.\nEvery unit carries a shield.",
         ),
     }
 }

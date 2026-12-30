@@ -67,8 +67,8 @@ async function main() {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const home = `http://127.0.0.1:${server.address().port}/?lang=en`;
-  // The game writes on its canvas in which room its player is.
-  const goInto = room => `document.querySelector('canvas').dataset.room = ${JSON.stringify(room)}`;
+  // The game writes on its canvas in which room its player is, and as what.
+  const goInto = (room, role = 'guest') => `Object.assign(document.querySelector('canvas').dataset, ${JSON.stringify({role, room})})`;
   const chrome = await ownChrome();
   const browser = await chromium.launch({executablePath, headless: true});
   try {
@@ -109,6 +109,14 @@ async function main() {
     await player.evaluate(goInto(''));
     await player.waitForURL(home);
     console.log('PASS somebody who follows the link is asked first, and leaving the room clears the address');
+
+    await player.evaluate(goInto('482BC0C8', 'host'));
+    await player.waitForURL(link);
+    await player.reload();
+    assert.equal(player.url(), home);
+    assert.equal(await isBusy(), false);
+    assert.doesNotMatch(await player.locator('#subtitle').innerText(), /friend/);
+    console.log('PASS the room of a host is gone when the page is loaded anew');
   } finally {
     await browser.close();
     await chrome.close();

@@ -240,6 +240,7 @@ fn tell_page(
     arrivals: Res<Arrivals>,
     battle: Res<MatchState>,
     session: Res<OnlineSession>,
+    flow: Res<MatchFlow>,
 ) {
     let (done, total) = arrivals.count();
     mark_canvas("data-assets-done", &done.to_string());
@@ -250,6 +251,10 @@ fn tell_page(
     mark_canvas("data-room", session.room_code().unwrap_or_default());
     let (ready, people) = session.lobby.as_ref().map_or((0, 0), Lobby::attendance);
     mark_canvas("data-ready", &format!("{ready}/{people}"));
+    let role = if session.is_host { "host" } else { "guest" };
+    mark_canvas("data-role", role);
+    let is_down = flow.is_behind_curtain();
+    mark_canvas("data-curtain", if is_down { "down" } else { "up" });
     let is_ready = *screen.get() != AppScreen::AssetLoading;
     mark_canvas(
         "data-game-assets-ready",

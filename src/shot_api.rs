@@ -2,7 +2,7 @@
 //! and keyboard, and a few things that a player cannot do.
 
 use bevy::{
-    camera::{RenderTarget, ScalingMode},
+    camera::{RenderTarget, ScalingMode, visibility::VisibilitySystems},
     diagnostic::DiagnosticsStore,
     ecs::system::RunSystemOnce,
     input::{
@@ -458,7 +458,10 @@ pub fn shot_look(app: &mut App, x: f32, z: f32, distance: f32) {
 pub fn shot_look_from_above(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        (hang_above, clear_the_land).before(TransformSystems::Propagate),
+        (
+            hang_above.before(TransformSystems::Propagate),
+            clear_the_land.before(VisibilitySystems::VisibilityPropagate),
+        ),
     );
 }
 
@@ -480,9 +483,9 @@ fn hang_above(
     }
 }
 
-fn clear_the_land(mut things: Query<(&Team, &mut Visibility)>) {
-    for (team, mut visibility) in &mut things {
-        if matches!(team, Team::Player(_)) {
+fn clear_the_land(teams: Query<&Team>, mut figures: Query<(&Actor, &mut Visibility)>) {
+    for (figure, mut visibility) in &mut figures {
+        if matches!(teams.get(figure.thing), Ok(Team::Player(_))) {
             *visibility = Visibility::Hidden;
         }
     }

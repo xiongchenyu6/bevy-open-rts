@@ -117,16 +117,12 @@ impl Scene {
             }
             Self::OnlineResults => {
                 Self::Results.open(stage);
-                let mut session = stage.world().resource_mut::<OnlineSession>();
-                session.sit_in(Lobby::new("Commander Keen 7".into()), 2);
-                session.phase = OnlinePhase::InMatch;
-                stage.frames(3);
+                go_online(stage);
             }
             Self::Battle => stage.begin_battle(),
             Self::OnlineMenu => {
                 Self::BattleMenu.open(stage);
-                stage.world().resource_mut::<OnlineSession>().phase = OnlinePhase::InMatch;
-                stage.frames(3);
+                go_online(stage);
             }
             Self::BattleMenu | Self::BattleSettings | Self::BattleKeys => {
                 stage.world().resource_mut::<OnlineSession>().phase = OnlinePhase::Home;
@@ -149,6 +145,14 @@ impl Scene {
             }
         }
     }
+}
+
+/// Makes the battle one with other people. The player here is the host.
+fn go_online(stage: &mut Stage) {
+    let mut session = stage.world().resource_mut::<OnlineSession>();
+    session.sit_in(Lobby::new("Commander Keen 7".into()), 1);
+    session.phase = OnlinePhase::InMatch;
+    stage.frames(3);
 }
 
 fn some_rooms() -> Vec<OpenRoom> {
@@ -181,14 +185,56 @@ fn visit(mut look: impl FnMut(&mut Stage, Scene, &str)) {
 
 #[test]
 fn every_page_has_room_for_its_content() {
-    for window in [[667.0, 375.0], [844.0, 390.0], [1280.0, 720.0]] {
-        let (screen, _) = Screen::of(window.into(), 1.0);
-        let paper = Paper::of(&screen);
-        assert!(
-            paper.body().x > 740.0 && paper.body().y > 280.0,
-            "{window:?} {paper:?}"
-        );
+    for window in WINDOWS.into_iter().chain([[667, 375], [1280, 720]]) {
+        for language in LANGUAGES {
+            let mut stage = Stage::new(window, language);
+            let screen = Rect::from_corners(Vec2::ZERO, stage.size);
+            for scene in Scene::all() {
+                scene.open(&mut stage);
+                let place = format!("{scene:?} in {window:?}, {language:?}");
+                for text in stage.seen::<Text>() {
+                    assert!(is_in(text.frame, screen), "{place}: {text:?}");
+                }
+                for [page, _, all] in stage.boxes() {
+                    assert!(is_in(all, page), "{place}: {all:?} in the box {page:?}");
+                    assert!(is_in(page, screen), "{place}: the box {page:?}");
+                }
+            }
+        }
     }
+}
+
+/// With a pixel for rounding.
+fn is_in(part: Rect, whole: Rect) -> bool {
+    let whole = whole.inflate(1.0);
+    whole.contains(part.min) && whole.contains(part.max)
+}
+
+/// Below the content there is as much space as above it, in one box of the page at least: the
+/// others are as high as that one.
+#[test]
+fn a_page_is_not_higher_than_its_content() {
+    visit(|stage, scene, place| {
+        let is_filled = [
+            Scene::Skirmish,
+            Scene::Settings,
+            Scene::Keys,
+            Scene::Credits,
+            Scene::BattleMenu,
+            Scene::OnlineMenu,
+            Scene::BattleSettings,
+            Scene::BattleKeys,
+            Scene::Results,
+            Scene::OnlineResults,
+        ];
+        if is_filled.contains(&scene) {
+            let boxes = stage.boxes().into_iter();
+            let left = boxes
+                .map(|[page, parts, _]| (page.max.y - parts.max.y) - (parts.min.y - page.min.y));
+            let least = left.fold(f32::INFINITY, |least, left| least.min(left.abs()));
+            assert!(least < 2.5, "{place}: {least} pixels too many");
+        }
+    });
 }
 
 /// What a press that goes through a page would change.
@@ -286,17 +332,22 @@ fn the_way_back_from_a_page_does_not_move_the_view() {
 
 #[test]
 fn a_page_that_takes_the_whole_screen_hides_the_battle_display() {
-    let mut stage = Stage::new([844, 390], Language::En);
-    for (scene, is_seen) in [
-        (Scene::Battle, true),
-        (Scene::BattleMenu, true),
-        (Scene::BattleSettings, false),
-        (Scene::BattleKeys, false),
-        (Scene::Results, false),
-        (Scene::LookingAround, true),
-    ] {
-        scene.open(&mut stage);
-        assert_eq!(stage.find_map().is_some(), is_seen, "{scene:?}");
+    for window in [[1280, 800], [844, 390]] {
+        let mut stage = Stage::new(window, Language::En);
+        let is_phone = window[0] == 844;
+        for (scene, is_seen) in [
+            (Scene::Battle, true),
+            // The small menu covers a phone, and only the middle of a larger screen.
+            (Scene::BattleMenu, !is_phone),
+            (Scene::BattleSettings, false),
+            (Scene::BattleKeys, false),
+            (Scene::Results, false),
+            (Scene::LookingAround, true),
+        ] {
+            scene.open(&mut stage);
+            let map = stage.find_map();
+            assert_eq!(map.is_some(), is_seen, "{scene:?} in {window:?}");
+        }
     }
 }
 
@@ -392,17 +443,15 @@ fn nobody_without_a_keyboard_is_told_about_keys() {
         ]
         .into_iter()
         .chain(["ight-click", "右键", "Press Q", "mouse", "鼠标"])
+        .chain(["arrow keys", "方向键", "wheel", "滚轮", "pointer", "指针"])
         .find(|key| text.contains(key))
     };
     for language in LANGUAGES {
-        let mut stage = Stage::new([844, 390], language);
-        // A tablet has a large screen and no keyboard: the first touch tells.
         for window in [[844, 390], [1180, 820]] {
-            if window[0] == 1180 {
-                stage = Stage::new(window, language);
-                stage.finger(Vec2::splat(3.0), TouchPhase::Started);
-                stage.finger(Vec2::splat(3.0), TouchPhase::Ended);
-            }
+            let mut stage = Stage::new(window, language);
+            // A tablet has as large a screen as a desk: the first touch tells.
+            stage.finger(Vec2::splat(3.0), TouchPhase::Started);
+            stage.finger(Vec2::splat(3.0), TouchPhase::Ended);
             for scene in Scene::all() {
                 scene.open(&mut stage);
                 let mut texts = stage

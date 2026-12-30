@@ -218,7 +218,7 @@ fn mouse_and_keys() -> Vec<KeyColumn> {
                 (
                     "Q-V",
                     t(
-                        "右下角的按钮与键盘上的按键位置一致",
+                        "对应右下角同一位置的按钮",
                         "The buttons at the lower right sit where these keys are",
                     ),
                 ),

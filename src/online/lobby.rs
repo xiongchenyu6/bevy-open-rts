@@ -32,7 +32,7 @@ impl Obstacle {
         match self {
             Self::Alone => t("还缺一名玩家。", "A second player is missing.").into(),
             Self::NotReady(name) => {
-                format!("{name}{}", t("还没有准备好。", " is not ready yet."))
+                format!("{name}{}", t(" 还没有准备好。", " is not ready yet."))
             }
             Self::OneSide => t(
                 "所有人都在同一队：请换一个队伍字母。",
@@ -483,16 +483,16 @@ impl Rejection {
 pub(super) struct HostRoom {
     next_player: u64,
     peers: HashMap<PeerId, u64>,
-    /// Players by their session key.
+    /// Guests by their session key.
     keys: HashMap<String, u64>,
 }
 
 impl HostRoom {
-    pub(super) fn new(host_key: String) -> Self {
+    pub(super) fn new() -> Self {
         Self {
             next_player: HOST_PLAYER + 1,
             peers: HashMap::new(),
-            keys: HashMap::from([(host_key, HOST_PLAYER)]),
+            keys: HashMap::new(),
         }
     }
 
@@ -595,7 +595,7 @@ mod tests {
     /// A room with the host and one guest.
     fn room() -> (Lobby, HostRoom, u64) {
         let mut lobby = Lobby::new("Host".into());
-        let mut room = HostRoom::new("host".into());
+        let mut room = HostRoom::new();
         let guest = room
             .admit(&mut lobby, peer(2), "key".into(), "Guest".into(), false)
             .unwrap();

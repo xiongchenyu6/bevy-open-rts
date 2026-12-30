@@ -638,15 +638,19 @@ fn follow_link(
 /// What lies over the battle.
 #[derive(SystemParam)]
 pub(super) struct PageOver<'w> {
+    screen: Res<'w, Screen>,
     menu: Res<'w, MatchMenuState>,
     memory: Res<'w, MenuMemory>,
     battle: Res<'w, MatchState>,
 }
 
 impl PageOver<'_> {
-    /// It takes the whole screen: the options or the table of a battle that is over.
+    /// It takes the whole screen: the options or the table of a battle that is over. On a phone
+    /// even the small menu leaves only scraps of what is beneath.
     pub(super) fn is_full(&self) -> bool {
-        self.menu.visible && (self.memory.shows_options || !self.battle.is_running())
+        let is_large =
+            self.screen.is_phone || self.memory.shows_options || !self.battle.is_running();
+        self.menu.visible && is_large
     }
 }
 

@@ -92,7 +92,18 @@ fn draw_room(parent: &mut ChildSpawnerCommands, table: &setup::Table) {
         } else {
             (String::new(), ink::TEXT)
         };
-        bar.spawn(words(text, Letters::Plain(paper.text), colour));
+        if !text.is_empty() {
+            // The picture behind the page is too bright for such small letters.
+            let node = Node {
+                height: px(paper.button * 0.7),
+                padding: UiRect::horizontal(px(paper.gap)),
+                ..row(0.0)
+            };
+            bar.spawn((node, Plate::new(PlateKind::Well)))
+                .with_children(|plate| {
+                    plate.spawn(words(text, Letters::Plain(paper.text), colour));
+                });
+        }
         if HAS_LINK {
             let (glyph, text) = if table.has_copied_link {
                 (Glyph::Check, t("已复制", "Copied"))
@@ -131,6 +142,11 @@ fn draw_room(parent: &mut ChildSpawnerCommands, table: &setup::Table) {
 }
 
 impl Search {
+    /// The code is complete.
+    fn can_join(&self) -> bool {
+        self.code.len() == CODE_LENGTH && !self.is_busy
+    }
+
     fn draw(&self, parent: &mut ChildSpawnerCommands) {
         let paper = &self.paper;
         let back = if self.is_busy {
@@ -211,8 +227,8 @@ impl Search {
                     "Nobody is waiting for a match right now",
                 );
                 let text = t(
-                    "创建一个房间等人加入，或者把房间码发给朋友。新房间会自动出现在这里。",
-                    "Create a room and wait for somebody, or send its code to a friend. New rooms \
+                    "创建一个房间等人加入，或者把房间码发给朋友。\n新房间会自动出现在这里。",
+                    "Create a room and wait for somebody, or send its code to a friend.\nNew rooms \
                      appear here by themselves.",
                 );
                 self.draw_state(space, Glyph::Online, head, text);
@@ -229,13 +245,18 @@ impl Search {
                 );
                 return;
             }
-            Bar::new(
+            let create = Bar::new(
                 MenuAct::Online(OnlineRequest::CreateRoom),
                 Glyph::Plus,
                 t("创建房间", "Create room"),
-            )
-            .call()
-            .draw(line, auto(), paper.button);
+            );
+            // Whoever has a code wants to go in there.
+            let create = if self.can_join() {
+                create
+            } else {
+                create.call()
+            };
+            create.draw(line, auto(), paper.button);
             line.spawn(words(&self.status, Letters::Plain(paper.text), ink::GOLD));
         });
     }
@@ -346,7 +367,8 @@ impl Search {
         });
         let join = MenuAct::Online(OnlineRequest::JoinRoom(self.code.clone()));
         Bar::new(join, Glyph::Play, t("加入", "Join"))
-            .on(self.code.len() == CODE_LENGTH && !self.is_busy)
+            .call()
+            .on(self.can_join())
             .draw(side, percent(100), paper.button);
     }
 }

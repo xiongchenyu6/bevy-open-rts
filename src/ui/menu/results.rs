@@ -128,13 +128,14 @@ impl Results {
                 ..default()
             },
             |section| {
+                let size = if paper.is_phone { 40.0 } else { 68.0 };
                 section
                     .spawn(Node {
                         width: percent(100),
+                        height: px(size * 1.2),
                         ..row(14.0)
                     })
                     .with_children(|line| {
-                        let size = if paper.is_phone { 40.0 } else { 68.0 };
                         line.spawn(words(title, Letters::Title(size), colour));
                         let reason = Node {
                             flex_grow: 1.0,

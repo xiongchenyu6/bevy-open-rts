@@ -102,6 +102,7 @@ try {
   const clock = Number((await guest.marks()).match.split(" ")[1]);
   await guest.page.reload({ waitUntil: "domcontentloaded" });
   await guest.plays(clock + 1);
+  await guest.until((marks) => marks.curtain === "up");
   await guest.frame("back-again");
   // Its orders still count.
   await guest.page.keyboard.press("Escape", { delay: 200 });

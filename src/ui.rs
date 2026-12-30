@@ -105,7 +105,7 @@ pub(crate) struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Screen>()
-            .add_plugins((StylePlugin, ControlsPlugin, TooltipPlugin, PiecesPlugin))
+            .add_plugins((StylePlugin, ControlsPlugin, TooltipPlugin))
             .add_plugins((menu::MenuPlugin, hud::HudPlugin, cursor::CursorPlugin))
             .add_systems(PreUpdate, fit_screen);
     }

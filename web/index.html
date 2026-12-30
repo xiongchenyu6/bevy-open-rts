@@ -110,7 +110,8 @@
         link: '把这个链接发给朋友：',
       },
     };
-    const isInvited = new URLSearchParams(location.search).has('room') && !history.state;
+    const role = history.state?.role;
+    const isInvited = new URLSearchParams(location.search).has('room') && !role;
     let language = 'en', phase = 'start', received = 0, total = 0;
 
     function render() {
@@ -194,17 +195,22 @@
     nameField.onkeydown = event => { if (['Enter', 'Escape'].includes(event.key) && !event.isComposing) canvas.focus(); };
 
     // While the player is in a room, the address of the page leads there, and a friend can follow it. The history of
-    // the tab has a mark then: when the page has to be loaded anew, its player goes back in without being asked.
-    window.rtsIsBack = history.state === 'in a room';
-    history.replaceState(null, '');
+    // the tab knows the role of the player: when the page has to be loaded anew, a guest goes back in without being
+    // asked. The room of a host goes with the page.
+    window.rtsIsBack = role === 'guest';
     let room = '';
-    function showRoom() {
-      if (canvas.dataset.room === room) return;
-      room = canvas.dataset.room;
+    function lead(code, state) {
+      room = code;
       const address = new URL(location.href);
       if (room) address.searchParams.set('room', room);
       else address.searchParams.delete('room');
-      history.replaceState(room ? 'in a room' : null, '', address);
+      history.replaceState(state, '', address);
+    }
+    if (role === 'host') lead('', null);
+    else history.replaceState(null, '');
+    function showRoom() {
+      const {room: code, role} = canvas.dataset;
+      if (code !== room) lead(code, code ? {role} : null);
     }
     new MutationObserver(showRoom).observe(canvas, {attributes: true, attributeFilter: ['data-room']});
     window.rtsCopyLink = async () => {

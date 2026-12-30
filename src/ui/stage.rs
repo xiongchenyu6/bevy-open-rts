@@ -179,6 +179,48 @@ impl Stage {
             .collect()
     }
 
+    /// The boxes of the pages: the frame of each, that of the parts in it, and that of all that
+    /// can be seen in these.
+    pub(crate) fn boxes(&mut self) -> Vec<[Rect; 3]> {
+        let world = self.app.world_mut();
+        let mut plates = world.query::<(Entity, &Plate, &InheritedVisibility)>();
+        let mut nodes =
+            world.query::<(&ComputedNode, &UiGlobalTransform, Option<&CalculatedClip>)>();
+        let mut children = world.query::<&Children>();
+        let world = &*world;
+        let pages = plates
+            .iter(world)
+            .filter(|(_, plate, visible)| plate.kind == PlateKind::Page && visible.get())
+            .map(|(page, ..)| page)
+            .collect::<Vec<_>>();
+        let mut around = |things: &[Entity]| {
+            let frames = things.iter().filter_map(|thing| {
+                let (node, place, clip) = nodes.get(world, *thing).ok()?;
+                let frame = Rect::from_center_size(place.translation, node.size);
+                Some(clip.map_or(frame, |clip| frame.intersect(clip.clip)))
+            });
+            frames.reduce(|all, frame| all.union(frame))
+        };
+        let mut boxes = Vec::new();
+        for page in pages {
+            let mut all = children
+                .get(world, page)
+                .map_or(Vec::new(), |parts| parts.to_vec());
+            let parts = around(&all);
+            let mut next = 0;
+            while let Some(thing) = all.get(next) {
+                if let Ok(parts) = children.get(world, *thing) {
+                    all.extend(parts.to_vec());
+                }
+                next += 1;
+            }
+            if let (Some(page), Some(parts), Some(all)) = (around(&[page]), parts, around(&all)) {
+                boxes.push([page, parts, all]);
+            }
+        }
+        boxes
+    }
+
     /// What can be pressed or explains itself.
     pub(crate) fn controls(&mut self) -> Vec<Seen<Control>> {
         self.seen()

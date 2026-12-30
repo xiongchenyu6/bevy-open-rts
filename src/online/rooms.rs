@@ -339,7 +339,7 @@ fn open(
     session.is_host = true;
     session.phase = OnlinePhase::Lobby;
     session.player = Some(HOST_PLAYER);
-    session.host_room = Some(HostRoom::new(session.session_key.clone()));
+    session.host_room = Some(HostRoom::new());
     session.lobby = Some(Lobby::new(session.name()));
     session.room = Some(room.room);
     session.say("");
