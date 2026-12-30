@@ -77,6 +77,8 @@ export function createDownloadUI({worker, request, language}) {
     window.rtsMatchDownload = {stage, status: 'ready'};
     phase = 'decoding'; render();
   }
+  // While it could not be pressed the browser gave the focus to the way back.
+  function offer() { if (mode === 'chapter' && dialog.open) confirm.focus(); }
   async function show(nextMode, nextStage = 0) {
     if (busy) return;
     const id = ++generation;
@@ -94,6 +96,7 @@ export function createDownloadUI({worker, request, language}) {
       console.warn('Resource status unavailable', error); phase = error.message === 'OFFLINE_STORAGE_UNAVAILABLE' ? 'unavailable' : 'error';
     }
     render();
+    offer();
   }
   confirm.addEventListener('click', async () => {
     if (busy) return;
@@ -113,7 +116,7 @@ export function createDownloadUI({worker, request, language}) {
     } catch (error) {
       if (id !== generation) return;
       console.warn('Resources remain incomplete', error); phase = 'error';
-    } finally { if (id === generation) { busy = false; render(); } }
+    } finally { if (id === generation) { busy = false; render(); offer(); } }
   });
   async function back() {
     const wasBusy = busy;
