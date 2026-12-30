@@ -50,6 +50,28 @@ fn computer_players_keep_the_way_to_the_ore_open() {
     assert!(site.x < 0.0 || site.z.abs() > 4.0, "{site}");
 }
 
+/// A factory whose gate opens into a yard between other buildings: the last way out stays open.
+#[test]
+fn nobody_can_be_walled_in() {
+    let (mut battle, _) = with("VehicleFactory");
+    for z in [2.0, 6.0, 10.0] {
+        battle.building("Barracks", US, at(-5.0, z));
+        battle.building("Barracks", US, at(5.0, z));
+    }
+    battle.run(FRAME);
+    let answer = |battle: &mut Battle, id: Id, place: Vec3| {
+        let check = move |sites: BuildingSites, economies: Res<Economies>| {
+            let def = registry::entity(id).unwrap();
+            sites.check(US, Alliance, def, place, GATE_YAW, &economies)
+        };
+        battle.app.world_mut().run_system_once(check).unwrap()
+    };
+    let (in_the_exit, beyond) = (at(0.0, 10.5), at(0.0, 17.0));
+    assert_eq!(answer(&mut battle, "PowerReactor", beyond), Ok(()));
+    let refusal = answer(&mut battle, "PowerReactor", in_the_exit);
+    assert_eq!(refusal, Err(SiteProblem::WallsIn));
+}
+
 #[test]
 fn low_power_slows_training_down() {
     let mut battle = Battle::on_open_ground([Alliance, Demon]);

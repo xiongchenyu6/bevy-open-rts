@@ -39,7 +39,7 @@ pub(crate) use lifecycle::OnlineLifecycle;
 pub(crate) use lobby::{Lobby, LobbyCommand, Occupant};
 
 /// Players with different numbers cannot meet.
-const ONLINE_PROTOCOL: u16 = 7;
+const ONLINE_PROTOCOL: u16 = 8;
 const DEFAULT_SERVICE_URL: &str = "https://open-bevy-signaling.xiongchenyu6.workers.dev";
 const LONGEST_STATUS_BYTES: usize = 180;
 
