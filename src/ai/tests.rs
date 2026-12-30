@@ -163,16 +163,29 @@ fn workers_run_from_a_tank() {
     assert!(!battle.is_alive(worker) || way > 9.0, "{way} m");
 }
 
+/// Whoever is still finding their way about loses nobody before the first attack.
 #[test]
 fn a_scout_looks_and_does_not_fight() {
-    let controllers = [Human, Ai(AiDifficulty::Easy)];
-    let mut battle = Battle::start(duel("dust_basin", [Alliance, Demon], controllers));
-    let home = battle.all(US, "CommandCenter")[0];
-    battle.run(AiDifficulty::Easy.skill().peace);
-    let left = battle
-        .get::<Health>(home)
-        .map_or(0.0, |health| health.ratio());
-    assert!(left > 0.6, "{left} of the command center is left");
+    for (map, level) in [
+        ("dust_basin", AiDifficulty::Easy),
+        ("canyon_pass", AiDifficulty::Easy),
+        ("ring_valley", AiDifficulty::Easy),
+        ("dust_basin", AiDifficulty::Normal),
+        ("dust_basin", AiDifficulty::Hard),
+    ] {
+        let mut battle = Battle::start(duel(map, [Alliance, Demon], [Human, Ai(level)]));
+        let own = ["CommandCenter", "Worker", "LightRifleInfantry"]
+            .into_iter()
+            .flat_map(|id| battle.all(US, id))
+            .collect::<Vec<_>>();
+        let before = own.iter().map(|it| battle.health(*it)).collect::<Vec<_>>();
+        battle.run(level.skill().peace);
+        for (thing, before) in own.into_iter().zip(before) {
+            assert!(battle.is_alive(thing), "somebody died on {map}, {level:?}");
+            let left = battle.health(thing) / before;
+            assert!(left > 0.95, "{left} is left on {map}, {level:?}");
+        }
+    }
 }
 
 #[test]

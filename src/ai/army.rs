@@ -438,6 +438,10 @@ fn reinforce(
     march(reserve, attack.target, senses)
 }
 
+/// A scout keeps so far away from where an enemy has begun. It sees who comes out of there, and is
+/// not drawn into a fight.
+const SCOUT_DISTANCE_M: f32 = 20.0;
+
 /// One fast unit on the ground looks after the fields and the enemy. It does not stay to fight.
 fn scout(side: &Side, mind: &mut Mind, senses: &Senses) -> Option<PlayerCommand> {
     let scout = mind
@@ -464,18 +468,30 @@ fn scout(side: &Side, mind: &mut Mind, senses: &Senses) -> Option<PlayerCommand>
             queue: false,
         });
     }
-    let mut places = side.enemy_starts.clone();
-    places.extend(side.neutral.iter().map(|building| building.place));
-    places.extend(
-        side.deposits
-            .iter()
-            .step_by(5)
-            .map(|deposit| deposit.place)
-            .filter(|place| xz_distance(*place, side.home) > 25.0),
-    );
-    let place = *places.get(mind.scouting % places.len().max(1))?;
+    let starts = side.enemy_starts.iter();
+    let neutral = side.neutral.iter().map(|building| building.place);
+    let fields = side
+        .deposits
+        .iter()
+        .step_by(5)
+        .map(|deposit| deposit.place)
+        .filter(|place| xz_distance(*place, side.home) > 25.0);
+    let is_quiet = |place: &Vec3| {
+        let mut starts = side.enemy_starts.iter();
+        starts.all(|start| xz_distance(*start, *place) > SCOUT_DISTANCE_M)
+    };
+    let places = starts
+        .map(|start| (*start, SCOUT_DISTANCE_M))
+        .chain(
+            neutral
+                .chain(fields)
+                .filter(is_quiet)
+                .map(|place| (place, 9.0)),
+        )
+        .collect::<Vec<_>>();
+    let (place, distance) = *places.get(mind.scouting % places.len().max(1))?;
     mind.scouting += 1;
-    let short = place + (scout.place() - place).normalize_or_zero() * 9.0;
+    let short = place + (scout.place() - place).normalize_or_zero() * distance;
     let room = Footprint::of(scout.def).half_width();
     let short = senses
         .grid
