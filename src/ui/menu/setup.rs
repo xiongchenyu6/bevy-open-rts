@@ -177,6 +177,7 @@ impl Table {
         });
         side.spawn(Node {
             width: percent(100),
+            height: px(paper.text * 2.4),
             ..row(6.0)
         })
         .with_children(|line| {

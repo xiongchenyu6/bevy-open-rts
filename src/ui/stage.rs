@@ -30,6 +30,36 @@ pub(crate) struct Stage {
 #[derive(Resource, Default)]
 struct Pressed(Vec<Act>);
 
+/// A box of a page.
+pub(crate) struct PageBox {
+    pub(crate) frame: Rect,
+    /// What stands in it, one below the other.
+    parts: Vec<Rect>,
+    /// These, and all that can be seen in them.
+    pub(crate) all: Vec<Rect>,
+}
+
+impl PageBox {
+    /// Pixels of its height that nothing makes use of: what is more, between two parts or below the
+    /// last, than the space above the first.
+    pub(crate) fn waste(&self) -> f32 {
+        let above = self
+            .parts
+            .iter()
+            .map(|part| part.min.y - self.frame.min.y)
+            .fold(f32::INFINITY, f32::min);
+        let mut parts = self.parts.clone();
+        parts.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+        let mut end = self.frame.min.y + above;
+        let mut waste = 0.0;
+        for part in parts {
+            waste += (part.min.y - end - above).max(0.0);
+            end = end.max(part.max.y);
+        }
+        waste + (self.frame.max.y - end - above).abs()
+    }
+}
+
 /// Something that can be seen, and where it is in the window.
 #[derive(Clone, Debug)]
 pub(crate) struct Seen<T> {
@@ -179,9 +209,8 @@ impl Stage {
             .collect()
     }
 
-    /// The boxes of the pages: the frame of each, that of the parts in it, and that of all that
-    /// can be seen in these.
-    pub(crate) fn boxes(&mut self) -> Vec<[Rect; 3]> {
+    /// The boxes of the pages.
+    pub(crate) fn boxes(&mut self) -> Vec<PageBox> {
         let world = self.app.world_mut();
         let mut plates = world.query::<(Entity, &Plate, &InheritedVisibility)>();
         let mut nodes =
@@ -193,20 +222,20 @@ impl Stage {
             .filter(|(_, plate, visible)| plate.kind == PlateKind::Page && visible.get())
             .map(|(page, ..)| page)
             .collect::<Vec<_>>();
-        let mut around = |things: &[Entity]| {
+        let mut frames = |things: &[Entity]| {
             let frames = things.iter().filter_map(|thing| {
                 let (node, place, clip) = nodes.get(world, *thing).ok()?;
                 let frame = Rect::from_center_size(place.translation, node.size);
                 Some(clip.map_or(frame, |clip| frame.intersect(clip.clip)))
             });
-            frames.reduce(|all, frame| all.union(frame))
+            frames.collect::<Vec<_>>()
         };
         let mut boxes = Vec::new();
         for page in pages {
             let mut all = children
                 .get(world, page)
                 .map_or(Vec::new(), |parts| parts.to_vec());
-            let parts = around(&all);
+            let parts = frames(&all);
             let mut next = 0;
             while let Some(thing) = all.get(next) {
                 if let Ok(parts) = children.get(world, *thing) {
@@ -214,9 +243,11 @@ impl Stage {
                 }
                 next += 1;
             }
-            if let (Some(page), Some(parts), Some(all)) = (around(&[page]), parts, around(&all)) {
-                boxes.push([page, parts, all]);
-            }
+            boxes.push(PageBox {
+                frame: frames(&[page])[0],
+                parts,
+                all: frames(&all),
+            });
         }
         boxes
     }

@@ -195,9 +195,10 @@ fn every_page_has_room_for_its_content() {
                 for text in stage.seen::<Text>() {
                     assert!(is_in(text.frame, screen), "{place}: {text:?}");
                 }
-                for [page, _, all] in stage.boxes() {
-                    assert!(is_in(all, page), "{place}: {all:?} in the box {page:?}");
-                    assert!(is_in(page, screen), "{place}: the box {page:?}");
+                for PageBox { frame, all, .. } in stage.boxes() {
+                    assert!(is_in(frame, screen), "{place}: the box {frame:?}");
+                    let out = all.iter().find(|part| !is_in(**part, frame));
+                    assert_eq!(out, None, "{place}: it leaves the box {frame:?}");
                 }
             }
         }
@@ -210,8 +211,7 @@ fn is_in(part: Rect, whole: Rect) -> bool {
     whole.contains(part.min) && whole.contains(part.max)
 }
 
-/// Below the content there is as much space as above it, in one box of the page at least: the
-/// others are as high as that one.
+/// One box of the page at least is filled, and the others are as high as that one.
 #[test]
 fn a_page_is_not_higher_than_its_content() {
     visit(|stage, scene, place| {
@@ -228,11 +228,11 @@ fn a_page_is_not_higher_than_its_content() {
             Scene::OnlineResults,
         ];
         if is_filled.contains(&scene) {
-            let boxes = stage.boxes().into_iter();
-            let left = boxes
-                .map(|[page, parts, _]| (page.max.y - parts.max.y) - (parts.min.y - page.min.y));
-            let least = left.fold(f32::INFINITY, |least, left| least.min(left.abs()));
-            assert!(least < 2.5, "{place}: {least} pixels too many");
+            let waste = stage.boxes().iter().map(PageBox::waste).collect::<Vec<_>>();
+            assert!(waste.iter().any(|waste| *waste < 2.5), "{place}: {waste:?}");
+            // Map and seats fill their boxes both.
+            let is_even = waste.iter().all(|waste| *waste < 32.0);
+            assert!(is_even || scene != Scene::Skirmish, "{place}: {waste:?}");
         }
     });
 }
