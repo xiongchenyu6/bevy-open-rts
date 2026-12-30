@@ -72,6 +72,9 @@ Somebody whose connection breaks has 30 seconds to come back; the seat, the base
 host takes the side out of the match. When the host's connection breaks, everybody waits for it in the same way. After
 the match all go back to the room and can start another one.
 
+While the page for online matches is open it asks for the public rooms every four seconds. Rooms whose host is not
+connected are left out, and so is the one that the player has just closed: the service lists it for half a minute more.
+
 ## Running it
 
 The game uses the address in `OPEN_BEVY_SIGNALING_URL`, read when it starts and when it was built, or the public one.
@@ -87,6 +90,7 @@ A service of your own needs:
 
 `cargo test online` checks what host and guests say to each other: seats, orders, snapshots, lost connections and the
 way back to the room.
-`scripts/browser-smoke/multiplayer.mjs` opens the packed web build in two browsers, lets one open a room and the
-other join, and starts a match through the real interface; with `OPEN_BEVY_FORCE_RELAY=1` both may only use the relay,
-and the script checks with the browser's statistics that they did. The workflow for the web build runs it.
+`scripts/browser-smoke/multiplayer.mjs` opens the packed web build in two browsers and goes through the real
+interface: one opens a room, the other finds it in the list, leaves it, comes back with its code, and both play until
+one of them goes away. With `OPEN_BEVY_FORCE_RELAY=1` both may only use the relay, and the script checks with the
+browser's statistics that they did. The workflow for the web build runs it.

@@ -11,6 +11,8 @@ mod facts;
 mod guide;
 mod minimap;
 pub(crate) use card::Card;
+#[cfg(test)]
+pub(crate) use minimap::MapPicture;
 
 /// What the controls over the battlefield do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -143,14 +145,17 @@ impl Measures {
     }
 }
 
-/// Puts up the interface at the start of a battle, and anew when the screen has changed.
+/// Puts up the interface at the start of a battle, and anew when the screen has changed. Who looks
+/// around in a battle that is over needs only the map and the way back.
 fn raise_hud(
     mut commands: Commands,
     screen: Res<Screen>,
+    battle: Res<MatchState>,
     roots: Query<Entity, With<HudRoot>>,
-    mut laid_out: Local<Option<(bool, Language)>>,
+    mut laid_out: Local<Option<(bool, Language, bool)>>,
 ) {
-    let wanted = (screen.is_phone, screen.language);
+    let is_running = battle.is_running();
+    let wanted = (screen.is_phone, screen.language, is_running);
     if *laid_out == Some(wanted) && !roots.is_empty() {
         return;
     }
@@ -172,6 +177,34 @@ fn raise_hud(
     commands
         .spawn((Name::new("HUD"), HudRoot, whole, MatchScopedEntity))
         .with_children(|hud| {
+            hud.spawn((
+                Region::Buttons,
+                place(Node {
+                    top: edge,
+                    right: edge,
+                    ..row(4.0)
+                }),
+                CoversBattlefield,
+            ));
+            // On a phone the thumbs rest at the lower corners, so the map goes to the top.
+            let map_place = if screen.is_phone {
+                Node {
+                    left: edge,
+                    top: edge,
+                    ..default()
+                }
+            } else {
+                Node {
+                    left: edge,
+                    bottom: edge,
+                    ..default()
+                }
+            };
+            hud.spawn((Region::Map, place(map_place), CoversBattlefield));
+            if !is_running {
+                return;
+            }
+
             let middle = |node: Node| {
                 place(Node {
                     left: px(0),
@@ -212,31 +245,6 @@ fn raise_hud(
                 left.spawn((Region::Guide, column(4.0)));
                 left.spawn((Region::Alerts, column(3.0)));
             });
-            hud.spawn((
-                Region::Buttons,
-                place(Node {
-                    top: edge,
-                    right: edge,
-                    ..row(4.0)
-                }),
-                CoversBattlefield,
-            ));
-
-            // On a phone the thumbs rest at the lower corners, so the map goes to the top.
-            let map_place = if screen.is_phone {
-                Node {
-                    left: edge,
-                    top: edge,
-                    ..default()
-                }
-            } else {
-                Node {
-                    left: edge,
-                    bottom: edge,
-                    ..default()
-                }
-            };
-            hud.spawn((Region::Map, place(map_place), CoversBattlefield));
             let beside_map = if screen.is_phone {
                 size.edge
             } else {
@@ -273,6 +281,17 @@ fn raise_hud(
         });
 }
 
+/// A page that takes the whole screen stands alone on it.
+fn make_way(page: menu::PageOver, mut roots: Query<&mut Visibility, With<HudRoot>>) {
+    for mut root in &mut roots {
+        root.set_if_neq(if page.is_full() {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+}
+
 pub(crate) struct HudPlugin;
 
 impl Plugin for HudPlugin {
@@ -283,8 +302,9 @@ impl Plugin for HudPlugin {
                 Update,
                 (
                     raise_hud,
+                    make_way,
                     (
-                        card::press_keys,
+                        card::press_keys.run_if(battlefield_is_open),
                         acts::carry_out,
                         card::deal,
                         (card::show, card::show_powers, card::show_mode),
@@ -305,6 +325,7 @@ impl Plugin for HudPlugin {
                 )
                     .chain()
                     .after(SimulationPhase::PostCombat)
+                    .after(menu::end_battle)
                     .run_if(in_state(AppScreen::InMatch)),
             );
     }

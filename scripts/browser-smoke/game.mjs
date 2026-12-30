@@ -41,7 +41,7 @@ export const launchOptions = {
   ],
 };
 
-// Where the controls are. `cargo run --bin shot` prints the place of everything that it presses.
+// Where the controls are. A test in src/ui/menu/tests.rs compares this with the game.
 const SCREENS = {
   desk: {
     options: { viewport: { width: 1280, height: 720 } },
@@ -51,7 +51,10 @@ const SCREENS = {
       Start: [1186, 64],
       Ready: [1186, 64],
       "Create room": [142, 640],
+      "First room": [420, 170],
       Join: [1050, 640],
+      Leave: [64, 64],
+      "Back to the room": [302, 472],
     },
   },
   phone: {

@@ -25,6 +25,7 @@ use crate::*;
 
 mod lifecycle;
 mod lobby;
+mod name;
 mod orders;
 mod recovery;
 mod rooms;
@@ -35,13 +36,14 @@ use lobby::{HOST_PLAYER, HostRoom, OnlineMatch};
 use rooms::Inbox;
 use talk::Talk;
 
-pub(crate) use lifecycle::OnlineLifecycle;
+pub(crate) use lifecycle::{OnlineLifecycle, trouble};
 pub(crate) use lobby::{Lobby, LobbyCommand, Occupant};
+pub(crate) use name::{fitted_name, keep_name, restore_name};
+pub(crate) use rooms::OpenRoom;
 
 /// Players with different numbers cannot meet.
-const ONLINE_PROTOCOL: u16 = 7;
+const ONLINE_PROTOCOL: u16 = 8;
 const DEFAULT_SERVICE_URL: &str = "https://open-bevy-signaling.xiongchenyu6.workers.dev";
-const LONGEST_STATUS_BYTES: usize = 180;
 
 /// Where rooms are listed: the address that this run names, or the build, or the public service.
 fn service_url() -> String {
@@ -65,21 +67,34 @@ pub(crate) enum OnlinePhase {
     InMatch,
 }
 
+/// What is known about the open rooms.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum Rooms {
+    /// The first answer of the service is still to come.
+    #[default]
+    Unknown,
+    Listed(Vec<OpenRoom>),
+    /// The service does not answer.
+    Unreachable,
+}
+
 /// The room that this machine is in, if any.
 #[derive(Resource)]
 pub(crate) struct OnlineSession {
     pub(crate) phase: OnlinePhase,
     pub(crate) is_host: bool,
     pub(crate) service_url: String,
-    pub(crate) player_name: String,
+    /// The name as the player has typed it. It may be empty: see [`OnlineSession::name`].
+    pub(crate) typed_name: String,
     /// One line about what goes on.
     pub(crate) status: String,
-    /// Rooms that one can join.
-    pub(crate) rooms: Vec<RoomDescriptor>,
+    pub(crate) rooms: Rooms,
     pub(crate) lobby: Option<Lobby>,
     /// The number of this player in the room.
     pub(crate) player: Option<u64>,
     room: Option<RoomDescriptor>,
+    /// The last room that this player has opened and closed. The service still lists it for a while.
+    closed_room: Option<RoomCode>,
     /// Proves after a lost connection that it is the same player.
     session_key: String,
     host_peer: Option<PeerId>,
@@ -94,12 +109,13 @@ impl Default for OnlineSession {
             phase: OnlinePhase::Home,
             is_host: false,
             service_url: service_url(),
-            player_name: t("指挥官", "Commander").to_string(),
+            typed_name: String::new(),
             status: String::new(),
-            rooms: Vec::new(),
+            rooms: Rooms::Unknown,
             lobby: None,
             player: None,
             room: None,
+            closed_room: None,
             session_key: Uuid::new_v4().simple().to_string(),
             host_peer: None,
             since_hello: 0.0,
@@ -111,25 +127,63 @@ impl Default for OnlineSession {
 
 impl OnlineSession {
     fn say(&mut self, status: impl Into<String>) {
-        let mut status = status.into();
-        let end = status.floor_char_boundary(LONGEST_STATUS_BYTES);
-        status.truncate(end);
-        self.status = status;
+        self.status = status.into();
     }
 
-    /// Out of the room.
+    /// Out of the room. The list of the others is asked for anew.
     fn reset(&mut self) {
+        let own_room = self.room.take().filter(|_| self.is_host);
         *self = Self {
             service_url: std::mem::take(&mut self.service_url),
-            player_name: std::mem::take(&mut self.player_name),
+            typed_name: std::mem::take(&mut self.typed_name),
             session_key: std::mem::take(&mut self.session_key),
-            rooms: std::mem::take(&mut self.rooms),
+            closed_room: own_room
+                .map(|room| room.room_code)
+                .or(self.closed_room.take()),
             ..default()
         };
     }
 
     pub(crate) fn room_code(&self) -> Option<&str> {
         self.room.as_ref().map(|room| room.room_code.as_str())
+    }
+
+    /// The name of the person who leads a team in the match that runs.
+    pub(crate) fn leader(&self, team: Team) -> Option<&str> {
+        let player = self.running.as_ref()?.player_of(team)?;
+        self.lobby.as_ref()?.name_of(player)
+    }
+}
+
+/// A room as the service describes it.
+#[cfg(test)]
+fn described_room(code: &str) -> RoomDescriptor {
+    RoomDescriptor {
+        game_id: rooms::game_id(),
+        build_id: rooms::build_id(),
+        session_protocol: open_bevy_protocol::SESSION_PROTOCOL_VERSION,
+        game_protocol: ONLINE_PROTOCOL,
+        room_code: RoomCode::new(code).unwrap(),
+        visibility: RoomVisibility::Public,
+        max_peers: 8,
+        peer_count: 1,
+        host_connected: true,
+        host_peer_id: None,
+        created_at_unix_ms: 1,
+        expires_at_unix_ms: 100_000_000,
+        metadata: BTreeMap::default(),
+    }
+}
+
+#[cfg(test)]
+impl OnlineSession {
+    /// As if this player sat in a room, without a connection to anybody.
+    pub(crate) fn sit_in(&mut self, lobby: Lobby, player: u64) {
+        self.phase = OnlinePhase::Lobby;
+        self.is_host = player == HOST_PLAYER;
+        self.player = Some(player);
+        self.lobby = Some(lobby);
+        self.room = Some(described_room("5595BC06"));
     }
 }
 
@@ -149,13 +203,12 @@ struct OnlineTransport {
 /// What the player wants from the online menu.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub(crate) enum OnlineRequest {
-    FindRooms,
     CreateRoom,
     /// By its code.
     JoinRoom(String),
     Lobby(LobbyCommand),
     StartMatch,
-    /// Back to the list of rooms.
+    /// Back to the list of rooms, also from a door where nobody has answered yet.
     LeaveRoom,
 }
 
@@ -164,17 +217,21 @@ pub(crate) fn add_online_scene(app: &mut App) -> &mut App {
         .init_resource::<OnlineTransport>()
         .init_resource::<OnlineLifecycle>()
         .init_resource::<Inbox>()
+        .init_resource::<rooms::Lookout>()
         .init_resource::<world::Replica>()
         .init_resource::<world::Broadcast>()
         .init_resource::<orders::CommandOutbox>()
         .init_resource::<orders::CommandInbox>()
         .add_message::<OnlineRequest>()
         .add_systems(OnEnter(AppScreen::InMatch), reset_for_match)
+        .add_systems(OnEnter(AppScreen::OnlineLobby), rooms::look_anew)
+        .add_systems(OnExit(AppScreen::OnlineLobby), leave_the_page)
         .add_systems(
             Update,
             (
                 rooms::hear_answers,
                 serve_requests,
+                rooms::look_for_rooms.run_if(in_state(AppScreen::OnlineLobby)),
                 talk::poll_transport,
                 recovery::recover_transport,
                 lifecycle::process_lifecycle,
@@ -251,9 +308,8 @@ fn serve_requests(
     for request in requests.read() {
         let (session, transport) = (&mut *session, &mut *transport);
         match request {
-            OnlineRequest::FindRooms => rooms::find(session, &inbox),
-            OnlineRequest::CreateRoom => rooms::create(session, &inbox),
-            OnlineRequest::JoinRoom(code) => rooms::join(session, &inbox, code),
+            OnlineRequest::CreateRoom => rooms::create(session, transport, &inbox),
+            OnlineRequest::JoinRoom(code) => rooms::join(session, transport, &inbox, code),
             OnlineRequest::Lobby(command) => {
                 talk::submit_lobby_command(session, transport, *command)
             }
@@ -281,18 +337,70 @@ fn connect(
     Ok(())
 }
 
+/// Leaves the room, or the door of one.
 fn disconnect(session: &mut OnlineSession, transport: &mut OnlineTransport) {
+    hang_up(session, transport);
+    session.reset();
+}
+
+/// Ends the connection. The others hear it at once.
+fn hang_up(session: &OnlineSession, transport: &mut OnlineTransport) {
     if let Some(socket) = transport.socket.as_mut() {
+        let goodbye = if session.is_host {
+            Talk::Closed
+        } else {
+            Talk::Goodbye
+        };
+        // Whoever cannot be reached any more finds it out alone.
+        let _ = talk::send_to_all(socket, &goodbye);
         socket.close();
     }
     *transport = OnlineTransport {
         generation: transport.generation + 1,
         ..default()
     };
-    session.reset();
-    session.say(t("已离开房间", "You left the room"));
 }
 
+/// Nobody stays in a room without seeing it.
+fn leave_the_page(mut session: ResMut<OnlineSession>, mut transport: ResMut<OnlineTransport>) {
+    if session.phase != OnlinePhase::InMatch {
+        disconnect(&mut session, &mut transport);
+    }
+}
+
+/// What a player is told about a failure. The log has the details.
 fn error_text(error: ClientError) -> String {
-    error.to_string()
+    warn!("Online play: {error}");
+    let refusal = match &error {
+        ClientError::Api { code, .. } => code.as_str(),
+        _ => "",
+    };
+    let text = match refusal {
+        "room_not_found" => t(
+            "没有这个房间，请核对房间码。",
+            "There is no such room. Check the code.",
+        ),
+        "host_not_connected" => host_has_left(),
+        "build_mismatch" => lobby::Rejection::OtherVersion.text(),
+        "room_full" => lobby::Rejection::Full.text(),
+        _ => no_service(),
+    };
+    text.to_string()
+}
+
+fn no_service() -> &'static str {
+    t(
+        "连不上联机服务，请检查网络。",
+        "The online service can't be reached. Check your connection.",
+    )
+}
+
+fn host_has_left() -> &'static str {
+    t("房主已经离开。", "The host has left.")
+}
+
+/// Seconds since the last frame for somebody who waits. A page that stood still in the background
+/// or draws very slowly has not waited all that time.
+fn waited(time: &Time<Real>) -> f32 {
+    time.delta_secs().min(0.5)
 }

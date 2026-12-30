@@ -25,6 +25,10 @@ pub(super) struct Results {
     /// The mission after the one that is won.
     next_mission: Option<usize>,
     is_online: bool,
+    /// The players of an online match can meet again in their room.
+    has_room: bool,
+    /// What goes on between the players.
+    status: String,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -32,7 +36,7 @@ pub(super) fn show(
     mut commands: Commands,
     screen: Res<Screen>,
     state: Res<MatchState>,
-    memory: Res<MenuMemory>,
+    menu: Res<MatchMenuState>,
     mission: Res<ActiveMission>,
     session: Res<OnlineSession>,
     settings: Res<MatchSetupSettings>,
@@ -55,7 +59,7 @@ pub(super) fn show(
         commands.spawn(root);
         return;
     };
-    let is_over = !state.is_running() && !memory.looks_around;
+    let is_over = !state.is_running() && menu.visible;
     let results = is_over.then(|| {
         let next = mission.0.map(|index| index + 1).filter(|next| {
             state.phase == MatchPhase::HumanVictory && *next < CAMPAIGN_MISSIONS.len()
@@ -65,9 +69,11 @@ pub(super) fn show(
             phase: state.phase,
             reason: state.result_reason,
             clock: state.clock as u32,
-            lines: lines(&state, &settings),
+            lines: lines(&state, &settings, &session),
             next_mission: next,
             is_online: is_online_match(Some(&session)),
+            has_room: session.room_code().is_some(),
+            status: session.status.clone(),
         }
     });
     redraw(&mut commands, root, shown, results, |parent, results| {
@@ -79,7 +85,7 @@ pub(super) fn show(
     });
 }
 
-fn lines(state: &MatchState, settings: &MatchSetupSettings) -> Vec<Line> {
+fn lines(state: &MatchState, settings: &MatchSetupSettings, session: &OnlineSession) -> Vec<Line> {
     let teams = player_teams(settings.active_teams.len()).enumerate();
     teams
         .filter(|(_, team)| settings.team_active(*team))
@@ -87,8 +93,11 @@ fn lines(state: &MatchState, settings: &MatchSetupSettings) -> Vec<Line> {
             let controller = settings.player_controllers.get(index).copied();
             let name = match controller.and_then(|controller| controller.ai_difficulty()) {
                 _ if team == settings.visible_player.team => t("你", "You").to_string(),
-                Some(difficulty) => format!("{} ({})", t("电脑", "Computer"), difficulty.label()),
-                None => format!("{} {}", t("玩家", "Player"), index + 1),
+                Some(difficulty) => with_remark(t("电脑", "Computer"), difficulty.label()),
+                None => match session.leader(team) {
+                    Some(name) => name.to_string(),
+                    None => format!("{} {}", t("玩家", "Player"), index + 1),
+                },
             };
             Line {
                 name,
@@ -227,6 +236,10 @@ impl Results {
             let name = t("下一个任务", "Next mission");
             button(Bar::new(MenuAct::StartMission(next), Glyph::Play, name).call());
         }
+        if self.has_room {
+            let name = t("回到房间", "Back to the room");
+            button(Bar::new(MenuAct::BackToRoom, Glyph::Host, name).call());
+        }
         if !self.is_online {
             let again = Bar::new(
                 MenuAct::Restart,
@@ -240,10 +253,12 @@ impl Results {
             });
         }
         button(Bar::new(
-            MenuAct::LookAround,
+            MenuAct::Resume,
             Glyph::Camera,
             t("查看战场", "View battlefield"),
         ));
         button(Bar::new(MenuAct::Leave, Glyph::Quit, t("离开", "Leave")));
+        let status = Letters::Plain(self.paper.text);
+        line.spawn(words(&self.status, status, ink::GOLD));
     }
 }

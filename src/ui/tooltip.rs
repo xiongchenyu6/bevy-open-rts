@@ -48,7 +48,7 @@ const WIDTH: f32 = 236.0;
 const GAP: f32 = 8.0;
 
 #[derive(Component)]
-struct Tooltip;
+pub(crate) struct Tooltip;
 
 /// A panel whose buttons are explained outside of it, so that a tip never covers their neighbours.
 #[derive(Component)]
@@ -92,14 +92,19 @@ fn explain(
     let asked = hand
         .question(input.is_finger)
         .and_then(|entity| Some((entity, controls.get(entity).ok()?)));
-    let Some((control, hint, body, place)) = asked.and_then(|(entity, (control, body, place))| {
-        Some((entity, control.hint.as_ref()?, body, place))
-    }) else {
+    let Some((control, mut hint, body, place)) =
+        asked.and_then(|(entity, (control, body, place))| {
+            Some((entity, control.hint.clone()?, body, place))
+        })
+    else {
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
-    let is_measured = shown.is_some_and(|shown| shown.0 == *hint) && own.size.y > 0.0;
-    redraw(&mut commands, entity, shown, hint.clone(), write_hint);
+    if !screen.has_keys {
+        hint.key = None;
+    }
+    let is_measured = shown.is_some_and(|shown| shown.0 == hint) && own.size.y > 0.0;
+    redraw(&mut commands, entity, shown, hint, write_hint);
 
     let scale = body.inverse_scale_factor;
     let frame = |body: &ComputedNode, place: &UiGlobalTransform| {

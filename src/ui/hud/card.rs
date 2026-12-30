@@ -95,6 +95,7 @@ pub(super) fn deal(
     economies: Res<Economies>,
     queue: Res<BuildQueue>,
     mode: Res<CommandMode>,
+    screen: Res<Screen>,
     selected: Query<ChosenItem, With<Selected>>,
     structures: Query<StructurePrereqItem>,
 ) {
@@ -168,7 +169,7 @@ pub(super) fn deal(
                 Glyph::AttackMove,
                 t("攻击移动", "Attack-move"),
                 t(
-                    "一起前往目标地点,途中攻击遇到的敌人。",
+                    "一起前往目标地点，途中攻击遇到的敌人。",
                     "March together to a location and attack everything on the way.",
                 ),
                 mode.attack_move,
@@ -199,7 +200,7 @@ pub(super) fn deal(
             Glyph::Hold,
             t("坚守", "Hold position"),
             t(
-                "原地作战,不追击敌人。",
+                "原地作战，不追击敌人。",
                 "Hold this position and don't chase enemies.",
             ),
             hold,
@@ -259,10 +260,17 @@ pub(super) fn deal(
             card.cells[place] = Some(cell);
         }
         if !products.is_empty() {
-            let hint = Hint::new(t("集结点", "Rally point")).text(t(
-                "新单位会前往这里。右键点击地面也可以设置。",
-                "New units gather there. You can also right-click the ground to set it.",
-            ));
+            let hint = Hint::new(t("集结点", "Rally point")).text(if screen.has_keys {
+                t(
+                    "新单位会前往这里。右键点击地面也可以设置。",
+                    "New units gather there. You can also right-click the ground to set it.",
+                )
+            } else {
+                t(
+                    "新单位会前往这里。直接点按地面也可以设置。",
+                    "New units gather there. You can also just tap the ground to set it.",
+                )
+            });
             let mut cell = Cell::new(HudAct::Rally, Face::Sign(Glyph::Rally), hint);
             cell.is_lit = mode.rally_point;
             card.cells[8] = Some(cell);
@@ -419,7 +427,7 @@ pub(super) fn show(
     mut commands: Commands,
     card: Res<Card>,
     screen: Res<Screen>,
-    regions: Query<RegionItem<(Vec<Option<Cell>>, Measures)>>,
+    regions: Query<RegionItem<(Vec<Option<Cell>>, Measures, bool)>>,
 ) {
     let Some((place, _, shown)) = regions.iter().find(|item| *item.1 == Region::Card) else {
         return;
@@ -430,13 +438,13 @@ pub(super) fn show(
     if screen.is_phone {
         cells.retain(Option::is_some);
     }
-    let model = (cells, size);
+    let model = (cells, size, screen.has_keys);
     redraw(
         &mut commands,
         place,
         shown,
         model,
-        |parent, (cells, size)| {
+        |parent, (cells, size, has_keys)| {
             // Only as many rows as are needed.
             let Some(last) = cells.iter().rposition(Option::is_some) else {
                 return;
@@ -459,7 +467,7 @@ pub(super) fn show(
                         };
                         grid.spawn(room).with_children(|room| {
                             if let Some(cell) = cell {
-                                cell.draw(room, size.cell, (size.columns == 4).then_some(key));
+                                cell.draw(room, size.cell, has_keys.then_some(key));
                             }
                         });
                     }
@@ -571,17 +579,17 @@ pub(super) fn show_mode(
     } else if mode.attack_move {
         Some(choose(
             Glyph::AttackMove,
-            t("攻击移动到哪里?", "Choose where to attack-move"),
+            t("攻击移动到哪里？", "Choose where to attack-move"),
         ))
     } else if mode.patrol {
         Some(choose(
             Glyph::Patrol,
-            t("巡逻到哪里?", "Choose where to patrol"),
+            t("巡逻到哪里？", "Choose where to patrol"),
         ))
     } else if mode.rally_point {
         Some(choose(
             Glyph::Rally,
-            t("集结到哪里?", "Choose a rally point"),
+            t("集结到哪里？", "Choose a rally point"),
         ))
     } else {
         None

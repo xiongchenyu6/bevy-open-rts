@@ -31,6 +31,15 @@ impl CampaignProgress {
         index < CAMPAIGN_MISSIONS.len() && (index == 0 || self.completed(index - 1))
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_missions_won(count: usize) -> Self {
+        let won = CAMPAIGN_MISSIONS.iter().take(count);
+        Self {
+            completed: won.map(|mission| mission.id.to_string()).collect(),
+            ..default()
+        }
+    }
+
     pub(crate) fn load_for_player() -> Self {
         let (completed, problem) =
             match storage::read(STORE).map(|text| text.as_deref().map(decode)) {
@@ -41,10 +50,8 @@ impl CampaignProgress {
             };
         let is_kept = problem.is_ok();
         let problem = problem.err().map(|error| {
-            format!(
-                "{}: {error}",
-                t("无法读取战役进度", "Couldn't read your campaign progress")
-            )
+            let what = t("无法读取战役进度", "Couldn't read your campaign progress");
+            about(what, &error)
         });
         Self {
             completed,
@@ -61,10 +68,8 @@ impl CampaignProgress {
             // Another victory in the same mission tries again if it did not work.
             let written = encode(&self.completed).and_then(|text| storage::write(STORE, &text));
             self.problem = written.err().map(|error| {
-                format!(
-                    "{}: {error}",
-                    t("无法保存战役进度", "Couldn't save your progress")
-                )
+                let what = t("无法保存战役进度", "Couldn't save your progress");
+                about(what, &error)
             });
         }
     }

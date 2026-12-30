@@ -125,7 +125,7 @@ impl SupportPowerKind {
                 "Friendly units move faster for a while.",
             ),
             Self::StrategicMissile => t(
-                "一枚巨型火箭,威力惊人。",
+                "一枚巨型火箭，威力惊人。",
                 "A single huge rocket that levels most of a base.",
             ),
             Self::ShieldOverdrive => t(

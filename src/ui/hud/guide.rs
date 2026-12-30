@@ -68,7 +68,7 @@ impl Step {
     }
 
     fn title(self, faction: Option<SkirmishFaction>) -> String {
-        let build = |id| format!("{} {}", t("建造", "Build the"), entity_name(id, faction));
+        let build = |id| format!("{}{}", t("建造", "Build the "), entity_name(id, faction));
         match self {
             Self::Look => t("观察战场", "Look around").into(),
             Self::Worker => t("选择工程车", "Select a worker").into(),
@@ -78,7 +78,7 @@ impl Step {
             Self::Soldiers => t("训练三名士兵", "Train three soldiers").into(),
             Self::March => t("出发", "Send them out").into(),
             Self::Works => build("VehicleFactory"),
-            Self::Company => t("组建十六人的部队", "Raise a force of sixteen").into(),
+            Self::Company => t("组建十六个单位的部队", "Raise a force of sixteen").into(),
             Self::Win => t("摧毁敌人", "Destroy the enemy").into(),
         }
     }
@@ -90,16 +90,16 @@ impl Step {
                 "Move the pointer to the edge of the screen or use the arrow keys. Zoom with the wheel.",
             ),
             (Self::Look, true) => t(
-                "用一根手指拖动战场,两指缩放。",
+                "用一根手指拖动战场，两指缩放。",
                 "Drag the ground with one finger. Pinch to zoom.",
             ),
             (Self::Worker, _) => t(
-                "工程车采矿,也负责建造。点选一辆,或使用上方的按钮。",
-                "Workers gather ore and put up buildings. Click one, or use the button at the top.",
+                "工程车采矿，也负责建造。点选一辆，或使用上方的按钮。",
+                "Workers gather ore and put up buildings. Select one, or use the button at the top.",
             ),
             (Self::Power, _) => t(
-                "在命令面板打开建筑页,选择它,再放在轮廓显示为蓝色的地方。",
-                "Open Buildings on the command card, choose it, and place it where the outline is blue.",
+                "打开右下角的建筑页，选择它，再放在轮廓显示为蓝色的地方。",
+                "Open Buildings at the lower right, choose it, and place it where the outline is blue.",
             ),
             (Self::Refinery, _) => t(
                 "尽量靠近矿脉。它自带一辆工程车。",
@@ -107,35 +107,35 @@ impl Step {
             ),
             (Self::Barracks, _) => t("这里训练步兵。", "This is where infantry is trained."),
             (Self::Soldiers, _) => t(
-                "选择完工的兵营,在命令面板训练士兵。",
-                "Select the finished barracks and train them from the command card.",
+                "选择完工的兵营，用右下角的按钮训练士兵。",
+                "Select the finished barracks, then train them with the buttons at the lower right.",
             ),
             (Self::March, false) => t(
-                "按 F2 选择全部部队,右键点击目的地。",
+                "按 F2 选择全部部队，右键点击目的地。",
                 "Press F2 to select the whole army, then right-click where they should go.",
             ),
             (Self::March, true) => t(
-                "用上方的按钮选择全部部队,再点击目的地。",
+                "用上方的按钮选择全部部队，再点击目的地。",
                 "Select the whole army with the button at the top, then tap where they should go.",
             ),
             (Self::Works, _) => t(
-                "步兵攻不下基地,坦克可以。缺电时再建一座反应堆。",
-                "Infantry alone cannot take a base. Tanks can. If power runs low, add another reactor.",
+                "步兵攻不下基地，坦克可以。缺电时再建一座发电站。",
+                "Infantry alone cannot take a base. Tanks can. If power runs low, add another power plant.",
             ),
             (Self::Company, _) => {
                 let flak = flak_name(faction);
                 let text = t(
-                    "至少四辆坦克,以及两辆对付飞机的{}。兵力太少的进攻会全军覆没。",
-                    "At least four tanks, and two of the {} against aircraft. A smaller force will not survive the enemy base.",
+                    "至少四辆坦克，以及两辆对付飞机的{}。兵力太少的进攻会全军覆没。",
+                    "At least four tanks, plus two {}s against aircraft. A smaller force will not survive the enemy base.",
                 );
                 return text.replace("{}", flak);
             }
             (Self::Win, false) => t(
-                "按 F2 选择全部部队,再按 Q,然后在小地图上点击敌方基地。部队会攻击途中的一切。",
+                "按 F2 选择全部部队，再按 Q，然后在小地图上点击敌方基地。部队会攻击途中的一切。",
                 "Press F2, then Q, and click the far end of the minimap. They fight everything on the way.",
             ),
             (Self::Win, true) => t(
-                "选择全部部队,点击攻击移动,再点击小地图的另一端。部队会攻击途中的一切。",
+                "选择全部部队，点击攻击移动，再点击小地图的另一端。部队会攻击途中的一切。",
                 "Select the army, tap Attack-move, then the far end of the minimap. They fight everything on the way.",
             ),
         };
@@ -368,6 +368,7 @@ fn move_ring(
     time: Res<Time<Real>>,
     guide: Res<Guide>,
     preferences: Res<Preferences>,
+    menu: Res<MatchMenuState>,
     controls: Query<(&Control, &ComputedNode, &UiGlobalTransform)>,
     mut rings: Query<(&mut Node, &mut BorderColor, &mut Visibility), With<Ring>>,
 ) {
@@ -390,7 +391,7 @@ fn move_ring(
     };
     let step = Step::ALL
         .get(guide.step)
-        .filter(|_| preferences.first_steps);
+        .filter(|_| preferences.first_steps && !menu.visible);
     let way = step.map(|step| step.way(guide.lacking));
     let way = way.unwrap_or_default();
     let wanted = way.into_iter().find_map(|act| {

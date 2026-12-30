@@ -270,7 +270,7 @@ impl Told {
 
     /// A line about somebody or something.
     fn about(tone: Tone, text: &str, name: &str) -> Self {
-        Self::read(tone, format!("{text}: {name}"))
+        Self::read(tone, about(text, name))
     }
 
     fn heard(sound: Sound) -> Self {
@@ -350,7 +350,7 @@ fn tell(
             .with(Sound::Crate)
             .said(Line::CrateFound),
         (Promoted { unit, rank }, Own) => {
-            let who = format!("{} ({})", name(unit), veterancy_rank_label(rank));
+            let who = with_remark(name(unit), veterancy_rank_label(rank));
             Told::about(Good, t("晋升", "Promoted"), &who)
                 .with(Sound::Promoted)
                 .said(Line::UnitPromoted)
@@ -417,7 +417,7 @@ fn heavy_losses(
     own: Option<SkirmishFaction>,
 ) -> String {
     let text = t("损失惨重，多数毁于", "Heavy losses, mostly to");
-    let told = format!("{text}: {}", entity_name(killer, theirs));
+    let told = about(text, entity_name(killer, theirs));
     let armour = registry::entity(killer).map(|def| def.armour);
     let answer = own
         .zip(armour)
@@ -426,7 +426,8 @@ fn heavy_losses(
         return told;
     };
     let hint = t("可用来对付", "Counter it with");
-    format!("{told}. {hint}: {}", entity_name(answer, own))
+    let hint = about(hint, entity_name(answer, own));
+    format!("{told}{}{hint}", t("。", ". "))
 }
 
 /// Says who is out of the match, and whose base lies open.

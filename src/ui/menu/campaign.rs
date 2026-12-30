@@ -11,6 +11,14 @@ pub(super) struct Briefing {
     states: Vec<(bool, bool)>,
 }
 
+/// The page opens at the first mission that is not won yet.
+pub(super) fn go_on(progress: Res<CampaignProgress>, mut memory: ResMut<MenuMemory>) {
+    let mut missions = 0..CAMPAIGN_MISSIONS.len();
+    memory.mission = missions
+        .find(|index| !progress.completed(*index))
+        .unwrap_or(0);
+}
+
 pub(super) fn show(
     mut commands: Commands,
     screen: Res<Screen>,
@@ -35,6 +43,10 @@ pub(super) fn show(
         let paper = &briefing.paper;
         let (is_open, _) = briefing.states[briefing.mission];
         let start = |bar: &mut ChildSpawnerCommands| {
+            if !is_open {
+                let text = t("先完成前一个任务。", "Win the mission before it first.");
+                bar.spawn(words(text, Letters::Plain(paper.text), ink::GOLD));
+            }
             Bar::new(
                 MenuAct::StartMission(briefing.mission),
                 Glyph::Play,
@@ -172,12 +184,12 @@ impl Briefing {
                     line.spawn(row(6.0)).with_children(|pair| {
                         let colour = accent(Some(faction));
                         pair.spawn(glyph_of(setup::emblem(faction), paper.text * 1.3, colour));
-                        let text = format!("{whom}: {}", faction.label());
+                        let text = about(whom, faction.label());
                         pair.spawn(words(text, Letters::Plain(paper.text), ink::TEXT));
                     });
                 }
                 let place = skirmish_map(mission.map_id).map_or("", localized_map_name);
-                let place = format!("{}: {place}", t("地点", "Map"));
+                let place = about(t("地点", "Map"), place);
                 line.spawn(words(place, Letters::Plain(paper.text), ink::MUTED));
             });
         });

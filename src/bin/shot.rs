@@ -15,7 +15,7 @@
 //!       after the step `end`, if there is one) built=<name> (the same, until an own building with
 //!       this name stands)
 //!       snap=<name> film=<name>,<seconds> press=<name of a control> try=<name> (press it if it
-//!       is there) touch=<name> (with a finger) rest=<name> (keep the pointer there)
+//!       is there) touch=<name> (with a finger) rest=<name> (keep the pointer there) type=<text>
 //!       until=<name> (waits for a control that comes from the net) pace=<frames> (measures how
 //!       long a frame takes, with and without the picture, and each pass on the graphics card)
 //!       point=x,y click=x,y order=x,y (right button) frame=x,y,x,y tap=x,y swipe=x,y,x,y
@@ -304,6 +304,14 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
                 run(&mut app, 2);
                 shot_press_key(&mut app, key, false);
                 run(&mut app, 2);
+            }
+            "type" => {
+                for letter in how.chars() {
+                    for is_down in [true, false] {
+                        shot_press_letter(&mut app, letter, is_down);
+                        run(&mut app, 1);
+                    }
+                }
             }
             "wheel" => {
                 let [lines] = numbers(how)?;

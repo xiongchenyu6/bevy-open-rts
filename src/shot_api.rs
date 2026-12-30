@@ -7,13 +7,13 @@ use bevy::{
     ecs::system::RunSystemOnce,
     input::{
         ButtonState,
-        keyboard::KeyboardInput,
+        keyboard::{Key, KeyboardInput, NativeKey, NativeKeyCode},
         mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel},
         touch::{TouchInput, TouchPhase},
     },
     render::{diagnostic::RenderDiagnosticsPlugin, render_resource::TextureFormat},
     ui::UiSystems,
-    window::{WindowRef, WindowResolution},
+    window::{WindowEvent, WindowRef, WindowResolution},
 };
 
 use crate::*;
@@ -250,53 +250,103 @@ pub fn shot_move_pointer(app: &mut App, at: Vec2) {
     if let Ok(mut window) = windows.single_mut(world) {
         window.set_cursor_position(Some(at));
     }
+    let window = window_of(app);
+    put_in(
+        app,
+        CursorMoved {
+            window,
+            position: at,
+            delta: None,
+        },
+    );
+}
+
+/// The engine passes all input on in two ways, and its parts listen to one or the other.
+fn put_in<T: Message + Clone + Into<WindowEvent>>(app: &mut App, input: T) {
+    let world = app.world_mut();
+    world.write_message::<WindowEvent>(input.clone().into());
+    world.write_message(input);
 }
 
 pub fn shot_press_button(app: &mut App, button: MouseButton, is_down: bool) {
     let window = window_of(app);
-    app.world_mut().write_message(MouseButtonInput {
-        button,
-        state: state(is_down),
-        window,
-    });
+    put_in(
+        app,
+        MouseButtonInput {
+            button,
+            state: state(is_down),
+            window,
+        },
+    );
 }
 
 pub fn shot_press_key(app: &mut App, key_code: KeyCode, is_down: bool) {
-    let window = window_of(app);
-    app.world_mut().write_message(KeyboardInput {
+    press_key(
+        app,
         key_code,
-        logical_key: bevy::input::keyboard::Key::Unidentified(
-            bevy::input::keyboard::NativeKey::Unidentified,
-        ),
-        state: state(is_down),
-        text: None,
-        repeat: false,
-        window,
-    });
+        Key::Unidentified(NativeKey::Unidentified),
+        is_down,
+    );
+}
+
+/// A key that writes this letter.
+pub fn shot_press_letter(app: &mut App, letter: char, is_down: bool) {
+    let nameless = KeyCode::Unidentified(NativeKeyCode::Unidentified);
+    press_key(
+        app,
+        nameless,
+        Key::Character(letter.to_string().into()),
+        is_down,
+    );
+}
+
+fn press_key(app: &mut App, key_code: KeyCode, logical_key: Key, is_down: bool) {
+    let window = window_of(app);
+    let text = match &logical_key {
+        Key::Character(text) if is_down => Some(text.clone()),
+        _ => None,
+    };
+    put_in(
+        app,
+        KeyboardInput {
+            key_code,
+            logical_key,
+            state: state(is_down),
+            text,
+            repeat: false,
+            window,
+        },
+    );
 }
 
 /// Turns the wheel, up is positive.
 pub fn shot_turn_wheel(app: &mut App, lines: f32) {
     let window = window_of(app);
-    app.world_mut().write_message(MouseWheel {
-        unit: MouseScrollUnit::Line,
-        x: 0.0,
-        y: lines,
-        window,
-        phase: TouchPhase::Moved,
-    });
+    put_in(
+        app,
+        MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: lines,
+            window,
+            phase: TouchPhase::Moved,
+        },
+    );
 }
 
 /// A finger touches the screen, moves on it or leaves it.
 pub fn shot_touch(app: &mut App, finger: u64, position: Vec2, phase: TouchPhase) {
     let window = window_of(app);
-    app.world_mut().write_message(TouchInput {
-        phase,
-        position,
-        window,
-        force: None,
-        id: finger,
-    });
+    put_in(
+        app,
+        TouchInput {
+            phase,
+            position,
+            window,
+            force: None,
+            id: finger,
+        },
+    );
 }
 
 /// The middle of a piece of the interface that can be pressed, by its name or by the text on it.

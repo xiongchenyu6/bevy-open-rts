@@ -16,6 +16,9 @@ html, body {
   inset: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
 }
 #bevy-canvas { display: block; width: 100% !important; height: 100% !important; outline: none; touch-action: none; user-select: none; }
+#player-name { position: absolute; margin: 0; padding: 0 .6em; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--text); font: 600 1em Barlow, system-ui, sans-serif; outline: none; }
+#player-name:focus { border-color: var(--gold); }
+#player-name::placeholder { color: #7d8a93; }
 
 button {
   min-height: 44px; padding: 6px 20px; border: 1px solid var(--edge); border-radius: 3px;

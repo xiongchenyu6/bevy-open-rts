@@ -163,7 +163,6 @@ pub(crate) fn steer_camera(
     mut wheel: MessageReader<MouseWheel>,
     windows: Query<&Window, With<PrimaryWindow>>,
     preferences: Res<Preferences>,
-    menu: Res<MatchMenuState>,
     pointer: BattlePointer,
     bounds: Res<MapBounds>,
     field: Res<TerrainField>,
@@ -185,7 +184,6 @@ pub(crate) fn steer_camera(
     let input = &pointer.input;
     if preferences.camera_edge_pan
         && window.focused
-        && !menu.visible
         && !input.is_finger
         && let Some(at) = input.at
     {
@@ -211,7 +209,7 @@ pub(crate) fn steer_camera(
             MouseScrollUnit::Pixel => event.y / 60.0,
         })
         .sum();
-    if lines != 0.0 && !menu.visible && !input.covered {
+    if lines != 0.0 && !input.covered {
         let before = goal.distance;
         goal.distance = safe_camera_distance(before * (-lines * ZOOM_PER_LINE).exp());
         // Zooming in moves towards what is under the pointer.

@@ -13,6 +13,7 @@ pub(super) struct Table {
     pub(super) is_host: bool,
     /// The code of the room, for an online match.
     pub(super) room: Option<String>,
+    /// What is wrong with the connection.
     pub(super) status: String,
 }
 
@@ -247,7 +248,8 @@ impl Table {
                     seat: self.own_seat,
                     faction,
                 });
-                let is_chosen = self.lobby.seats[self.own_seat].faction == faction;
+                let own_seat = self.lobby.seats.get(self.own_seat);
+                let is_chosen = own_seat.is_some_and(|seat| seat.faction == faction);
                 let node = Node {
                     flex_grow: 1.0,
                     flex_basis: px(0),
@@ -330,7 +332,7 @@ impl Table {
                 } else {
                     Color::srgba(1.0, 1.0, 1.0, 0.06)
                 };
-                let hint = Hint::new(t("颜色", "Color")).text(t("点击更换。", "Click to change."));
+                let hint = Hint::new(t("颜色", "Color")).text(t("点按更换。", "Press to change."));
                 let control = Control::new(act).on(may_change && plays).hint(hint);
                 line.spawn((node, BackgroundColor(shown), control))
                     .with_children(|badge| {
@@ -359,7 +361,8 @@ impl Table {
                 }
                 let offered = SkirmishFaction::ALL
                     .into_iter()
-                    .filter(|_| !(is_own && self.has_cards()));
+                    .filter(|_| !(is_own && self.has_cards()))
+                    .filter(|faction| may_change || *faction == seat.faction);
                 for faction in offered {
                     let act = MenuAct::Setup(LobbyCommand::Faction {
                         seat: index,
@@ -369,7 +372,6 @@ impl Table {
                     let mut cell = Cell::new(act, Face::Sign(emblem(faction)), hint);
                     cell.is_on = may_change;
                     cell.is_lit = seat.faction == faction;
-                    cell.is_faded = seat.faction != faction && !may_change;
                     cell.light = accent(Some(faction));
                     cell.draw(line, small, None);
                 }
@@ -407,16 +409,11 @@ impl Table {
         may_change: bool,
     ) {
         let (glyph, name, colour) = match &self.lobby.seats[index].occupant {
-            Occupant::Human {
-                name,
-                ready,
-                connected,
-                ..
-            } => {
-                let glyph = match (*connected, self.room.is_some(), *ready) {
-                    (false, ..) => Glyph::Refresh,
-                    (true, true, true) => Glyph::Good,
-                    _ => Glyph::Person,
+            Occupant::Human { name, ready, .. } => {
+                let glyph = if self.room.is_some() && *ready {
+                    Glyph::Good
+                } else {
+                    Glyph::Person
                 };
                 let name = if self.room.is_some() {
                     name.clone()
@@ -431,10 +428,13 @@ impl Table {
             Occupant::Open => (Glyph::Plus, t("等待玩家", "Open").to_string(), ink::GOLD),
             Occupant::Closed => (Glyph::Minus, t("关闭", "Closed").to_string(), ink::FAINT),
         };
+        // A long name takes what is free, and is cut off where that ends.
         let node = Node {
-            width: px(height * if self.is_narrow() { 3.2 } else { 4.6 }),
+            min_width: px(height * if self.is_narrow() { 3.2 } else { 4.6 }),
+            flex_shrink: 1.0,
             height: px(height),
             padding: UiRect::axes(px(height * 0.24), px(0)),
+            overflow: Overflow::clip_x(),
             ..row(height * 0.22)
         };
         let content = |cell: &mut ChildSpawnerCommands| {
@@ -455,8 +455,8 @@ impl Table {
         }
         let act = MenuAct::Setup(self.lobby.next_occupant(index, self.room.is_some()));
         let hint = Hint::new(t("对手", "Opponent")).text(t(
-            "点击切换电脑难度或关闭此位置。",
-            "Click for a stronger computer, or to close the seat.",
+            "点按切换电脑难度或关闭此位置。",
+            "Press for a stronger computer, or to close the seat.",
         ));
         line.spawn((
             node,
@@ -538,9 +538,6 @@ impl Table {
                 });
                 choice(line, height, values, self.is_host);
             });
-            if !self.status.is_empty() {
-                rules.spawn(words(&self.status, Letters::Plain(paper.text), ink::MUTED));
-            }
         });
     }
 }

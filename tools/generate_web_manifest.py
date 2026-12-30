@@ -8,11 +8,13 @@ from pathlib import Path
 TOKEN = '/* BUILD_MANIFEST */ null'
 # What the menus need; `src/web_delivery.rs` and `web/sw.js` have the same list.
 MENU_FILES = tuple('assets/' + start for start in ('fonts/', 'ui/', 'shaders/', 'campaign/', 'sfx/ui_', 'music/menu.'))
+# What nobody has to wait for. The font for rare names comes when a player has one.
+OPTIONAL_FILES = ('THIRD_PARTY_NOTICES/', 'assets/licenses/', 'assets/names/')
 EXCLUDED = {'sw.js', 'asset-manifest.json', 'build.json', 'release-index.json', 'share.jpg', '.nojekyll'}
 
 
 def resource_group(path: str):
-    if path.startswith(('THIRD_PARTY_NOTICES/', 'assets/licenses/')) or path.endswith(('.md', '.txt', '.d.ts', '.br')):
+    if path.startswith(OPTIONAL_FILES) or path.endswith(('.md', '.txt', '.d.ts', '.br')):
         return 'optional'
     if not path.startswith('assets/') or path.startswith(MENU_FILES):
         return 'core'

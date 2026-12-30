@@ -93,7 +93,7 @@ impl Desk<'_, '_> {
                     on_screen: is_other || many,
                 });
             }
-            HudAct::Menu => self.menu.visible = !self.menu.visible,
+            HudAct::Menu => self.menu.visible = true,
             HudAct::Pause => self.pause.0 = !self.pause.0,
             HudAct::Speed => {
                 self.speed.preset = if is_other {

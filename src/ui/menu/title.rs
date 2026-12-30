@@ -154,14 +154,14 @@ fn credits() -> [(&'static str, &'static str); 9] {
         (
             t("音效", "Sounds"),
             t(
-                "Freesound 与 OpenGameArt 上的录音 (CC0)",
+                "Freesound 与 OpenGameArt 上的录音（CC0）",
                 "Recordings from Freesound and OpenGameArt (CC0)",
             ),
         ),
         (
             t("语音", "Voices"),
             t(
-                "由语音模型 Kokoro-82M 朗读 (Apache 2.0)",
+                "由语音模型 Kokoro-82M 朗读（Apache 2.0）",
                 "Synthesized with Kokoro-82M (Apache 2.0)",
             ),
         ),
@@ -174,7 +174,7 @@ fn credits() -> [(&'static str, &'static str); 9] {
         (
             t("其余一切", "Everything else"),
             t(
-                "专为本游戏制作:规则、地图、模型、特效与界面",
+                "专为本游戏制作：规则、地图、模型、特效与界面",
                 "Made for this game: rules, maps, models, effects and interface",
             ),
         ),

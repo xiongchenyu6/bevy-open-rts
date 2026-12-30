@@ -1,7 +1,11 @@
 //! Everything that can be pressed. A control is known by what it does, not by the entity that
 //! draws it, so a part of the interface may be built anew while a finger rests on it.
 
-use bevy::ui::{CalculatedClip, ComputedStackIndex};
+use bevy::{
+    input_focus::InputFocus,
+    text::EditableText,
+    ui::{CalculatedClip, ComputedStackIndex},
+};
 
 use super::*;
 
@@ -83,6 +87,11 @@ impl Hand {
             .is_some_and(|(_, act)| *act != Act::Nothing)
     }
 
+    /// The control under the pointer, if nothing lies over it.
+    pub(crate) fn over(&self) -> Option<Entity> {
+        self.over.as_ref().map(|(entity, _)| *entity)
+    }
+
     /// The control that has to be explained now.
     pub(crate) fn question(&self, is_finger: bool) -> Option<Entity> {
         let asks = if is_finger {
@@ -94,6 +103,21 @@ impl Hand {
             .as_ref()
             .filter(|_| asks)
             .map(|(entity, _)| *entity)
+    }
+}
+
+/// Whether the keyboard writes a text at the moment.
+#[derive(SystemParam)]
+pub(crate) struct Typing<'w, 's> {
+    focus: Res<'w, InputFocus>,
+    lines: Query<'w, 's, (), With<EditableText>>,
+}
+
+impl Typing<'_, '_> {
+    pub(crate) fn is_on(&self) -> bool {
+        self.focus
+            .get()
+            .is_some_and(|entity| self.lines.contains(entity))
     }
 }
 
@@ -231,7 +255,7 @@ fn light_controls(
         let is_over = hand
             .over
             .as_ref()
-            .is_some_and(|(_, act)| *act == control.act);
+            .is_some_and(|(_, act)| *act == control.act && *act != Act::Nothing);
         let is_held = hand.held.as_ref() == Some(&control.act);
         let touch = match (is_over && control.is_on, is_held) {
             (true, true) => Touch::Pressed,

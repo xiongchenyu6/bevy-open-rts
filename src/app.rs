@@ -96,9 +96,9 @@ pub fn build_game_app(mode: GameAppMode) -> App {
     if mode == GameAppMode::Interactive {
         add_presentation(&mut app);
         app.insert_resource(CampaignProgress::load_for_player())
-            .add_systems(Startup, restore_preferences)
+            .add_systems(Startup, (restore_preferences, restore_name))
             .add_systems(PreUpdate, apply_preferences)
-            .add_systems(Update, keep_preferences);
+            .add_systems(Update, (keep_preferences, keep_name));
     }
     app
 }
@@ -283,9 +283,6 @@ fn add_phases(app: &mut App) {
                 serve_selection_requests,
                 cycle_selection_subgroup,
                 issue_orders,
-                focus_latest_news,
-                use_camera_bookmarks,
-                steer_camera,
             )
                 .chain(),
             ai_director.run_if(online_match_is_authoritative),
@@ -303,6 +300,15 @@ fn add_phases(app: &mut App) {
         )
             .chain()
             .in_set(SimulationPhase::UiAndManagement),
+    )
+    // One can look around in a battle that is over as well.
+    .add_systems(
+        Update,
+        (focus_latest_news, use_camera_bookmarks, steer_camera)
+            .chain()
+            .run_if(battlefield_is_open)
+            .after(SimulationPhase::UiAndManagement)
+            .before(SimulationPhase::BuildProcessing),
     )
     .add_systems(
         Update,

@@ -12,18 +12,11 @@ const CODE_SIGNS: &str = "0123456789ABCDEF";
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Search {
     paper: Paper,
-    name: String,
     code: String,
     status: String,
+    /// The player is at the door of a room.
     is_busy: bool,
-    rooms: Vec<Room>,
-}
-
-/// An open room as it is listed.
-#[derive(Clone, Debug, PartialEq)]
-struct Room {
-    code: String,
-    host: String,
+    rooms: Rooms,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -55,18 +48,10 @@ pub(super) fn show(
     }
     let model = Search {
         paper,
-        name: session.player_name.clone(),
         code: memory.code.clone(),
         status: session.status.clone(),
         is_busy: session.phase == OnlinePhase::Connecting,
-        rooms: session
-            .rooms
-            .iter()
-            .map(|room| Room {
-                code: room.room_code.as_str().to_string(),
-                host: room.metadata.get("host").cloned().unwrap_or_default(),
-            })
-            .collect(),
+        rooms: session.rooms.clone(),
     };
     commands.entity(body).remove::<Shown<setup::Table>>();
     redraw(&mut commands, body, search, model, |parent, search| {
@@ -77,63 +62,67 @@ pub(super) fn show(
 fn draw_room(parent: &mut ChildSpawnerCommands, table: &setup::Table) {
     let paper = &table.paper;
     let back = Some(MenuAct::Online(OnlineRequest::LeaveRoom).into());
-    let room = table.room.clone().unwrap_or_default();
-    let title = format!("{} {room}", t("房间", "Room"));
-    let start =
-        |bar: &mut ChildSpawnerCommands| {
-            if table.is_host {
-                let can_start = table.lobby.can_start();
-                let hint = Hint::new(t("开战", "Start")).problem((!can_start).then(|| {
-                    t("等待所有玩家准备", "Waiting for everyone to get ready").to_string()
-                }));
-                Bar::new(
-                    MenuAct::Online(OnlineRequest::StartMatch),
-                    Glyph::Skirmish,
-                    t("开战", "Start"),
-                )
-                .call()
-                .on(can_start)
-                .hint(hint)
-                .draw(bar, auto(), paper.button);
-                return;
-            }
-            let is_ready =
-                table.lobby.seats.get(table.own_seat).is_some_and(|seat| {
-                    matches!(seat.occupant, Occupant::Human { ready: true, .. })
-                });
-            let text = if is_ready {
-                t("取消准备", "Not ready")
-            } else {
-                t("准备", "Ready")
-            };
-            let act = MenuAct::Setup(LobbyCommand::Ready(!is_ready));
-            let bar_ready = Bar::new(act, Glyph::Check, text).lit(is_ready);
-            let bar_ready = if is_ready {
-                bar_ready
-            } else {
-                bar_ready.call()
-            };
-            bar_ready.draw(bar, auto(), paper.button);
+    let title = format!(
+        "{} {}",
+        t("房间", "Room"),
+        table.room.as_deref().unwrap_or_default()
+    );
+    let seat = table.lobby.seats.get(table.own_seat);
+    let is_ready =
+        seat.is_some_and(|seat| matches!(seat.occupant, Occupant::Human { ready: true, .. }));
+    let start = |bar: &mut ChildSpawnerCommands| {
+        let obstacle = table.lobby.obstacle().map(|obstacle| obstacle.text());
+        // What is wrong with the connection matters most.
+        let (text, colour) = if !table.status.is_empty() {
+            (table.status.clone(), ink::BAD)
+        } else if table.is_host {
+            (obstacle.clone().unwrap_or_default(), ink::GOLD)
+        } else if is_ready {
+            let text = t("等房主开战。", "The host starts the match.");
+            (text.into(), ink::TEXT)
+        } else {
+            (String::new(), ink::TEXT)
         };
+        bar.spawn(words(text, Letters::Plain(paper.text), colour));
+        if table.is_host {
+            Bar::new(
+                MenuAct::Online(OnlineRequest::StartMatch),
+                Glyph::Skirmish,
+                t("开战", "Start"),
+            )
+            .call()
+            .on(obstacle.is_none())
+            .draw(bar, auto(), paper.button);
+            return;
+        }
+        let text = if is_ready {
+            t("取消准备", "Not ready")
+        } else {
+            t("准备", "Ready")
+        };
+        let act = MenuAct::Setup(LobbyCommand::Ready(!is_ready));
+        let ready = Bar::new(act, Glyph::Check, text).lit(is_ready);
+        let ready = if is_ready { ready } else { ready.call() };
+        ready.draw(bar, auto(), paper.button);
+    };
     frame(parent, paper, &title, back, start, |page| table.draw(page));
 }
 
 impl Search {
     fn draw(&self, parent: &mut ChildSpawnerCommands) {
         let paper = &self.paper;
-        let back = Some(MenuAct::Go(AppScreen::MainMenu).into());
-        let name = |bar: &mut ChildSpawnerCommands| {
-            let hint = Hint::new(t("换一个名字", "Change name"));
-            Bar::new(MenuAct::Rename, Glyph::Person, &self.name)
-                .hint(hint)
-                .draw(bar, auto(), paper.button);
+        let back = if self.is_busy {
+            MenuAct::Online(OnlineRequest::LeaveRoom)
+        } else {
+            MenuAct::Go(AppScreen::MainMenu)
         };
         frame(
             parent,
             paper,
             t("联机对战", "Online"),
-            back,
-            name,
+            Some(back.into()),
+            // The box for the name lies there.
+            |_| {},
             |page| {
                 let sides = Node {
                     flex_grow: 1.0,
@@ -172,50 +161,105 @@ impl Search {
 
     fn draw_rooms(&self, side: &mut ChildSpawnerCommands) {
         let paper = &self.paper;
-        let most = if paper.is_phone { 4 } else { 8 };
-        for room in self.rooms.iter().take(most) {
-            let act = MenuAct::Online(OnlineRequest::JoinRoom(room.code.clone()));
-            let host = if room.host.is_empty() {
-                t("房主", "Host")
-            } else {
-                &room.host
-            };
-            Bar::new(act, Glyph::Host, host)
-                .note(room.code.clone(), ink::MUTED)
-                .on(!self.is_busy)
-                .draw(side, percent(100), paper.button);
-        }
-        if self.rooms.is_empty() {
-            let text = t(
-                "目前没有开放的房间。",
-                "There are no open rooms at the moment.",
-            );
-            side.spawn(words(text, Letters::Plain(paper.text), ink::MUTED));
-        }
-        side.spawn(Node {
+        let space = Node {
             flex_grow: 1.0,
-            ..default()
+            min_height: px(0),
+            ..column(paper.gap * 0.6)
+        };
+        side.spawn(space).with_children(|space| match &self.rooms {
+            _ if self.is_busy => {
+                self.draw_state(space, Glyph::Online, &self.status, "");
+            }
+            Rooms::Unknown => {
+                let text = t("正在查找房间…", "Looking for open rooms…");
+                self.draw_state(space, Glyph::Refresh, text, "");
+            }
+            Rooms::Unreachable => {
+                let head = t("连不上联机服务", "The online service can't be reached");
+                let text = t(
+                    "请检查网络。游戏每隔几秒会再试一次。",
+                    "Check your connection. The game tries again every few seconds.",
+                );
+                self.draw_state(space, Glyph::RadarOff, head, text);
+            }
+            Rooms::Listed(rooms) if rooms.is_empty() => {
+                let head = t(
+                    "现在没有开放的房间",
+                    "Nobody is waiting for a match right now",
+                );
+                let text = t(
+                    "创建一个房间等人加入，或者把房间码发给朋友。新房间会自动出现在这里。",
+                    "Create a room and wait for somebody, or send its code to a friend. New rooms \
+                     appear here by themselves.",
+                );
+                self.draw_state(space, Glyph::Host, head, text);
+            }
+            Rooms::Listed(rooms) => self.draw_list(space, rooms),
         });
-        if !self.status.is_empty() {
-            side.spawn(words(&self.status, Letters::Plain(paper.text), ink::GOLD));
-        }
         side.spawn(row(paper.gap)).with_children(|line| {
+            if self.is_busy {
+                let cancel = MenuAct::Online(OnlineRequest::LeaveRoom);
+                Bar::new(cancel, Glyph::Cancel, t("取消", "Cancel")).draw(
+                    line,
+                    auto(),
+                    paper.button,
+                );
+                return;
+            }
             Bar::new(
                 MenuAct::Online(OnlineRequest::CreateRoom),
                 Glyph::Plus,
                 t("创建房间", "Create room"),
             )
             .call()
-            .on(!self.is_busy)
             .draw(line, auto(), paper.button);
-            Bar::new(
-                MenuAct::Online(OnlineRequest::FindRooms),
-                Glyph::Refresh,
-                t("刷新", "Refresh"),
-            )
-            .on(!self.is_busy)
-            .draw(line, auto(), paper.button);
+            line.spawn(words(&self.status, Letters::Plain(paper.text), ink::GOLD));
         });
+    }
+
+    /// Why there is no list.
+    fn draw_state(&self, space: &mut ChildSpawnerCommands, glyph: Glyph, head: &str, text: &str) {
+        let size = self.paper.text;
+        let middle = Node {
+            flex_grow: 1.0,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..column(size * 0.5)
+        };
+        space.spawn(middle).with_children(|middle| {
+            middle.spawn(glyph_of(glyph, (size * 2.6).round(), ink::MUTED));
+            middle.spawn(words(head, Letters::Strong(size * 1.25), ink::TEXT));
+            if !text.is_empty() {
+                let words = words(text, Letters::Plain(size), ink::MUTED);
+                let width = Node {
+                    max_width: px(size * 26.0),
+                    ..default()
+                };
+                middle.spawn((width, TextLayout::justify(Justify::Center), words));
+            }
+        });
+    }
+
+    fn draw_list(&self, space: &mut ChildSpawnerCommands, rooms: &[OpenRoom]) {
+        let paper = &self.paper;
+        let most = if paper.is_phone { 4 } else { 8 };
+        for room in rooms.iter().take(most) {
+            let act = MenuAct::Online(OnlineRequest::JoinRoom(room.code.clone()));
+            let note = if room.is_other_version {
+                t("其他版本", "other version").to_string()
+            } else {
+                let people = if room.people == 1 {
+                    t("人", "player")
+                } else {
+                    t("人", "players")
+                };
+                format!("{} {people} · {}", room.people, room.code)
+            };
+            Bar::new(act, Glyph::Host, &room.host)
+                .note(note, ink::MUTED)
+                .on(!room.is_other_version)
+                .draw(space, percent(100), paper.button);
+        }
     }
 
     /// The code, and keys for it: on a phone there is no keyboard.
@@ -293,10 +337,11 @@ impl Search {
 pub(super) fn type_code(
     mut typed: MessageReader<KeyboardInput>,
     session: Res<OnlineSession>,
+    typing: Typing,
     mut chosen: MessageWriter<Chosen>,
 ) {
     for input in typed.read().filter(|input| input.state.is_pressed()) {
-        if session.phase != OnlinePhase::Home {
+        if session.phase != OnlinePhase::Home || typing.is_on() {
             continue;
         }
         let act = match &input.logical_key {
@@ -320,21 +365,4 @@ pub(super) fn type_code(
             many: false,
         });
     }
-}
-
-/// A name for a player who has not chosen one, another one than `before`.
-pub(super) fn another_name(before: &str) -> String {
-    const NAMES: [&str; 12] = [
-        "Falcon", "Anvil", "Comet", "Badger", "Harrier", "Granite", "Lynx", "Mirage", "Nomad",
-        "Raven", "Sabre", "Tundra",
-    ];
-    let index = NAMES
-        .iter()
-        .position(|name| before.starts_with(name))
-        .map_or(0, |i| i + 1);
-    let number = before
-        .bytes()
-        .fold(17u32, |sum, byte| sum.wrapping_mul(31) + byte as u32)
-        % 90;
-    format!("{} {}", NAMES[index % NAMES.len()], number + 10)
 }

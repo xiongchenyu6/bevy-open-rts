@@ -1,4 +1,5 @@
-// Two browsers in one match: one opens a room, the other types its code, and then goes away.
+// Two browsers in one match: one opens a room, the other finds it in the list, turns round, comes
+// back with its code, and goes away in the middle of the match.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { Game, launchOptions, optionsOf, report } from "./game.mjs";
@@ -46,7 +47,16 @@ try {
     return game;
   })));
   const [host, guest] = games;
+  await host.page.locator("#player-name").fill("Commander Keen");
+  await guest.page.locator("#player-name").fill("欧阳昊");
+  result.guestLooks = await guest.frame("no-rooms");
   result.room = (await host.goes("Create room", (marks) => marks.room)).room;
+  // The room is in the list without anybody asking for it, and nowhere else has the guest its code.
+  await guest.goes("First room", (marks) => marks.room === result.room);
+  await host.until((marks) => marks.ready === "1/2");
+  result.hostRoom = await host.frame("room");
+  await guest.goes("Leave", (marks) => !marks.room);
+  await host.until((marks) => marks.ready === "1/1");
   await guest.page.keyboard.type(result.room, { delay: 200 });
   await guest.goes("Join", (marks) => marks.room === result.room);
   await guest.goes("Ready", (marks) => marks.ready === "2/2");
@@ -71,6 +81,9 @@ try {
   await browsers[1].close();
   result.end = (await host.until((marks) => marks.match?.startsWith("HumanVictory"))).match;
   await host.frame("victory");
+  // The room is still there for the next one.
+  await host.goes("Back to the room", (marks) => marks.appScreen === "OnlineLobby");
+  await host.until((marks) => marks.room === result.room && marks.ready === "1/1");
   result.passed = true;
 } finally {
   await Promise.allSettled(browsers.map((browser) => browser.close()));

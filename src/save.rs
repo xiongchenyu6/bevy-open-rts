@@ -261,8 +261,8 @@ fn quicksave(world: &mut World) -> Result<String, String> {
         .ok_or_else(|| t("当前无法存档", "Can't save right now").to_string())?;
     quicksave_text(&save)
         .and_then(|text| storage::write(STORE, &text))
-        .map(|()| t("已存档 (Ctrl+L 读档)", "Game saved (Ctrl+L to load)").to_string())
-        .map_err(|problem| format!("{}: {problem}", t("存档失败", "Save failed")))
+        .map(|()| t("已存档", "Game saved").to_string())
+        .map_err(|problem| about(t("存档失败", "Save failed"), &problem))
 }
 
 /// Whether there is a saved game that can be continued.

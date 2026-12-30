@@ -46,6 +46,18 @@ map, the players and their armies and teams, how good the computer players are, 
   nothing left to hope for, and in an online match you can do the same. What a mission asks for is written at the top
   left.
 
+- **Afterwards** a table compares the sides. **View battlefield** shows everything on it, nothing hidden; `Esc` or the
+  button at the top right brings the table back.
+
+## Against other people
+
+Choose **Online**. The rooms where somebody waits appear by themselves. Press one to go in, or type the code that a
+friend has sent you. If nobody waits, create a room: others see it within a few seconds. At the top right you can type
+the name that they see.
+
+When everybody is ready the host starts. Whoever loses the connection has half a minute to come back. After the match
+**Back to the room** takes all of you to the next one.
+
 ## With mouse and keyboard
 
 The options list all of this under **Controls**.

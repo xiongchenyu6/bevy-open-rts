@@ -171,6 +171,17 @@ impl MatchState {
     }
 }
 
+/// The player looks at the battlefield and no page lies over it.
+pub(crate) fn battlefield_is_open(
+    app_screen: Res<State<AppScreen>>,
+    match_menu: Res<MatchMenuState>,
+    match_flow: Res<MatchFlow>,
+) -> bool {
+    *app_screen.get() == AppScreen::InMatch
+        && !match_menu.visible
+        && !match_flow.is_behind_curtain()
+}
+
 pub(crate) fn match_in_progress(
     app_screen: Res<State<AppScreen>>,
     match_menu: Res<MatchMenuState>,
@@ -469,7 +480,8 @@ pub(crate) fn radar_state(
     }
 }
 
-/// The menu over a match. The battle stands still while it is open.
+/// A page lies over the battle: its menu, or the table once the battle is over. The battle stands
+/// still meanwhile.
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MatchMenuState {
     pub(crate) visible: bool,

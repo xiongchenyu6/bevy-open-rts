@@ -25,6 +25,7 @@ Both license alternatives are retained; this document does not change their term
 
 ## What the game ships
 
-`wqy-microhei-ui.ttf` holds the signs that the game uses, taken from the first face of the collection in that archive
-by `scripts/subset_font.sh` with fontTools 4.61.1. This is a documented modification of the font and changes nothing
-about its licences: keep these notices and both licence texts with every copy.
+`wqy-microhei-ui.ttf` holds the signs that the game uses, and `../names/wqy-microhei-names.ttf` the common ones for the
+names of players. Both are taken from the first face of the collection in that archive by `scripts/subset_font.sh` with
+fontTools 4.61.1. This is a documented modification of the font and changes nothing about its licences: keep these
+notices and both licence texts with every copy.

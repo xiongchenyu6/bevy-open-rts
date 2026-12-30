@@ -22,7 +22,7 @@ export function createDownloadUI({worker, request, language}) {
       close: 'Back', cancel: 'Stop', clear: 'Free the space',
       protected: 'A battle is still open. Close other windows of the game and return to the main menu first.',
       removed: 'The battlefields are removed. Your progress is kept.',
-      core: 'Game and menus', combat: 'Battlefields and units', optionalGroup: 'Licences',
+      core: 'Game and menus', combat: 'Battlefields and units', optionalGroup: 'Extras',
       saved: 'saved', missing: 'not saved'},
     'zh-CN': {chapter: '下载战场', manage: '离线游玩', checking: '正在检查已保存的内容…',
       size: n => `需要下载 ${n}`, decoding: '正在布置战场…', ready: '已全部保存，可以离线游玩。',
@@ -33,7 +33,7 @@ export function createDownloadUI({worker, request, language}) {
       online: '继续', download: '下载并开始', all: '全部下载', retry: '重试', close: '返回', cancel: '停止',
       clear: '释放空间', protected: '仍有战斗在进行。请关闭其他游戏窗口，并先返回主菜单。',
       removed: '战场内容已移除，游戏进度已保留。',
-      core: '游戏与菜单', combat: '战场与单位', optionalGroup: '许可文件', saved: '已保存', missing: '未保存'},
+      core: '游戏与菜单', combat: '战场与单位', optionalGroup: '附加文件', saved: '已保存', missing: '未保存'},
   };
   const bytes = n => n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
   let mode = 'manage', stage = 0, status = null, phase = 'checking', busy = false;

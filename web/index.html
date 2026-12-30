@@ -27,6 +27,7 @@
 <body>
   <div id="game-surface">
     <canvas id="bevy-canvas" tabindex="0"></canvas>
+    <input id="player-name" type="text" maxlength="16" autocomplete="off" spellcheck="false" enterkeyhint="done" hidden />
   </div>
   <main id="loading">
     <nav id="language-switch" aria-label="Language">
@@ -172,6 +173,22 @@
       attributes: true,
       attributeFilter: ['data-assets-done', 'data-assets-total', 'data-game-assets-ready'],
     });
+
+    // Where the game shows a field for the player's name, there lies one of the page: only the browser opens the keyboard
+    // of a phone and writes Chinese.
+    const nameField = $('player-name');
+    window.rtsNameField = text => {
+      const place = JSON.parse(text);
+      nameField.hidden = !place;
+      if (!place) return;
+      for (const side of ['left', 'top', 'width', 'height', 'fontSize']) nameField.style[side] = `${place[side]}px`;
+      nameField.placeholder = place.callSign;
+      nameField.setAttribute('aria-label', place.label);
+      if (nameField.value !== place.name) nameField.value = place.name;
+    };
+    const nameIsTyped = event => { if (!event.isComposing) window.rtsTypedName = nameField.value; };
+    for (const kind of ['input', 'compositionend', 'change']) nameField.addEventListener(kind, nameIsTyped);
+    nameField.onkeydown = event => { if (['Enter', 'Escape'].includes(event.key) && !event.isComposing) canvas.focus(); };
 
     async function engine() {
       const {default: init} = await import(`./pkg/bevy_open_rts.js?v=${buildId}`);

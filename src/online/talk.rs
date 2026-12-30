@@ -28,18 +28,22 @@ pub(super) enum Talk {
     /// A guest wants to go back to the room after the match.
     MayWeGoBack,
     BackToLobby(Lobby),
+    /// A guest leaves for good.
+    Goodbye,
     /// The host has closed the room.
     Closed,
 }
 
+fn packed(talk: &Talk) -> Vec<u8> {
+    postcard::to_allocvec(talk).expect("whatever is said can be written")
+}
+
 pub(super) fn send(socket: &mut WebRtcTransport, peer: PeerId, talk: &Talk) -> Result<(), String> {
-    let bytes = postcard::to_allocvec(talk).map_err(|error| error.to_string())?;
-    socket.send_reliable(peer, bytes).map_err(error_text)
+    socket.send_reliable(peer, packed(talk)).map_err(error_text)
 }
 
 pub(super) fn send_to_all(socket: &mut WebRtcTransport, talk: &Talk) -> Result<(), String> {
-    let bytes = postcard::to_allocvec(talk).map_err(|error| error.to_string())?;
-    socket.broadcast_reliable(&bytes).map_err(error_text)
+    socket.broadcast_reliable(&packed(talk)).map_err(error_text)
 }
 
 pub(super) fn show_lobby_to_all(session: &OnlineSession, socket: &mut WebRtcTransport) {
@@ -53,7 +57,7 @@ fn hello(session: &OnlineSession) -> Talk {
     Talk::Hello {
         protocol: ONLINE_PROTOCOL,
         key: session.session_key.clone(),
-        name: session.player_name.trim().to_string(),
+        name: session.name(),
     }
 }
 
@@ -69,6 +73,7 @@ pub(super) fn poll_transport(
 ) {
     let session = &mut *session;
     let recovering = transport.recovering;
+    let is_rebuilt = recovering && !transport.needs_rebuild;
     let Some(socket) = transport.socket.as_mut() else {
         return;
     };
@@ -76,7 +81,7 @@ pub(super) fn poll_transport(
     let events = match socket.poll() {
         Ok(events) => events,
         Err(error) => {
-            lifecycle.connection_lost = Some(error_text(error));
+            lifecycle.lose_connection(&error.to_string());
             return;
         }
     };
@@ -120,7 +125,11 @@ pub(super) fn poll_transport(
             }
         }
     }
-    if is_welcome && session.player.is_some() {
+    // A guest is back when its host lets it in, the host when the service knows it again.
+    if session.is_host && is_rebuilt && socket.local_id().is_some() {
+        transport.recovering = false;
+        session.say("");
+    } else if is_welcome && session.player.is_some() {
         transport.recovering = false;
     }
 }
@@ -152,15 +161,16 @@ fn note_disconnect(
     peer: PeerId,
 ) {
     if session.is_host {
+        let is_running = session.phase == OnlinePhase::InMatch;
         let room = session.host_room.as_mut().zip(session.lobby.as_mut());
-        if let Some(player) = room.and_then(|(room, lobby)| room.disconnect(lobby, peer)) {
-            if session.phase == OnlinePhase::InMatch {
-                lifecycle.note_disconnect(player);
-            }
-            show_lobby_to_all(session, socket);
+        let player = room.and_then(|(room, lobby)| room.disconnect(lobby, peer, is_running));
+        match player {
+            Some(player) if is_running => lifecycle.note_disconnect(player),
+            Some(_) => show_lobby_to_all(session, socket),
+            None => {}
         }
     } else if session.host_peer == Some(peer) {
-        lifecycle.connection_lost = Some("the host is gone".to_string());
+        lifecycle.lose_connection("the host is gone");
     }
 }
 
@@ -214,6 +224,10 @@ fn hear_guest(
         }
         (Talk::Loaded, Some(player)) if is_running => lifecycle.note_loaded(player),
         (Talk::MayWeGoBack, Some(_)) if is_running => lifecycle.guest_wants_back = true,
+        (Talk::Goodbye, Some(player)) => {
+            note_disconnect(session, socket, lifecycle, peer);
+            lifecycle.note_goodbye(player);
+        }
         _ => {}
     }
 }
@@ -269,8 +283,8 @@ pub(super) fn hear_host(
         Talk::BackToLobby(lobby) => {
             lifecycle::go_back_to_lobby(session, lifecycle, lobby, next_state);
         }
-        Talk::Closed => lifecycle.closed_by_host = true,
-        Talk::Rejected(rejection) => session.say(rejection.text()),
+        Talk::Closed => lifecycle.put_out(t("房主关闭了房间。", "The host has closed the room.")),
+        Talk::Rejected(rejection) => lifecycle.put_out(rejection.text()),
         _ => {}
     }
 }
@@ -286,14 +300,17 @@ fn welcome(
     let is_back = session.phase == OnlinePhase::InMatch && session.running.is_some();
     let is_same_player = session.player.is_none_or(|before| before == player);
     if !is_same_player || (is_back && running.is_some() && session.running != running) {
-        session.say(t("无法回到原来的对局", "Couldn't rejoin the match"));
+        session.say(t(
+            "无法回到原来的对局。",
+            "There is no way back into the match.",
+        ));
         return;
     }
     session.player = Some(player);
     session.lobby = Some(lobby);
     match running {
         // The match goes on where it is.
-        Some(_) if is_back => session.say(t("连接已恢复", "Connection restored")),
+        Some(_) if is_back => session.say(""),
         Some(running) => begin(session, running, setup, next_state),
         None => {
             session.running = None;
@@ -315,12 +332,13 @@ fn begin(
         .player
         .and_then(|player| running.settings_for(player));
     let Some(settings) = settings else {
-        session.say(t("无法开始对局", "The match can't start"));
+        session.say(t("对局无法开始。", "The match can't start."));
         return;
     };
     *setup = settings;
     session.running = Some(running);
     session.phase = OnlinePhase::InMatch;
+    session.say("");
     next_state.set(AppScreen::InMatch);
 }
 
@@ -357,11 +375,7 @@ pub(super) fn start_match(
     let (Some(lobby), Some(socket)) = (lobby, transport.socket.as_mut()) else {
         return;
     };
-    if !lobby.can_start() {
-        session.say(t(
-            "需要至少两名准备好的玩家，且分属两方",
-            "At least two players on opposing teams must be ready",
-        ));
+    if lobby.obstacle().is_some() {
         return;
     }
     let running = OnlineMatch::of(lobby);
@@ -422,7 +436,6 @@ mod tests {
             player: 2,
             name: "Guest".into(),
             ready: true,
-            connected: true,
         };
         lobby
     }
@@ -461,6 +474,26 @@ mod tests {
         assert_eq!(session.host_peer, Some(peer(2)));
         session.is_host = true;
         assert!(!session.is_new_host(peer(1)));
+    }
+
+    #[test]
+    fn whoever_is_not_let_in_hears_why() {
+        for (talk, reason) in [
+            (Talk::Rejected(lobby::Rejection::Full), "full"),
+            (Talk::Closed, "closed"),
+        ] {
+            let mut guest = Guest::default();
+            guest.session.is_new_host(peer(1));
+            guest.hears(peer(2), talk.clone());
+            assert_eq!(
+                guest.lifecycle.reason_to_go(),
+                None,
+                "that was not the host"
+            );
+            guest.hears(peer(1), talk);
+            let told = guest.lifecycle.reason_to_go().unwrap_or_default();
+            assert!(told.contains(reason), "{told}");
+        }
     }
 
     #[test]

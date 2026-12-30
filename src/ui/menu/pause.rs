@@ -40,6 +40,7 @@ pub(super) fn show(
     screen: Res<Screen>,
     menu: Res<MatchMenuState>,
     memory: Res<MenuMemory>,
+    battle: Res<MatchState>,
     session: Res<OnlineSession>,
     preferences: Res<Preferences>,
     roots: Query<(Entity, Option<&Shown<Pause>>), With<PauseRoot>>,
@@ -65,6 +66,9 @@ pub(super) fn show(
     } else if memory.shows_options {
         let keys = memory.shows_keys;
         Pause::Options(options::Sheet::of(&screen, &preferences, keys))
+    } else if !battle.is_running() {
+        // The table has the choices of a battle that is over.
+        Pause::Closed
     } else {
         Pause::Menu {
             paper: Paper::of(&screen),
@@ -119,14 +123,16 @@ fn draw_menu(page: &mut ChildSpawnerCommands, paper: &Paper, is_online: bool, ha
         };
         section.spawn(list).with_children(|list| {
             let mut button = |bar: Bar| bar.draw(list, px(width), paper.button);
+            let key = |key: &'static str| if paper.has_keys { key } else { "" };
             button(Bar::new(MenuAct::Resume, Glyph::Play, t("继续战斗", "Resume")).call());
             if !is_online {
                 let save = MenuAct::Save(SaveRequest::Save);
-                button(Bar::new(save, Glyph::Save, t("保存", "Save")).note("Ctrl S", ink::MUTED));
+                let save = Bar::new(save, Glyph::Save, t("保存", "Save"));
+                button(save.note(key("Ctrl S"), ink::MUTED));
                 let load = MenuAct::Save(SaveRequest::Load);
                 button(
                     Bar::new(load, Glyph::Load, t("读取存档", "Load"))
-                        .note("Ctrl L", ink::MUTED)
+                        .note(key("Ctrl L"), ink::MUTED)
                         .on(has_save),
                 );
                 button(Bar::new(

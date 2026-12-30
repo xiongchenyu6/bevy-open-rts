@@ -45,21 +45,21 @@ pub(super) fn recover_transport(
             return;
         };
         match connect(transport, &inbox, config) {
-            Ok(()) => {
-                transport.needs_rebuild = false;
-                transport.recovering = false;
-            }
+            Ok(()) => transport.needs_rebuild = false,
             Err(error) => session.say(error),
         }
         return;
     }
     // A guest asks the service who the host is now.
     let code = session.room.as_ref().map(|room| room.room_code.clone());
-    if let (Some(code), Some(client)) = (code, rooms::client(session)) {
+    if let (Some(code), Ok(client)) = (code, rooms::client(session)) {
         transport.authority_pending = true;
         let generation = transport.generation;
         rooms::ask(&inbox, async move {
-            let room = client.room(&code).await.map_err(error_text);
+            let room = match client.room(&code).await {
+                Err(ClientError::Api { status: 404, .. }) => Ok(None),
+                room => room.map(Some).map_err(error_text),
+            };
             rooms::Answer::Host { generation, room }
         });
     }
@@ -83,23 +83,31 @@ fn host_of(session: &OnlineSession, room: &RoomDescriptor) -> Option<PeerId> {
 pub(super) fn hear_host(
     session: &mut OnlineSession,
     transport: &mut OnlineTransport,
+    lifecycle: &mut OnlineLifecycle,
     inbox: &Inbox,
     generation: u64,
-    room: Result<RoomDescriptor, String>,
+    room: Result<Option<RoomDescriptor>, String>,
 ) {
     if !transport.recovering || !is_present(transport, session, generation) {
         return;
     }
     transport.authority_pending = false;
     let room = match room {
-        Ok(room) => room,
-        Err(error) => {
-            session.say(error);
+        Ok(Some(room)) => room,
+        Ok(None) => {
+            lifecycle.put_out(host_has_left());
+            return;
+        }
+        Err(problem) => {
+            session.say(problem);
             return;
         }
     };
     let Some(host) = host_of(session, &room) else {
-        session.say(t("等待房主回来…", "Waiting for the host to come back…"));
+        session.say(t(
+            "房主掉线了，正在等待…",
+            "The host has lost the connection. Waiting…",
+        ));
         return;
     };
     if transport.needs_rebuild {
@@ -128,19 +136,9 @@ mod tests {
 
     fn room(host: Option<PeerId>) -> RoomDescriptor {
         RoomDescriptor {
-            game_id: rooms::game_id(),
-            build_id: rooms::build_id(),
-            session_protocol: open_bevy_protocol::SESSION_PROTOCOL_VERSION,
-            game_protocol: ONLINE_PROTOCOL,
-            room_code: RoomCode::new("ABC12345").unwrap(),
-            visibility: RoomVisibility::Public,
-            max_peers: 8,
-            peer_count: 2,
             host_connected: host.is_some(),
             host_peer_id: host.map(|peer| peer.0.to_string()),
-            created_at_unix_ms: 1,
-            expires_at_unix_ms: 100000,
-            metadata: Default::default(),
+            ..described_room("ABC12345")
         }
     }
 
@@ -173,7 +171,7 @@ mod tests {
         let mut app = guest();
         app.world_mut()
             .resource_mut::<OnlineLifecycle>()
-            .connection_lost = Some("test".into());
+            .lose_connection("test");
         app.world_mut()
             .run_system_once(lifecycle::process_lifecycle)
             .unwrap();
@@ -206,6 +204,18 @@ mod tests {
             .remove_resource::<OnlineTransport>()
             .unwrap();
         let inbox = Inbox::default();
+        let mut lifecycle = OnlineLifecycle::default();
+        let mut hears = |session: &mut _, transport: &mut _, generation, room| {
+            hear_host(
+                session,
+                transport,
+                &mut lifecycle,
+                &inbox,
+                generation,
+                Ok(room),
+            );
+            lifecycle.reason_to_go().is_some()
+        };
         transport.recovering = true;
         let moved = room(Some(peer(9)));
         let mut foreign = moved.clone();
@@ -213,18 +223,22 @@ mod tests {
         let mut other_build = moved.clone();
         other_build.build_id = BuildId::new("other").unwrap();
         for wrong in [foreign, other_build, room(None)] {
-            hear_host(&mut session, &mut transport, &inbox, 7, Ok(wrong));
+            assert!(!hears(&mut session, &mut transport, 7, Some(wrong)));
             assert_eq!(session.host_peer, Some(peer(1)));
         }
-        hear_host(&mut session, &mut transport, &inbox, 6, Ok(moved.clone()));
+        assert!(!hears(&mut session, &mut transport, 6, Some(moved.clone())));
         assert_eq!(
             session.host_peer,
             Some(peer(1)),
             "an answer to an old question"
         );
-        hear_host(&mut session, &mut transport, &inbox, 7, Ok(moved));
+        assert!(!hears(&mut session, &mut transport, 7, Some(moved)));
         assert_eq!(session.host_peer, Some(peer(9)));
         assert!(session.is_new_host(peer(9)) && !session.is_new_host(peer(8)));
         assert_eq!(session.player, Some(2));
+        assert!(
+            hears(&mut session, &mut transport, 7, None),
+            "nobody waits for a room that is gone"
+        );
     }
 }

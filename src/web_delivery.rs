@@ -20,8 +20,9 @@ use js_sys::wasm_bindgen::{JsCast, JsValue};
 use crate::*;
 
 /// How the paths of files begin that the menus need. `web/sw.js` and `tools/generate_web_manifest.py`
-/// have the same list.
-const MENU_FILES: [&str; 6] = [
+/// have the same list, but for the names: that font comes only when it is asked for.
+const MENU_FILES: [&str; 7] = [
+    "names/",
     "fonts/",
     "ui/",
     "shaders/",
@@ -167,6 +168,19 @@ fn deliver_battle(
         }
         _ => {}
     }
+}
+
+/// Puts the page's field for the player's name where the game shows one, or takes it away.
+pub(crate) fn lend_name_field(place: Option<&str>) {
+    call("rtsNameField", &place.unwrap_or("null").into());
+}
+
+/// What stands in that field since somebody has typed there.
+pub(crate) fn typed_name() -> Option<String> {
+    let window = web_sys::window()?;
+    js_sys::Reflect::get(window.as_ref(), &"rtsTypedName".into())
+        .ok()?
+        .as_string()
 }
 
 fn mark_canvas(name: &str, value: &str) {
