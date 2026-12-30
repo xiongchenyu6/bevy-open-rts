@@ -194,6 +194,11 @@
         enter('error');
       }
     };
+    // Before anything has been chosen, the keyboard means the one large button.
+    addEventListener('keydown', event => {
+      const free = document.activeElement === document.body && !document.body.classList.contains('playing');
+      if (free && event.key === 'Enter' && !event.repeat) start.click();
+    });
     if (consumeCacheResume()) start.click();
 
     function fit() { $('rotate').hidden = !(byTouch.matches && innerHeight > innerWidth); }

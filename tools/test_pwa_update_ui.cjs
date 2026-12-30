@@ -119,7 +119,7 @@ async function main() {
     requests.length = 0;
     await page.reload();
     await page.locator('#cache-status').filter({hasText: 'Saved on this device'}).waitFor();
-    await page.locator('#start').click();
+    await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.body.classList.contains('playing'));
     assert.equal(await page.evaluate(() => window.fixtureEngineVersion), 'v1');
     assert.equal(requests.filter(r => r.path !== 'sw.js').length, 0, JSON.stringify(requests));
