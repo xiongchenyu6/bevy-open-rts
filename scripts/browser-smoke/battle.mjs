@@ -1,7 +1,7 @@
 // A player at a desk starts a battle against the computer, closes the page and goes on later.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
-import { Game, launchOptions, optionsOf, patience, report } from "./game.mjs";
+import { Game, launchOptions, optionsOf, report } from "./game.mjs";
 
 const browser = await chromium.launch(launchOptions);
 const result = { passed: false };
@@ -29,8 +29,8 @@ try {
   assert.deepEqual(game.problems, []);
   // A page whose picture the browser has taken away says so, and opens again.
   await (await browser.newBrowserCDPSession()).send("Browser.crashGpuProcess").catch(() => {});
-  await game.page.locator("#lost-again").click({ timeout: patience });
-  await game.page.locator("#start:enabled").waitFor({ timeout: patience });
+  await game.page.locator("#lost-again").click();
+  await game.page.locator("#start:enabled").waitFor();
   result.passed = true;
 } finally {
   await browser.close();

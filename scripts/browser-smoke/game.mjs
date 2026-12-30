@@ -87,6 +87,7 @@ export class Game {
     this.page = page;
     this.places = SCREENS[kind].places;
     this.byTouch = Boolean(SCREENS[kind].options.hasTouch);
+    page.setDefaultTimeout(patience);
     page.on("pageerror", (error) => this.problems.push(String(error)));
     page.on("requestfailed", (request) => {
       if (!this.isLeaving) this.problems.push(`${request.url()}: ${request.failure()?.errorText}`);
@@ -101,14 +102,14 @@ export class Game {
     const game = new Game(context.pages()[0] ?? await context.newPage(), kind);
     const url = new URL(link ?? gameUrl);
     if (service) url.searchParams.set("service", service);
-    await game.page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    await game.page.goto(url.href, { waitUntil: "domcontentloaded" });
     return game.start(link ? "OnlineLobby" : "MainMenu");
   }
 
   // Closes the page in the middle of whatever is going on, and comes back.
   async comeBack() {
     this.isLeaving = true;
-    await this.page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 });
+    await this.page.reload({ waitUntil: "domcontentloaded" });
     this.isLeaving = false;
     return this.start("MainMenu");
   }
@@ -171,8 +172,8 @@ export class Game {
 
   // Agrees to the download that the page asks for before the first battle.
   async download() {
-    await this.page.locator("#downloads-confirm:enabled").click({ timeout: patience });
-    await this.page.locator("#downloads-dialog").waitFor({ state: "hidden", timeout: patience });
+    await this.page.locator("#downloads-confirm:enabled").click();
+    await this.page.locator("#downloads-dialog").waitFor({ state: "hidden" });
   }
 
   // Waits until the clock of the match shows so many seconds. After a long wait and out of a save
