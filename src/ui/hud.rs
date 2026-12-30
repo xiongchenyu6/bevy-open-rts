@@ -10,6 +10,7 @@ mod chosen;
 mod facts;
 mod guide;
 mod minimap;
+mod mode;
 pub(crate) use card::Card;
 
 /// What the controls over the battlefield do.
@@ -64,9 +65,7 @@ pub(super) struct InHand<'w, 's> {
 
 impl InHand<'_, '_> {
     pub(super) fn is_empty(&self) -> bool {
-        !self.mode.has_pending_interaction()
-            && self.card.page == card::Page::Main
-            && self.selected.is_empty()
+        self.mode.is_empty() && self.card.page == card::Page::Main && self.selected.is_empty()
     }
 }
 
@@ -84,7 +83,7 @@ enum Region {
     Groups,
     Powers,
     Card,
-    /// What the next click is for.
+    /// What is in the hand. It takes the place of who is chosen.
     Mode,
     /// What everybody has to see at once.
     Banner,
@@ -250,7 +249,11 @@ fn raise_hud(
             };
             hud.spawn(place(below)).with_children(|below| {
                 below.spawn((Region::Groups, row(4.0), CoversBattlefield));
-                below.spawn((Region::Chosen, Node::default(), CoversBattlefield));
+                // One of the two is always empty.
+                below.spawn(Node::default()).with_children(|place| {
+                    place.spawn((Region::Mode, Node::default(), CoversBattlefield));
+                    place.spawn((Region::Chosen, Node::default(), CoversBattlefield));
+                });
             });
             let right = Node {
                 right: edge,
@@ -261,14 +264,6 @@ fn raise_hud(
             hud.spawn(place(right)).with_children(|right| {
                 right.spawn((Region::Powers, row(4.0), CoversBattlefield));
                 right.spawn((Region::Card, Node::default(), CoversBattlefield));
-            });
-            let high = if screen.is_phone { 90.0 } else { 150.0 };
-            hud.spawn(middle(Node {
-                bottom: px(high),
-                ..default()
-            }))
-            .with_children(|low| {
-                low.spawn((Region::Mode, Node::default(), CoversBattlefield));
             });
         });
 }
@@ -287,7 +282,7 @@ impl Plugin for HudPlugin {
                         card::press_keys,
                         acts::carry_out,
                         card::deal,
-                        (card::show, card::show_powers, card::show_mode),
+                        (card::show, card::show_powers, mode::show),
                         (
                             facts::show_stores,
                             facts::show_goals,

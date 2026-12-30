@@ -78,6 +78,7 @@ fn model_of(id: &str, faction: Option<SkirmishFaction>) -> &'static str {
 pub(super) fn show_chosen(
     mut commands: Commands,
     screen: Res<Screen>,
+    mode: Res<CommandMode>,
     visible: Res<VisiblePlayer>,
     relations: Res<TeamRelations>,
     colours: Res<PlayerColorSlots>,
@@ -91,6 +92,8 @@ pub(super) fn show_chosen(
     let mut items = selected.iter().collect::<Vec<_>>();
     items.sort_unstable_by_key(|item| item.0);
     let chosen = match items.as_slice() {
+        // What is in the hand has this place.
+        _ if !mode.is_empty() => Chosen::Nobody,
         [] => Chosen::Nobody,
         [one] => {
             let mut portrait = Portrait::of(one, &queue);

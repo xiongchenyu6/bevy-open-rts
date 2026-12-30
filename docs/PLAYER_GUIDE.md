@@ -7,7 +7,8 @@ Unpack the whole archive first. The program, the folder `assets` and the other f
 - **Windows:** open `launch.cmd`.
 - **Linux:** run `./launch.sh`.
 
-Saved games, progress and options are kept in your own user folder. The game itself is never written to.
+Saved games, progress and options are kept in your own user folder, or by your browser. The game itself is never
+written to.
 
 When the computer is slow, the battlefield is drawn with fewer pixels, and the interface stays sharp. If you would
 rather have every pixel, turn **Dynamic resolution** off in the options.
@@ -15,11 +16,21 @@ rather have every pixel, turn **Dynamic resolution** off in the options.
 ## Your first battle
 
 Choose **Skirmish** and press **Start**. In your first battle a small card at the top left takes you through the
-beginning, one task after the other, from looking around to an army of sixteen that can win. What you have to press
-has a golden ring around it. The options bring the card back when you want it again.
+beginning, one task after the other, from looking around to what wins the battle. What you have to press has a
+golden ring around it. The options bring the card back when you want it again.
+
+In the browser the files of the battles come with your first one. When that takes a while, the battle waits for you
+afterwards until you press **Start the battle**.
 
 Then choose **Campaign** for six missions that follow each other, or **Skirmish** for a battle to your taste: the
 map, the players and their armies and teams, how good the computer players are, and with how much you begin.
+
+## Going on later
+
+A battle against the computer is kept by itself: every half minute, and when you leave it, close the game or the page,
+or put the phone away. **Continue** on the main menu goes on with the newest one, and the clock stands until you say
+so. What you save yourself stays until you save again. A new version of the game cannot always go on with a battle of
+the old one; then it says so. Online battles are not kept.
 
 ## What matters
 
@@ -34,6 +45,9 @@ map, the players and their armies and teams, how good the computer players are, 
   meant for the one behind. Units look for a place around their target by themselves; give them room for it.
 - **Together.** With Attack-move an army gathers on its way, so that nobody arrives alone. Who cannot shoot at the
   enemy it meets, like the anti-aircraft tank at a tank, waits behind the others.
+- **Room to drive.** The game refuses a building that would close the last way out of your base or of a factory.
+- **Selling.** A building goes for half its price, and only when you press **Sell** twice. The game tells you when you
+  would lose the battle without it.
 - **The land.** Nothing on the ground crosses cliffs, rocks, woods or water. Ramps are the only ways up. Cliffs and
   boulders also stop straight shots and hide what is behind them, and from below you do not see who stands above.
   Howitzers fire over them when somebody sees the target. Aircraft see and pass over everything.

@@ -46,7 +46,7 @@ pub(crate) struct Card {
 }
 
 /// The order in which buildings are offered: what comes first in a match stands first.
-const ORDER: [&str; 16] = [
+pub(super) const ORDER: [&str; 16] = [
     "PowerReactor",
     "Refinery",
     "Barracks",
@@ -94,7 +94,7 @@ pub(super) fn deal(
     factions: Res<PlayerFactions>,
     economies: Res<Economies>,
     queue: Res<BuildQueue>,
-    mode: Res<CommandMode>,
+    mut mode: ResMut<CommandMode>,
     selected: Query<ChosenItem, With<Selected>>,
     structures: Query<StructurePrereqItem>,
 ) {
@@ -113,6 +113,7 @@ pub(super) fn deal(
     if whom != card.whom {
         card.whom = whom;
         card.page = Page::Main;
+        mode.sell = false;
     }
     let dealer = Dealer {
         team,
@@ -284,7 +285,20 @@ pub(super) fn deal(
         ))
     };
     let glyph = if is_site { Glyph::Cancel } else { Glyph::Sell };
-    card.cells[PLACES - 1] = Some(Cell::new(HudAct::Sell, Face::Sign(glyph), hint));
+    let mut cell = Cell::new(HudAct::Sell, Face::Sign(glyph), hint);
+    cell.is_lit = mode.sell;
+    card.cells[PLACES - 1] = Some(cell);
+}
+
+/// Without keys the cells close up and leave more room. The corner is kept for the last one, which
+/// sells, cancels or goes back: nobody hits it who wanted something else a moment ago.
+fn close_up(mut cells: Vec<Option<Cell>>, columns: usize) -> Vec<Option<Cell>> {
+    let last = cells.pop().flatten();
+    cells.retain(Option::is_some);
+    let whole_rows = (cells.len() + 1).next_multiple_of(columns);
+    cells.resize(whole_rows, None);
+    cells[whole_rows - 1] = last;
+    cells
 }
 
 fn open_page(page: Page) -> Cell {
@@ -425,10 +439,9 @@ pub(super) fn show(
         return;
     };
     let size = Measures::of(&screen);
-    // Places belong to keys. Where there are none, the buttons close up and leave more room.
     let mut cells = card.cells.clone();
-    if screen.is_phone {
-        cells.retain(Option::is_some);
+    if screen.is_phone && !cells.is_empty() {
+        cells = close_up(cells, size.columns);
     }
     let model = (cells, size);
     redraw(
@@ -468,7 +481,7 @@ pub(super) fn show(
     );
 }
 
-fn sign_of(power: SupportPowerKind) -> Glyph {
+pub(super) fn sign_of(power: SupportPowerKind) -> Glyph {
     match power {
         SupportPowerKind::RadarSweep => Glyph::RadarSweep,
         SupportPowerKind::Paradrop => Glyph::Paradrop,
@@ -541,93 +554,6 @@ pub(super) fn show_powers(
     );
 }
 
-/// What the next click is for, and the buttons that a finger needs for it.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct NextClick {
-    glyph: Glyph,
-    text: String,
-    is_bad: bool,
-    is_plan: bool,
-    is_finger: bool,
-}
-
-pub(super) fn show_mode(
-    mut commands: Commands,
-    mode: Res<CommandMode>,
-    input: Res<PointerInput>,
-    regions: Query<RegionItem<Option<NextClick>>>,
-) {
-    let Some((place, _, shown)) = regions.iter().find(|item| *item.1 == Region::Mode) else {
-        return;
-    };
-    let choose = |glyph: Glyph, text: &str| (glyph, text.to_string(), false);
-    let next = if let Some(plan) = mode.pending_structure_placement {
-        Some(match plan.problem {
-            Some(problem) => (Glyph::Build, problem.text().to_string(), true),
-            None => choose(Glyph::Build, t("可以建造", "You can build here")),
-        })
-    } else if let Some(power) = mode.support_power {
-        Some(choose(sign_of(power), t("选择目标地点", "Choose a target")))
-    } else if mode.attack_move {
-        Some(choose(
-            Glyph::AttackMove,
-            t("攻击移动到哪里?", "Choose where to attack-move"),
-        ))
-    } else if mode.patrol {
-        Some(choose(
-            Glyph::Patrol,
-            t("巡逻到哪里?", "Choose where to patrol"),
-        ))
-    } else if mode.rally_point {
-        Some(choose(
-            Glyph::Rally,
-            t("集结到哪里?", "Choose a rally point"),
-        ))
-    } else {
-        None
-    };
-    let next = next.map(|(glyph, text, is_bad)| NextClick {
-        glyph,
-        text,
-        is_bad,
-        is_plan: mode.pending_structure_placement.is_some(),
-        is_finger: input.is_finger,
-    });
-    redraw(&mut commands, place, shown, next, |parent, next| {
-        let Some(next) = next else {
-            return;
-        };
-        let strip = Node {
-            padding: UiRect::axes(px(12), px(6)),
-            ..row(8.0)
-        };
-        parent
-            .spawn((strip, Plate::new(PlateKind::Panel)))
-            .with_children(|strip| {
-                let colour = if next.is_bad { ink::BAD } else { ink::GOLD };
-                strip.spawn(glyph_of(next.glyph, 22.0, colour));
-                strip.spawn(words(&next.text, Letters::Strong(17.0), ink::TEXT));
-                let size = if next.is_finger { 44.0 } else { 34.0 };
-                if next.is_plan {
-                    let hint = Hint::new(t("旋转", "Turn")).key("R");
-                    Cell::new(HudAct::TurnPlan, Face::Sign(Glyph::Turn), hint)
-                        .draw(strip, size, None);
-                }
-                if next.is_plan && next.is_finger {
-                    let hint = Hint::new(t("建造", "Build here"));
-                    let mut cell = Cell::new(HudAct::ConfirmPlan, Face::Sign(Glyph::Confirm), hint);
-                    cell.is_on = !next.is_bad;
-                    cell.is_faded = next.is_bad;
-                    cell.is_lit = !next.is_bad;
-                    cell.light = ink::GOOD;
-                    cell.draw(strip, size, None);
-                }
-                let hint = Hint::new(t("取消", "Cancel")).key("Esc");
-                Cell::new(HudAct::GiveUp, Face::Sign(Glyph::Cancel), hint).draw(strip, size, None);
-            });
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -645,6 +571,35 @@ mod tests {
             has.sort_unstable();
             assert_eq!(offers, has, "{faction:?}");
             assert!(offered(faction, Page::Buildings).len() < PLACES);
+        }
+    }
+
+    #[test]
+    fn on_a_phone_only_the_last_place_of_the_card_lies_in_the_corner() {
+        const COLUMNS: usize = 3;
+        let cell = |act: HudAct| Some(Cell::new(act, Face::Sign(Glyph::Build), Hint::new("")));
+        for count in 0..PLACES {
+            for sells in [false, true] {
+                let mut cells = vec![None; PLACES];
+                // Spread over the card, as they are with keys.
+                for i in 0..count {
+                    cells[(i * 7) % (PLACES - 1)] = cell(HudAct::Stop);
+                }
+                cells[PLACES - 1] = cell(HudAct::Sell).filter(|_| sells);
+                let shown = close_up(cells, COLUMNS);
+                assert_eq!(shown.len() % COLUMNS, 0);
+                let others = shown
+                    .iter()
+                    .flatten()
+                    .filter(|cell| cell.act != HudAct::Sell.into());
+                assert_eq!(others.count(), count);
+                let corner = shown.last().unwrap().as_ref().map(|cell| cell.act.clone());
+                assert_eq!(
+                    corner,
+                    sells.then_some(HudAct::Sell.into()),
+                    "{count} others"
+                );
+            }
         }
     }
 

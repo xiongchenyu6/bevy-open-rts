@@ -1,6 +1,8 @@
 //! The pages around the battles. Every screen of the game but the battle itself has a page. It
 //! shows a plain description of its content and is built anew when that changes.
 
+use std::time::Duration;
+
 use super::*;
 
 mod campaign;
@@ -60,6 +62,16 @@ impl From<MenuAct> for Act {
     }
 }
 
+impl MenuAct {
+    /// It gives away the battle that is going on, so the player is asked first.
+    fn gives_battle_away(&self) -> bool {
+        matches!(
+            self,
+            Self::Restart | Self::Surrender | Self::Leave | Self::Save(SaveRequest::Load)
+        )
+    }
+}
+
 /// What the pages remember.
 #[derive(Resource)]
 pub(crate) struct MenuMemory {
@@ -72,6 +84,8 @@ pub(crate) struct MenuMemory {
     shows_options: bool,
     /// They show the list of keys.
     shows_keys: bool,
+    /// What the player is asked about before it is done, and since when.
+    question: Option<(MenuAct, Duration)>,
     /// The player has closed the results.
     looks_around: bool,
     /// The battle that the title offers to go on with, or why there is none.
@@ -89,6 +103,7 @@ impl Default for MenuMemory {
             code: String::new(),
             shows_options: false,
             shows_keys: false,
+            question: None,
             looks_around: false,
             unfinished: None,
             save_problem: None,
@@ -438,6 +453,8 @@ fn section(
 #[allow(clippy::too_many_arguments)]
 fn serve_menu(
     mut commands: Commands,
+    time: Res<Time<Real>>,
+    battle: Res<MatchState>,
     mut chosen: MessageReader<Chosen>,
     mut memory: ResMut<MenuMemory>,
     mut session: ResMut<OnlineSession>,
@@ -456,6 +473,12 @@ fn serve_menu(
         let Act::Menu(act) = act else {
             continue;
         };
+        let question = memory.question.take();
+        let is_answer = question.is_some_and(|(asked, _)| asked == *act);
+        if act.gives_battle_away() && battle.is_running() && !is_answer {
+            memory.question = Some((act.clone(), time.elapsed()));
+            continue;
+        }
         match act.clone() {
             MenuAct::Go(screen) => next.set(screen),
             MenuAct::Quit => {
@@ -554,6 +577,7 @@ fn step_back(
         return;
     }
     match screen.get() {
+        AppScreen::InMatch if memory.question.is_some() => memory.question = None,
         AppScreen::InMatch if memory.shows_options => memory.shows_options = false,
         AppScreen::InMatch if match_menu.visible => match_menu.visible = false,
         AppScreen::InMatch if !state.is_running() => {}
@@ -603,6 +627,7 @@ fn look_for_battle(mut storage: ResMut<Storage>, mut memory: ResMut<MenuMemory>)
 /// The menu over a battle opens or closes.
 fn prepare_menu(storage: Res<Storage>, mut memory: ResMut<MenuMemory>) {
     memory.has_save = has_save_by_hand(&storage);
+    memory.question = None;
 }
 
 pub(crate) struct MenuPlugin;

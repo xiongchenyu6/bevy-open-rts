@@ -44,6 +44,8 @@ pub(super) fn carry_out(mut chosen: MessageReader<Chosen>, mut desk: Desk) {
 
 impl Desk<'_, '_> {
     fn do_act(&mut self, act: HudAct, is_other: bool, many: bool) {
+        // Whatever is pressed is an answer to the question whether to sell.
+        let was_asked = std::mem::take(&mut self.mode.sell);
         match act {
             HudAct::AttackMove => self.mode.toggle(|mode| &mut mode.attack_move),
             HudAct::Patrol => self.mode.toggle(|mode| &mut mode.patrol),
@@ -53,7 +55,11 @@ impl Desk<'_, '_> {
             HudAct::Hold => self.tell_units(UnitAction::Hold),
             HudAct::Scatter => self.tell_units(UnitAction::Scatter),
             HudAct::Repair => self.tell_buildings(BuildingAction::Repair),
-            HudAct::Sell => self.tell_buildings(BuildingAction::Sell),
+            HudAct::Sell if was_asked => self.tell_buildings(BuildingAction::Sell),
+            HudAct::Sell => {
+                self.mode.clear();
+                self.mode.sell = true;
+            }
             HudAct::Turn(page) => {
                 self.mode.clear();
                 self.card.page = page;
@@ -114,7 +120,8 @@ impl Desk<'_, '_> {
                     plan.confirmed = true;
                 }
             }
-            HudAct::GiveUp if self.mode.has_pending_interaction() => self.mode.clear(),
+            HudAct::GiveUp if was_asked => {}
+            HudAct::GiveUp if !self.mode.is_empty() => self.mode.clear(),
             HudAct::GiveUp if self.card.page != card::Page::Main => {
                 self.card.page = card::Page::Main;
             }
