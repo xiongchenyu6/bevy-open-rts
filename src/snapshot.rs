@@ -120,7 +120,7 @@ pub(crate) struct UnitState {
     /// How far it is with its order: seconds of capturing, seconds left of loading, or 1 on the
     /// way back of a patrol.
     pub(crate) progress: f32,
-    /// A worker looks for this kind when it has no deposit.
+    /// A worker looks for this kind when it has no deposit, or when it has done building.
     pub(crate) digs_for: Option<ResourceKind>,
     pub(crate) queue: Vec<UnitQueuedOrder<StableId>>,
 }
@@ -269,9 +269,10 @@ fn take_unit(actor: EntityRef, ids: &HashMap<Entity, StableId>) -> UnitState {
         gate: actor.get::<LeavingGate>().map(|gate| gate.to.to_array()),
         order: order.and_then(|order| order.with_targets(id_of)),
         progress,
-        digs_for: actor
-            .get::<HarvestOrder>()
-            .and_then(|harvest| harvest.last_kind),
+        digs_for: match (actor.get::<HarvestOrder>(), actor.get::<ConstructOrder>()) {
+            (Some(digs), _) => digs.last_kind,
+            (None, builds) => builds.and_then(|builds| builds.dug_for),
+        },
         queue: (queue.into_iter().flatten())
             .filter_map(|order| order.with_targets(id_of))
             .collect(),
@@ -648,6 +649,9 @@ fn change_unit(
     if let Some(mut order) = actor.get_mut::<PatrolOrder>() {
         order.moving_to_destination = unit.progress == 0.0;
     }
+    if let Some(mut order) = actor.get_mut::<ConstructOrder>() {
+        order.dug_for = unit.digs_for;
+    }
     if let Some(mut order) = actor.get_mut::<HarvestOrder>() {
         order.collect_remaining = unit.progress;
         order.last_kind = unit.digs_for;
@@ -659,6 +663,7 @@ fn change_unit(
             HarvestState::MovingToResource
         };
         let mut order = HarvestOrder::new(None, state);
+        order.collect_remaining = unit.progress;
         order.last_kind = unit.digs_for;
         actor.insert(order);
     }

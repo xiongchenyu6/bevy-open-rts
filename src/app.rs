@@ -94,9 +94,9 @@ pub fn build_game_app(mode: GameAppMode) -> App {
     }
     add_match(&mut app);
     if mode == GameAppMode::Interactive {
+        app.insert_resource(Storage::Player);
         add_presentation(&mut app);
-        app.insert_resource(CampaignProgress::load_for_player())
-            .add_systems(Startup, restore_preferences)
+        app.add_systems(Startup, (restore_preferences, restore_campaign_progress))
             .add_systems(PreUpdate, apply_preferences)
             .add_systems(Update, keep_preferences);
     }
@@ -178,10 +178,16 @@ pub(crate) fn add_match(app: &mut App) {
     .add_systems(
         OnExit(AppScreen::InMatch),
         (
+            keep_left_battle,
             stop_match_flow_on_exit,
             reset_match_speed_on_exit,
             cleanup_match_scoped_entities,
-        ),
+        )
+            .chain(),
+    )
+    .add_systems(
+        Last,
+        keep_left_battle.run_if(in_state(AppScreen::InMatch).and_then(on_message::<AppExit>)),
     );
     add_phases(app);
     add_online_scene(app);
@@ -225,7 +231,8 @@ fn add_resources(app: &mut App) {
     .add_message::<Fell>()
     .add_message::<News>();
     // What the player of this machine does.
-    app.init_resource::<Preferences>()
+    app.init_resource::<Storage>()
+        .init_resource::<Preferences>()
         .init_resource::<PointerInput>()
         .init_resource::<RtsCamera>()
         .init_resource::<CameraBookmarks>()
@@ -256,6 +263,7 @@ fn add_phases(app: &mut App) {
         )
             .chain(),
     )
+    .add_systems(First, set_pace.before(bevy::time::TimeSystems))
     .add_systems(PreUpdate, read_pointer.after(bevy::input::InputSystems))
     .add_systems(
         Update,
@@ -269,12 +277,7 @@ fn add_phases(app: &mut App) {
     .add_systems(
         Update,
         (
-            (
-                tactical_pause_hotkey,
-                clear_tactical_pause_on_speed_change,
-                tick_weather,
-            )
-                .chain(),
+            (tactical_pause_hotkey, tick_weather).chain(),
             (
                 structure_placement_input,
                 fire_support_power,
@@ -368,7 +371,7 @@ fn add_phases(app: &mut App) {
             (evaluate_match_end, check_mission_victory)
                 .chain()
                 .run_if(match_in_progress),
-            record_campaign_completion,
+            (record_campaign_completion, forget_decided_battle),
             watch_power.run_if(match_in_progress),
             (tell_news, tell_fates.run_if(match_in_progress)),
             age_battle_log,

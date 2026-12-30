@@ -1,4 +1,4 @@
-// A player at a desk starts a battle against the computer.
+// A player at a desk starts a battle against the computer, closes the page and goes on later.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { Game, launchOptions, optionsOf, patience, report } from "./game.mjs";
@@ -17,6 +17,15 @@ try {
   await game.plays(15);
   result.battle = await game.frame("battle");
   result.speed = await game.speed();
+  const clockOf = (marks) => Number(marks.match.split(" ")[1]);
+  result.left = clockOf(await game.marks());
+  await game.comeBack();
+  result.title = await game.frame("title");
+  await game.goes("Continue", (marks) => marks.appScreen === "InMatch");
+  result.found = clockOf(await game.until((marks) => clockOf(marks) > 0));
+  assert.ok(Math.abs(result.found - result.left) <= 5, `${result.found} instead of ${result.left}`);
+  await game.plays(result.found + 10);
+  result.continued = await game.frame("continued");
   assert.deepEqual(game.problems, []);
   // A page whose picture the browser has taken away says so, and opens again.
   await (await browser.newBrowserCDPSession()).send("Browser.crashGpuProcess").catch(() => {});

@@ -7,7 +7,9 @@ use super::*;
 pub(super) struct Title {
     paper: Paper,
     missions_done: usize,
-    has_save: bool,
+    /// Name and clock of the battle to go on with.
+    unfinished: Option<(&'static str, String)>,
+    save_problem: Option<String>,
 }
 
 pub(super) fn show(
@@ -25,7 +27,9 @@ pub(super) fn show(
         missions_done: (0..CAMPAIGN_MISSIONS.len())
             .filter(|i| progress.completed(*i))
             .count(),
-        has_save: memory.has_save,
+        unfinished: (memory.unfinished.as_ref())
+            .map(|save| (save.name(), clock_text(save.battlefield.clock))),
+        save_problem: memory.save_problem.clone(),
     };
     redraw(&mut commands, body, shown, title, |parent, title| {
         title.draw(parent)
@@ -82,13 +86,31 @@ impl Title {
             };
             page.spawn(list).with_children(|list| {
                 let mut button = |bar: Bar| bar.draw(list, px(width), paper.button * 1.14);
+                if let Some((name, clock)) = &self.unfinished {
+                    let note = if paper.is_phone {
+                        clock.clone()
+                    } else {
+                        format!("{name} · {clock}")
+                    };
+                    let resume = Bar::new(MenuAct::Continue, Glyph::Load, t("继续", "Continue"));
+                    let hint = Hint::new(*name).text(t(
+                        "回到上次离开的战斗。",
+                        "Goes on with the battle you left.",
+                    ));
+                    button(resume.note(note, ink::TEXT).hint(hint).call());
+                }
                 let done = format!("{} / {}", self.missions_done, CAMPAIGN_MISSIONS.len());
                 let campaign = Bar::new(
                     MenuAct::Go(AppScreen::CampaignMenu),
                     Glyph::Campaign,
                     t("战役", "Campaign"),
-                );
-                button(campaign.note(done, ink::TEXT).call());
+                )
+                .note(done, ink::TEXT);
+                button(if self.unfinished.is_none() {
+                    campaign.call()
+                } else {
+                    campaign
+                });
                 button(Bar::new(
                     MenuAct::Go(AppScreen::SkirmishSetup),
                     Glyph::Skirmish,
@@ -99,13 +121,6 @@ impl Title {
                     Glyph::Online,
                     t("联机对战", "Online"),
                 ));
-                if self.has_save {
-                    button(Bar::new(
-                        MenuAct::Continue,
-                        Glyph::Load,
-                        t("继续存档", "Continue"),
-                    ));
-                }
                 button(Bar::new(
                     MenuAct::Go(AppScreen::OptionsMenu),
                     Glyph::Options,
@@ -125,6 +140,9 @@ impl Title {
                 #[cfg(not(target_arch = "wasm32"))]
                 button(Bar::new(MenuAct::Quit, Glyph::Quit, t("退出", "Quit")));
             });
+            if let Some(problem) = &self.save_problem {
+                page.spawn(words(problem, Letters::Plain(paper.text), ink::BAD));
+            }
         });
         let corner = Node {
             position_type: PositionType::Absolute,

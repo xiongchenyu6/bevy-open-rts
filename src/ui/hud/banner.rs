@@ -1,4 +1,5 @@
-//! What everybody has to see at once: how the battle ends, and that the clock stands still.
+//! What everybody has to see at once: how the battle ends, and that the clock stands still. A
+//! battle that waits for its player begins here.
 
 use super::*;
 
@@ -9,12 +10,16 @@ pub(super) struct Banner {
     colour: Color,
     /// Size of the title.
     size: f32,
+    /// The button that lets the battle begin.
+    begin: Option<&'static str>,
 }
 
 pub(super) fn show(
     mut commands: Commands,
     screen: Res<Screen>,
     battle: Res<MatchState>,
+    mission: Res<ActiveMission>,
+    settings: Res<MatchSetupSettings>,
     pause: Res<TacticalPause>,
     menu: Res<MatchMenuState>,
     regions: Query<RegionItem<Option<Banner>>>,
@@ -34,13 +39,28 @@ pub(super) fn show(
             text: ending.reason,
             colour,
             size: 64.0 * scale,
+            begin: None,
         })
-    } else if pause.0 && !menu.visible {
+    } else if *pause == TacticalPause::BeforeTheStart && !menu.visible {
+        let goal = settings.victory_condition.goal();
+        Some(Banner {
+            title: t("准备就绪", "Ready"),
+            text: mission.def().map_or(goal, MissionDef::objective),
+            colour: ink::GOLD,
+            size: 46.0 * scale,
+            begin: Some(if battle.clock < WORTH_KEEPING_SECONDS {
+                t("开始战斗", "Start the battle")
+            } else {
+                t("继续战斗", "Continue the battle")
+            }),
+        })
+    } else if pause.is_on() && !menu.visible {
         Some(Banner {
             title: t("已暂停", "Paused"),
             text: t("仍可下达命令", "You can still give orders"),
             colour: ink::TEXT,
             size: 34.0 * scale,
+            begin: None,
         })
     } else {
         None
@@ -49,18 +69,60 @@ pub(super) fn show(
         let Some(banner) = banner else {
             return;
         };
+        let below = if banner.begin.is_some() { 12.0 } else { 0.0 };
         let strip = Node {
-            padding: UiRect::axes(px(banner.size * 0.7), px(banner.size * 0.16)),
+            padding: UiRect::axes(px(banner.size * 0.7), px(banner.size * 0.16 + below * 0.5)),
             align_items: AlignItems::Center,
-            ..column(0.0)
+            ..column(below * 0.5)
         };
+        let plate = Plate::new(PlateKind::Panel).light(banner.colour);
         parent
-            .spawn((strip, Plate::new(PlateKind::Panel).light(banner.colour)))
+            .spawn((strip, plate, CoversBattlefield))
             .with_children(|strip| {
                 let title = Letters::Title(banner.size);
                 strip.spawn(words(banner.title, title, banner.colour));
                 let text = Letters::Plain((banner.size * 0.30).max(14.0));
                 strip.spawn(words(banner.text, text, ink::TEXT));
+                if let Some(begin) = banner.begin {
+                    menu::Bar::new(HudAct::Pause, Glyph::Play, begin)
+                        .call()
+                        .draw(strip, auto(), 44.0);
+                }
             });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::*;
+
+    /// How far the clock of the battle gets within a second.
+    fn pace(game: &mut Battle) -> f32 {
+        let before = shot_clock(&game.app);
+        game.run(1.0);
+        ((shot_clock(&game.app) - before) * 20.0).round() / 20.0
+    }
+
+    #[test]
+    fn the_buttons_of_the_clock_move_it() {
+        let mut game = Battle::whole_skirmish(UVec2::new(667, 375), FRAME);
+        assert_eq!(pace(&mut game), 1.0);
+        game.click_on("Pause");
+        assert_eq!(pace(&mut game), 0.0);
+        assert!(game.says("Paused"));
+        game.click_on("Pause");
+        assert_eq!(pace(&mut game), 1.0);
+        game.click_on("Speed");
+        assert_eq!(pace(&mut game), 1.25);
+
+        // As after a long wait for the files.
+        let world = game.app.world_mut();
+        world.insert_resource(TacticalPause::BeforeTheStart);
+        assert_eq!(pace(&mut game), 0.0);
+        assert!(game.says("Ready"));
+        game.click_on("Start the battle");
+        assert_eq!(pace(&mut game), 1.25);
+        assert!(!game.says("Ready"));
+    }
 }

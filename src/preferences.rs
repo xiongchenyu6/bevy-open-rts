@@ -85,8 +85,9 @@ fn decode(text: &str) -> Result<Preferences, String> {
     Ok(preferences)
 }
 
-pub(crate) fn restore_preferences(mut preferences: ResMut<Preferences>) {
-    match storage::read(STORE).and_then(|text| text.map(|text| decode(&text)).transpose()) {
+pub(crate) fn restore_preferences(storage: Res<Storage>, mut preferences: ResMut<Preferences>) {
+    let text = storage.read(STORE);
+    match text.and_then(|text| text.map(|text| decode(&text)).transpose()) {
         Ok(Some(saved)) => *preferences = saved,
         Ok(None) => {}
         Err(error) => warn!("The saved options cannot be used: {error}"),
@@ -116,10 +117,11 @@ pub(crate) fn apply_preferences(
 
 pub(crate) fn keep_preferences(
     preferences: Res<Preferences>,
+    mut storage: ResMut<Storage>,
     mut saved: Local<Option<Preferences>>,
 ) {
     if saved.is_some_and(|saved| saved != *preferences)
-        && let Err(error) = encode(&preferences).and_then(|text| storage::write(STORE, &text))
+        && let Err(error) = encode(&preferences).and_then(|text| storage.write(STORE, &text))
     {
         warn!("The options cannot be saved: {error}");
     }

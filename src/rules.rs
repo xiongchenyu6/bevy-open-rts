@@ -265,11 +265,9 @@ pub(crate) fn stop_match_flow_on_exit(
 pub(crate) fn reset_match_speed_on_exit(
     mut match_speed: ResMut<MatchSpeed>,
     mut pause: ResMut<TacticalPause>,
-    mut virtual_time: ResMut<Time<Virtual>>,
 ) {
     *match_speed = MatchSpeed::default();
-    pause.0 = false;
-    virtual_time.set_relative_speed(MatchSpeedPreset::Normal.scale());
+    *pause = TacticalPause::Off;
 }
 
 pub(crate) fn advance_match_restart(mut next_state: ResMut<NextState<AppScreen>>) {
@@ -476,34 +474,53 @@ pub(crate) struct MatchMenuState {
 }
 
 /// The battle stands still, but orders are taken and carried out afterwards.
-#[derive(Resource, Default)]
-pub(crate) struct TacticalPause(pub(crate) bool);
-
-pub(crate) fn tactical_pause_hotkey(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    match_speed: Res<MatchSpeed>,
-    mut pause: ResMut<TacticalPause>,
-    mut virtual_time: ResMut<Time<Virtual>>,
-) {
-    if !keyboard.just_pressed(KeyCode::F10) && !keyboard.just_pressed(KeyCode::Pause) {
-        return;
-    }
-    pause.0 = !pause.0;
-    let speed = if pause.0 {
-        0.0
-    } else {
-        match_speed.preset.scale()
-    };
-    virtual_time.set_relative_speed(speed);
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TacticalPause {
+    #[default]
+    Off,
+    On,
+    /// The player has to begin. The battle came up after a long wait or out of a save, when nobody
+    /// may have been looking.
+    BeforeTheStart,
 }
 
-/// Choosing a speed ends the pause.
-pub(crate) fn clear_tactical_pause_on_speed_change(
-    match_speed: Res<MatchSpeed>,
+impl TacticalPause {
+    pub(crate) fn is_on(self) -> bool {
+        self != Self::Off
+    }
+
+    pub(crate) fn toggle(&mut self) {
+        *self = if self.is_on() { Self::Off } else { Self::On };
+    }
+}
+
+/// The clock of an online match belongs to everybody.
+pub(crate) fn tactical_pause_hotkey(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    session: Option<Res<OnlineSession>>,
     mut pause: ResMut<TacticalPause>,
 ) {
-    if match_speed.is_changed() && pause.0 {
-        pause.0 = false;
+    let begins = *pause == TacticalPause::BeforeTheStart && keyboard.just_pressed(KeyCode::Enter);
+    let is_pressed = begins || keyboard.any_just_pressed([KeyCode::F10, KeyCode::Pause]);
+    if is_pressed && !is_online_match(session.as_deref()) {
+        pause.toggle();
+    }
+}
+
+/// Time passes in the battle at the speed that the player has chosen, and not at all while it is
+/// paused.
+pub(crate) fn set_pace(
+    speed: Res<MatchSpeed>,
+    pause: Res<TacticalPause>,
+    mut time: ResMut<Time<Virtual>>,
+) {
+    let pace = if pause.is_on() {
+        0.0
+    } else {
+        speed.preset.scale()
+    };
+    if time.relative_speed() != pace {
+        time.set_relative_speed(pace);
     }
 }
 
@@ -572,6 +589,25 @@ mod tests {
         let home = battle.all(THEM, "CommandCenter")[0];
         raze(&mut battle, home);
         assert!(is_seen(&battle, barracks) && !is_seen(&battle, tank));
+    }
+
+    #[test]
+    fn nobody_stops_the_clock_of_an_online_match() {
+        let mut battle =
+            Battle::on_open_ground([SkirmishFaction::Alliance, SkirmishFaction::Demon]);
+        battle.press(KeyCode::F10);
+        let clock = battle.resource::<MatchState>().clock;
+        battle.run(1.0);
+        assert_eq!(battle.resource::<MatchState>().clock, clock);
+        battle.press(KeyCode::F10);
+        battle.run(1.0);
+        assert!(battle.resource::<MatchState>().clock > clock + 0.9);
+
+        let world = battle.app.world_mut();
+        let mut session = world.resource_mut::<OnlineSession>();
+        (session.phase, session.is_host) = (OnlinePhase::InMatch, true);
+        battle.press(KeyCode::F10);
+        assert!(!battle.resource::<TacticalPause>().is_on());
     }
 
     #[test]

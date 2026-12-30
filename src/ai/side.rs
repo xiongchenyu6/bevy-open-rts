@@ -53,6 +53,18 @@ pub(super) struct Sighting {
     pub(super) is_building: bool,
 }
 
+impl Sighting {
+    pub(super) fn of_building(building: EntityRef) -> Option<Self> {
+        Some(Self {
+            entity: building.id(),
+            team: *building.get::<Team>()?,
+            def: registry::entity(building.get::<Structure>()?.id)?,
+            place: building.get::<Transform>()?.translation,
+            is_building: true,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Deposit {
     pub(super) entity: Entity,

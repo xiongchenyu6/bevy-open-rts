@@ -277,7 +277,7 @@ pub(super) fn show_buttons(
     };
     let own = || units.iter().filter(|(team, ..)| **team == visible.team);
     let controls = Controls {
-        is_paused: pause.0,
+        is_paused: pause.is_on(),
         speed: speed.preset,
         idle_workers: idle
             .iter()

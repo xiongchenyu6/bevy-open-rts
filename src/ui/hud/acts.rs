@@ -94,8 +94,9 @@ impl Desk<'_, '_> {
                 });
             }
             HudAct::Menu => self.menu.visible = !self.menu.visible,
-            HudAct::Pause => self.pause.0 = !self.pause.0,
+            HudAct::Pause => self.pause.toggle(),
             HudAct::Speed => {
+                *self.pause = TacticalPause::Off;
                 self.speed.preset = if is_other {
                     self.speed.preset.slower()
                 } else {

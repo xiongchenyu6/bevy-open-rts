@@ -74,6 +74,10 @@ pub(crate) struct MenuMemory {
     shows_keys: bool,
     /// The player has closed the results.
     looks_around: bool,
+    /// The battle that the title offers to go on with, or why there is none.
+    unfinished: Option<SaveGame>,
+    save_problem: Option<String>,
+    /// The player has saved a game.
     has_save: bool,
 }
 
@@ -86,6 +90,8 @@ impl Default for MenuMemory {
             shows_options: false,
             shows_keys: false,
             looks_around: false,
+            unfinished: None,
+            save_problem: None,
             has_save: false,
         }
     }
@@ -280,7 +286,7 @@ fn frame(
 }
 
 /// A long button.
-struct Bar<'a> {
+pub(super) struct Bar<'a> {
     act: Act,
     glyph: Option<Glyph>,
     text: &'a str,
@@ -293,7 +299,7 @@ struct Bar<'a> {
 }
 
 impl<'a> Bar<'a> {
-    fn new(act: impl Into<Act>, glyph: impl Into<Option<Glyph>>, text: &'a str) -> Self {
+    pub(super) fn new(act: impl Into<Act>, glyph: impl Into<Option<Glyph>>, text: &'a str) -> Self {
         Self {
             act: act.into(),
             glyph: glyph.into(),
@@ -307,7 +313,7 @@ impl<'a> Bar<'a> {
     }
 
     /// The most important one of the page.
-    fn call(mut self) -> Self {
+    pub(super) fn call(mut self) -> Self {
         self.kind = PlateKind::Call;
         self
     }
@@ -332,7 +338,7 @@ impl<'a> Bar<'a> {
         self
     }
 
-    fn draw(self, parent: &mut ChildSpawnerCommands, width: Val, height: f32) {
+    pub(super) fn draw(self, parent: &mut ChildSpawnerCommands, width: Val, height: f32) {
         let node = Node {
             width,
             height: px(height),
@@ -431,6 +437,7 @@ fn section(
 /// Carries out what the player chooses on the pages.
 #[allow(clippy::too_many_arguments)]
 fn serve_menu(
+    mut commands: Commands,
     mut chosen: MessageReader<Chosen>,
     mut memory: ResMut<MenuMemory>,
     mut session: ResMut<OnlineSession>,
@@ -457,7 +464,10 @@ fn serve_menu(
             #[cfg(target_arch = "wasm32")]
             MenuAct::Downloads => web_delivery::open_downloads(),
             MenuAct::Continue => {
-                saves.write(SaveRequest::Load);
+                if let Some(save) = memory.unfinished.take() {
+                    commands.insert_resource(TacticalPause::BeforeTheStart);
+                    commands.queue(|world: &mut World| continue_from(world, save));
+                }
             }
             MenuAct::Mission(index) => memory.mission = index,
             MenuAct::StartMission(index) => {
@@ -578,11 +588,21 @@ fn sound_pages(
     }
 }
 
-/// The pages of a new battle are closed, and the title knows whether there is a saved one.
+/// The pages of a new battle are closed.
 fn begin_anew(mut memory: ResMut<MenuMemory>) {
     memory.shows_options = false;
     memory.looks_around = false;
-    memory.has_save = has_quicksave();
+}
+
+fn look_for_battle(mut storage: ResMut<Storage>, mut memory: ResMut<MenuMemory>) {
+    let found = unfinished_battle(&mut storage);
+    memory.save_problem = found.as_ref().err().cloned();
+    memory.unfinished = found.unwrap_or_default();
+}
+
+/// The menu over a battle opens or closes.
+fn prepare_menu(storage: Res<Storage>, mut memory: ResMut<MenuMemory>) {
+    memory.has_save = has_save_by_hand(&storage);
 }
 
 pub(crate) struct MenuPlugin;
@@ -591,12 +611,16 @@ impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MenuMemory>()
             .add_plugins(curtain::CurtainPlugin)
-            .add_systems(OnEnter(AppScreen::MainMenu), begin_anew)
+            .add_systems(OnEnter(AppScreen::MainMenu), (begin_anew, look_for_battle))
             .add_systems(OnEnter(AppScreen::InMatch), begin_anew)
             .add_systems(
                 Update,
                 (
-                    (step_back, serve_menu)
+                    (
+                        step_back,
+                        serve_menu,
+                        prepare_menu.run_if(resource_changed::<MatchMenuState>),
+                    )
                         .chain()
                         .before(SimulationPhase::UiAndManagement),
                     (

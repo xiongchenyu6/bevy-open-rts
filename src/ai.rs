@@ -339,10 +339,79 @@ struct Mind {
     rested: HashMap<Entity, f32>,
 }
 
+/// What a saved match keeps of the computer players: their taste, their attacks and what they know.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct AiMemories {
+    luck: u32,
+    minds: Vec<Memories>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Memories {
+    waves: u32,
+    attack: Option<army::AttackNote>,
+    calm_since: Option<f32>,
+    searched: usize,
+    scouting: usize,
+    known: Vec<StableId>,
+}
+
+impl AiMemories {
+    pub(crate) fn is_sound(&self) -> bool {
+        self.minds.len() <= MAX_SKIRMISH_LOBBY_SLOTS
+            && self.minds.iter().all(|mind| {
+                mind.calm_since.is_none_or(f32::is_finite)
+                    && mind.attack.as_ref().is_none_or(army::AttackNote::is_sound)
+            })
+    }
+}
+
 impl AiDirector {
-    /// Attacks sent out by each team. All that a saved match has to know.
-    pub(crate) fn waves(&self) -> Vec<u32> {
-        self.minds.iter().map(|mind| mind.waves).collect()
+    pub(crate) fn memories(&self, name: impl Fn(Entity) -> Option<StableId>) -> AiMemories {
+        let minds = self.minds.iter().map(|mind| {
+            let known = mind.known.keys().filter_map(|building| name(*building));
+            let mut known = known.collect::<Vec<_>>();
+            known.sort_unstable();
+            Memories {
+                waves: mind.waves,
+                attack: mind.attack.as_ref().map(|attack| attack.note(&name)),
+                calm_since: mind.calm_since,
+                searched: mind.searched,
+                scouting: mind.scouting,
+                known,
+            }
+        });
+        AiMemories {
+            luck: self.luck,
+            minds: minds.collect(),
+        }
+    }
+
+    /// The heads of the computer players in a match that goes on.
+    pub(crate) fn recalled(
+        memories: &AiMemories,
+        world: &World,
+        find: impl Fn(StableId) -> Option<Entity>,
+    ) -> Self {
+        let minds = memories.minds.iter().map(|mind| {
+            let known = mind.known.iter().filter_map(|id| {
+                let building = find(*id)?;
+                Some((building, Sighting::of_building(world.entity(building))?))
+            });
+            Mind {
+                waves: mind.waves,
+                attack: mind.attack.as_ref().map(|note| note.attack(&find)),
+                calm_since: mind.calm_since,
+                searched: mind.searched,
+                scouting: mind.scouting,
+                known: known.collect(),
+                ..default()
+            }
+        });
+        Self {
+            luck: memories.luck,
+            minds: minds.collect(),
+        }
     }
 
     /// For measuring: how many attacks each team has sent out, and how many units are left of the
@@ -354,15 +423,6 @@ impl AiDirector {
             let units = attack.map_or(0, |attack| attack.units.len());
             (mind.waves, units)
         })
-    }
-
-    /// Puts back what a saved match has kept.
-    pub(crate) fn recall(&mut self, waves: &[u32]) {
-        let minds = waves.iter().map(|waves| Mind {
-            waves: *waves,
-            ..default()
-        });
-        self.minds = minds.collect();
     }
 }
 

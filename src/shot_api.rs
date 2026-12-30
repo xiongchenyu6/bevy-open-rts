@@ -123,13 +123,13 @@ pub fn shot_is_ready(app: &App) -> bool {
     *app.world().resource::<State<AppScreen>>().get() == AppScreen::MainMenu
 }
 
-/// Starts a match on a map: a person against a computer player, or alone with `None`.
+/// Starts a match on a map: a person against a computer player, as from the page for skirmishes.
 pub fn shot_start_match(app: &mut App, map: &str) -> Result<(), String> {
     let map = skirmish_map(map).ok_or_else(|| format!("{map}: no such map"))?;
-    app.insert_resource(MatchSetupSettings {
-        map_id: map.id,
-        ..default()
-    });
+    let mut lobby = Lobby::skirmish();
+    lobby.change(LobbyCommand::Map(map.id));
+    let settings = lobby.skirmish_settings();
+    app.insert_resource(settings.expect("there are two sides"));
     app.world_mut()
         .resource_mut::<NextState<AppScreen>>()
         .set(AppScreen::InMatch);
@@ -323,6 +323,11 @@ pub fn shot_find_control(app: &mut App, name: &str) -> Option<Vec2> {
         })
         .map(|(entity, ..)| entity)?;
     Some(world.get::<UiGlobalTransform>(found)?.translation / scale)
+}
+
+/// Opens the campaign up to the mission after these.
+pub fn shot_win_missions(app: &mut App, count: usize) {
+    app.insert_resource(CampaignProgress::with_missions_won(count));
 }
 
 /// Whether a piece of the interface or something in it bears this text.

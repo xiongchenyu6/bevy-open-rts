@@ -9,6 +9,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     task::{Poll, Waker},
+    time::Duration,
 };
 
 use bevy::asset::io::{
@@ -97,11 +98,16 @@ impl AssetReader for GatedReader {
     }
 }
 
+/// After a longer wait for the files the player has to begin the battle: nobody looks at a bar for
+/// that long.
+const LONG_WAIT: Duration = Duration::from_secs(8);
+
 /// How far the page is with the files of the battles.
 #[derive(Resource, Default)]
 struct Delivery {
     gate: Arc<Gate>,
     stage: Stage,
+    asked_at: Duration,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,8 +145,11 @@ fn download_status() -> Option<String> {
 
 /// Before the first battle the page has to fetch its files. Whoever refuses is back in the menu.
 fn deliver_battle(
+    time: Res<Time<Real>>,
     screen: Res<State<AppScreen>>,
+    session: Res<OnlineSession>,
     mut delivery: ResMut<Delivery>,
+    mut pause: ResMut<TacticalPause>,
     mut next: ResMut<NextState<AppScreen>>,
 ) {
     let needs_files = matches!(screen.get(), AppScreen::InMatch | AppScreen::OnlineLobby);
@@ -148,12 +157,19 @@ fn deliver_battle(
         Stage::Untouched if needs_files => {
             call("rtsPrepareMatch", &0.into());
             delivery.stage = Stage::Asked;
+            delivery.asked_at = time.elapsed();
         }
         Stage::Asked => match download_status().as_deref() {
             Some("ready") => {
                 delivery.gate.open();
                 delivery.stage = Stage::Held;
                 call("rtsAssetsDecoded", &0.into());
+                let waited = time.elapsed() - delivery.asked_at;
+                let is_own_battle =
+                    *screen.get() == AppScreen::InMatch && !is_online_match(Some(&session));
+                if waited > LONG_WAIT && is_own_battle {
+                    *pause = TacticalPause::BeforeTheStart;
+                }
             }
             Some("cancelled") => {
                 delivery.stage = Stage::Untouched;
@@ -196,6 +212,7 @@ fn tell_page(
     screen: Res<State<AppScreen>>,
     arrivals: Res<Arrivals>,
     battle: Res<MatchState>,
+    pause: Res<TacticalPause>,
     session: Res<OnlineSession>,
 ) {
     let (done, total) = arrivals.count();
@@ -204,6 +221,7 @@ fn tell_page(
     mark_canvas("data-app-screen", &format!("{:?}", screen.get()));
     let clock = battle.clock as u32;
     mark_canvas("data-match", &format!("{:?} {clock}", battle.phase));
+    mark_canvas("data-pause", &format!("{:?}", *pause));
     mark_canvas("data-room", session.room_code().unwrap_or_default());
     let (ready, people) = session.lobby.as_ref().map_or((0, 0), Lobby::attendance);
     mark_canvas("data-ready", &format!("{ready}/{people}"));
@@ -268,6 +286,7 @@ fn fit_canvas(mut windows: Query<&mut Window, With<PrimaryWindow>>) {
 
 /// Has to come before the plugins of Bevy: the files of the game come through the gate.
 pub(crate) fn install(app: &mut App) {
+    save::on_page::install(app);
     let delivery = Delivery::default();
     let gate = delivery.gate.clone();
     app.register_asset_source(

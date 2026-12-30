@@ -52,6 +52,8 @@ const SCREENS = {
       Ready: [1186, 64],
       "Create room": [142, 640],
       Join: [1050, 640],
+      Continue: [270, 258],
+      Begin: [639, 178],
     },
   },
   phone: {
@@ -59,6 +61,7 @@ const SCREENS = {
     places: {
       Skirmish: [402, 190],
       Start: [787, 32],
+      Begin: [422, 150],
     },
   },
 };
@@ -77,7 +80,7 @@ export class Game {
     this.byTouch = Boolean(SCREENS[kind].options.hasTouch);
     page.on("pageerror", (error) => this.problems.push(String(error)));
     page.on("requestfailed", (request) => {
-      this.problems.push(`${request.url()}: ${request.failure()?.errorText}`);
+      if (!this.isLeaving) this.problems.push(`${request.url()}: ${request.failure()?.errorText}`);
     });
     page.on("console", (message) => {
       if (message.type() === "error") this.problems.push(message.text());
@@ -90,11 +93,24 @@ export class Game {
     const url = new URL(gameUrl);
     if (service) url.searchParams.set("service", service);
     await game.page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    return game.start();
+  }
+
+  // Closes the page in the middle of whatever is going on, and comes back.
+  async comeBack() {
+    this.isLeaving = true;
+    await this.page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 });
+    this.isLeaving = false;
+    return this.start();
+  }
+
+  // From the page to the title of the game.
+  async start() {
     for (let attempt = 1; ; attempt += 1) {
-      await game.page.locator("#start").click();
-      const marks = await game.until((marks) =>
+      await this.page.locator("#start").click();
+      const marks = await this.until((marks) =>
         marks.appScreen === "MainMenu" || ["error", "unsupported"].includes(marks.phase));
-      if (marks.appScreen === "MainMenu") return game;
+      if (marks.appScreen === "MainMenu") return this;
       // Without a graphics card Chrome sometimes finds no adapter at the first question.
       if (marks.phase === "error" || attempt === 3) throw new Error(`No start: ${marks.phase}`);
     }
@@ -150,12 +166,18 @@ export class Game {
     await this.page.locator("#downloads-dialog").waitFor({ state: "hidden", timeout: patience });
   }
 
-  // Waits until the match has run for some seconds.
+  // Waits until the clock of the match shows so many seconds. After a long wait and out of a save
+  // the player has to begin.
   async plays(seconds) {
-    return this.until((marks) => {
+    const waits = (marks) => marks.pause === "BeforeTheStart";
+    const runs = (marks) => {
       const [phase, clock] = (marks.match ?? "").split(" ");
       return marks.appScreen === "InMatch" && phase === "Running" && Number(clock) >= seconds;
-    });
+    };
+    if (waits(await this.until((marks) => waits(marks) || runs(marks)))) {
+      await this.goes("Begin", (marks) => !waits(marks));
+    }
+    return this.until(runs);
   }
 
   // Pictures a second, as the browser asks for them.

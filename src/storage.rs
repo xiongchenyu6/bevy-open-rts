@@ -3,10 +3,70 @@
 //! On the desktop they are files in the folder of the user, never in that of the game. In the
 //! browser they are entries in the storage of the page.
 
+use std::collections::HashMap;
+
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use on_disk::{read, set_aside, write};
+use on_disk as place;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use on_page::{read, set_aside, write};
+use on_page as place;
+
+use bevy::prelude::Resource;
+
+#[derive(Resource, Clone)]
+pub(crate) enum Storage {
+    /// The things of the player at this machine.
+    Player,
+    /// Forgotten with the game: tests and captures leave no trace.
+    Memory(HashMap<String, String>),
+}
+
+impl Default for Storage {
+    fn default() -> Self {
+        Self::Memory(HashMap::new())
+    }
+}
+
+impl Storage {
+    pub(crate) fn read(&self, name: &str) -> Result<Option<String>, String> {
+        match self {
+            Self::Player => place::read(name),
+            Self::Memory(texts) => Ok(texts.get(name).cloned()),
+        }
+    }
+
+    pub(crate) fn write(&mut self, name: &str, text: &str) -> Result<(), String> {
+        match self {
+            Self::Player => place::write(name, text)?,
+            Self::Memory(texts) => {
+                texts.insert(name.to_string(), text.to_string());
+            }
+        }
+        Ok(())
+    }
+
+    /// It is no error when there is nothing.
+    pub(crate) fn remove(&mut self, name: &str) -> Result<(), String> {
+        match self {
+            Self::Player => place::remove(name)?,
+            Self::Memory(texts) => {
+                texts.remove(name);
+            }
+        }
+        Ok(())
+    }
+
+    /// Renames something that cannot be used, so that the next one does not destroy it.
+    pub(crate) fn set_aside(&mut self, name: &str) -> Result<(), String> {
+        match self {
+            Self::Player => place::set_aside(name)?,
+            Self::Memory(texts) => {
+                let text = texts.remove(name).unwrap_or_default();
+                texts.insert(format!("{name}-damaged"), text);
+            }
+        }
+        Ok(())
+    }
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 mod on_disk {
@@ -39,7 +99,10 @@ mod on_disk {
         write_in(&folder()?, name, text)
     }
 
-    /// Renames something that cannot be used, so that the next one does not destroy it.
+    pub(crate) fn remove(name: &str) -> Result<(), String> {
+        remove_in(&folder()?, name)
+    }
+
     pub(crate) fn set_aside(name: &str) -> Result<(), String> {
         set_aside_in(&folder()?, name)
     }
@@ -61,6 +124,13 @@ mod on_disk {
             std::fs::rename(&draft, folder.join(format!("{name}.ron")))
         };
         write().map_err(|error| error.to_string())
+    }
+
+    fn remove_in(folder: &Path, name: &str) -> Result<(), String> {
+        match std::fs::remove_file(folder.join(format!("{name}.ron"))) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+            _ => Ok(()),
+        }
     }
 
     fn set_aside_in(folder: &Path, name: &str) -> Result<(), String> {
@@ -101,6 +171,10 @@ mod on_disk {
                 1,
                 "no drafts are left"
             );
+            for _ in 0..2 {
+                remove_in(&folder.0, "game").unwrap();
+                assert_eq!(read_in(&folder.0, "game"), Ok(None));
+            }
         }
 
         #[test]
@@ -147,8 +221,15 @@ mod on_page {
             .map_err(|error| format!("{error:?}"))
     }
 
+    pub(crate) fn remove(name: &str) -> Result<(), String> {
+        storage()?
+            .remove_item(&key(name))
+            .map_err(|error| format!("{error:?}"))
+    }
+
     pub(crate) fn set_aside(name: &str) -> Result<(), String> {
         let text = read(name)?.unwrap_or_default();
-        write(&format!("{name}-damaged"), &text)
+        write(&format!("{name}-damaged"), &text)?;
+        remove(name)
     }
 }

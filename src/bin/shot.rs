@@ -20,9 +20,11 @@
 //!       long a frame takes, with and without the picture, and each pass on the graphics card)
 //!       point=x,y click=x,y order=x,y (right button) frame=x,y,x,y tap=x,y swipe=x,y,x,y
 //!       hold=<x,y or name> lift=<x,y or name> (a finger that stays) key=<KeyCode> wheel=<lines>
-//!       look=x,z,distance see=<name of an own unit or building> site=x,z (looks at the best place
-//!       around there for the building in the hand) reveal unit=<id>,<side>,<x>,<z> (puts a unit
-//!       on the battlefield); places in parts of the screen, 0..1
+//!       look=x,z,distance see=<name of an own unit or building> fight=<distance> (looks at the
+//!       battle that is going on, if there is one) site=x,z (looks at the best place around there
+//!       for the building in the hand) reveal unit=<id>,<side>,<x>,<z> (puts a unit on the
+//!       battlefield) won=<count> (the first missions of the campaign, which opens the next);
+//!       places in parts of the screen, 0..1
 //!
 //! `CAPTURE_FRAME=0.2` lets so many seconds pass from picture to picture, like a slow computer.
 #![cfg_attr(target_arch = "wasm32", no_main)]
@@ -322,6 +324,12 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
                 }
                 None => println!("{step}: there is none"),
             },
+            "fight" => {
+                let [distance] = numbers(how)?;
+                if shot_look_at_fight(&mut app, distance) {
+                    run(&mut app, 3);
+                }
+            }
             "site" => {
                 let [x, z] = numbers(how)?;
                 let site = shot_find_site(&mut app, x, z).ok_or(format!("{step}: no place"))?;
@@ -330,6 +338,10 @@ fn play(map: &str, dir: &Path, size: &str, steps: &[&str]) -> Outcome {
                 run(&mut app, 3);
             }
             "reveal" => shot_reveal(&mut app),
+            "won" => {
+                let [count] = numbers(how)?;
+                shot_win_missions(&mut app, count as usize);
+            }
             "unit" => {
                 let (id, at) = how.split_once(',').ok_or(format!("{step}: no place"))?;
                 let [side, x, z] = numbers(at)?;
