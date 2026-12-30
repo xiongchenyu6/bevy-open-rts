@@ -126,6 +126,13 @@ mod tests {
     }
 
     #[test]
+    fn whoever_played_the_first_public_version_keeps_their_progress() {
+        let text = r#"(version:1,training_complete:true,completed:["hold_the_line"])"#;
+        assert_eq!(decode(text), Ok(vec!["hold_the_line".to_string()]));
+        assert_eq!(CAMPAIGN_MISSIONS[0].id, "hold_the_line");
+    }
+
+    #[test]
     fn progress_is_read_as_it_was_written_and_nothing_else_is() {
         let completed = vec![CAMPAIGN_MISSIONS[0].id.to_string()];
         assert_eq!(decode(&encode(&completed).unwrap()), Ok(completed));
