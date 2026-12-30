@@ -8,7 +8,10 @@ const output = resolve(process.env.OPEN_BEVY_BROWSER_OUTPUT ?? "target/browser-t
 // Minutes pass before a battle is there where the processor does the drawing.
 export const patience = Number(process.env.OPEN_BEVY_PATIENCE_MS ?? 300_000);
 
-const drawing = process.env.OPEN_BEVY_SOFTWARE_WEBGPU === "1"
+// There is no graphics card, and Chrome draws on the processor.
+export const isSoftware = process.env.OPEN_BEVY_SOFTWARE_WEBGPU === "1";
+
+const drawing = isSoftware
   ? [
       // With --use-angle=vulkan a machine without a graphics card loses the device and shows nothing.
       "--use-angle=swiftshader",
