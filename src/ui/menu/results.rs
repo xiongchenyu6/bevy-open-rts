@@ -57,16 +57,23 @@ pub(super) fn show(
     };
     let is_over = !state.is_running() && !memory.looks_around;
     let results = is_over.then(|| {
-        let next = mission.0.map(|index| index + 1).filter(|next| {
-            state.phase == MatchPhase::HumanVictory && *next < CAMPAIGN_MISSIONS.len()
-        });
+        let is_won = state.phase == MatchPhase::HumanVictory;
+        let next = mission.0.map(|index| index + 1).filter(|_| is_won);
+        let is_finale = next == Some(CAMPAIGN_MISSIONS.len());
         Results {
             paper: Paper::of(&screen),
             phase: state.phase,
-            reason: state.result_reason,
+            reason: if is_finale {
+                t(
+                    "最后一个任务也完成了。你赢得了整场战役！",
+                    "That was the last mission. You have won the campaign!",
+                )
+            } else {
+                state.result_reason
+            },
             clock: state.clock as u32,
             lines: lines(&state, &settings),
-            next_mission: next,
+            next_mission: next.filter(|_| !is_finale),
             is_online: is_online_match(Some(&session)),
         }
     });
@@ -245,5 +252,27 @@ impl Results {
             t("查看战场", "View battlefield"),
         ));
         button(Bar::new(MenuAct::Leave, Glyph::Quit, t("离开", "Leave")));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::*;
+
+    #[test]
+    fn whoever_wins_the_last_mission_has_won_the_campaign() {
+        let mut game = Battle::whole_skirmish(DESKTOP, FRAME);
+        for mission in 0..CAMPAIGN_MISSIONS.len() {
+            let world = game.app.world_mut();
+            world.resource_mut::<ActiveMission>().0 = Some(mission);
+            world.resource_mut::<MatchState>().phase = MatchPhase::HumanVictory;
+            game.run(3.0 * FRAME);
+            let is_last = mission + 1 == CAMPAIGN_MISSIONS.len();
+            let is_told = game.says("You have won the campaign!");
+            assert_eq!(is_told, is_last, "mission {mission}");
+            let goes_on = game.control("Next mission").is_some();
+            assert_eq!(goes_on, !is_last, "mission {mission}");
+        }
     }
 }
