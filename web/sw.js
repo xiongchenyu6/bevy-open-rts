@@ -116,22 +116,79 @@ async function verifiedFetch(file, progress, signal) {
   headers.delete('content-encoding'); headers.set('content-length', String(file.bytes));
   return new Response(bytes, {status: 200, headers});
 }
+// Files that are fetched at the same time. Most of them are small and mostly waited for.
+const LANES = 8;
+// These lanes take the largest files first and the others the smallest, so that the bar moves evenly.
+const LARGE_LANES = 2;
+// How long a file rests after each failure before it is fetched again.
+const PAUSES = [500, 2000, 5000];
+// A transfer that brings nothing for this long has failed.
+const STALL = 20000;
+const rest = (time, signal) => new Promise((resolve, reject) => {
+  const stop = () => { clearTimeout(timer); reject(signal.reason); };
+  const timer = setTimeout(() => { signal.removeEventListener('abort', stop); resolve(); }, time);
+  signal.addEventListener('abort', stop, {once: true});
+});
+/** Fetches a file and tries again when that fails. What a failed try has brought is taken back. */
+async function patientFetch(file, progress, signal) {
+  for (let failures = 0; ; failures++) {
+    signal.throwIfAborted();
+    const attempt = new AbortController();
+    const stop = () => attempt.abort(signal.reason);
+    signal.addEventListener('abort', stop, {once: true});
+    let brought = 0, timer;
+    const watch = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => attempt.abort(new Error('Download stalled: ' + file.path)), STALL);
+    };
+    watch();
+    try {
+      return await verifiedFetch(file, count => { watch(); brought += count; progress(count); }, attempt.signal);
+    } catch (error) {
+      progress(-brought);
+      if (signal.aborted || failures === PAUSES.length) throw error;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+    }
+    await rest(PAUSES[failures], signal);
+  }
+}
 async function prepare(encoding, manifest, requested, signal) {
   const groups = await requestedGroups(manifest, encoding, requested);
   await remember();
-  const before = await status(encoding, manifest, groups);
-  let received = 0;
-  const report = () => {
-    for (const port of listeners) send(port, {type: 'PROGRESS', received, total: before.downloadBytes});
-  };
-  report();
   const cache = await caches.open(BLOBS);
+  const known = new Set((await cache.keys()).map(request => request.url));
+  const missing = [];
   for (const file of selected(manifest, encoding, groups)) {
-    signal?.throwIfAborted();
-    if (await cache.match(blobKey(file))) continue;
-    const response = await verifiedFetch(file, count => { received += count; report(); }, signal);
-    await cache.put(blobKey(file), response);
+    if (known.has(blobKey(file))) continue;
+    known.add(blobKey(file)); missing.push(file);
   }
+  missing.sort((a, b) => a.bytes - b.bytes);
+  const total = missing.reduce((sum, file) => sum + file.bytes, 0);
+  let received = 0, shown = 0;
+  const progress = count => {
+    received += count;
+    shown = Math.max(shown, received);
+    for (const port of listeners) send(port, {type: 'PROGRESS', received: shown, total});
+  };
+  progress(0);
+  // The first file that cannot be had stops the others. What has arrived stays.
+  const failure = new AbortController();
+  const stop = () => failure.abort(signal.reason);
+  signal.addEventListener('abort', stop, {once: true});
+  const lane = async index => {
+    try {
+      while (missing.length) {
+        const file = index < LARGE_LANES ? missing.pop() : missing.shift();
+        await cache.put(blobKey(file), await patientFetch(file, progress, failure.signal));
+      }
+    } catch (error) { failure.abort(error); throw error; }
+  };
+  try {
+    signal.throwIfAborted();
+    await Promise.all(Array.from({length: LANES}, (_, index) => lane(index)));
+  } finally { signal.removeEventListener('abort', stop); }
   const result = await status(encoding, manifest, groups);
   if (!result.ready) throw new Error('The browser could not retain the complete game.');
   const installed = await installedGroups(encoding);

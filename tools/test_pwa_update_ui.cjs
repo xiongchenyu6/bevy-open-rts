@@ -149,9 +149,7 @@ async function main() {
     pass('Back during a blocked chapter transfer cancels the download without entering a run');
 
     await page.evaluate(() => window.rtsPrepareMatch(0));
-    // The last verified file may finish as cancellation arrives. Retry must either
-    // offer remaining bytes or immediately prepare the already complete pack.
-    await page.waitForFunction(() => window.rtsMatchDownload.status === 'ready' || (document.querySelector('#downloads-dialog').open && !document.querySelector('#downloads-confirm').disabled));
+    await page.waitForFunction(() => document.querySelector('#downloads-dialog').open && !document.querySelector('#downloads-confirm').disabled);
     await page.setViewportSize({width: 844, height: 390});
     await page.evaluate(() => window.rtsSetLanguage('zh-CN'));
     assert.equal(await page.locator('#downloads-title').innerText(), '下载战场');
@@ -159,7 +157,7 @@ async function main() {
     assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 845 && bounds.y + bounds.height <= 391, JSON.stringify(bounds));
     await page.screenshot({path: path.join(OUTPUT, 'chapter-download-mobile.png')});
     await page.evaluate(() => window.rtsSetLanguage('en'));
-    if (await page.evaluate(() => window.rtsMatchDownload.status !== 'ready')) await page.locator('#downloads-confirm').click();
+    await page.locator('#downloads-confirm').click();
     await page.waitForFunction(() => window.rtsMatchDownload.status === 'ready');
     assert.equal(await page.locator('#downloads-dialog').evaluate(node => node.open), true);
     await page.evaluate(() => window.rtsAssetsDecoded());
@@ -167,9 +165,15 @@ async function main() {
     pass('chapter confirmation saves combat before signaling ready; mobile localized modal fits viewport');
 
     requests.length = 0;
-    await page.evaluate(() => window.rtsPrepareMatch(1));
+    await page.evaluate(() => {
+      const show = HTMLDialogElement.prototype.showModal;
+      window.fixtureDialogs = 0;
+      HTMLDialogElement.prototype.showModal = function() { window.fixtureDialogs++; show.call(this); };
+      window.rtsPrepareMatch(1);
+    });
     await page.waitForFunction(() => window.rtsMatchDownload.stage === 1 && window.rtsMatchDownload.status === 'ready');
     assert.equal(requests.filter(r => r.path !== 'sw.js').length, 0);
+    assert.equal(await page.evaluate(() => window.fixtureDialogs), 0, 'not even for a moment');
     pass('another chapter starts from the saved shared pack without another download prompt');
 
     // Delay only the release transport to reproduce an in-flight return-to-menu

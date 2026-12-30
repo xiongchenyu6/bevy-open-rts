@@ -11,6 +11,8 @@ can be installed, and it keeps what has been downloaded for playing without a ne
 - `MENU_FILES` in `src/web_delivery.rs` lists what the menus may read. `tools/generate_web_manifest.py` and
   `web/sw.js` sort files by the same list. The game waits with everything else until the page says that the battle
   files are there.
+- Eight files are fetched at a time, two of them the largest that are missing: most files are small and mostly
+  waited for. A file that breaks off, or brings nothing for twenty seconds, is fetched again up to three times.
 - Every file is known by its hash and never changes under its address. An update therefore loads only what is new,
   and only after the player has agreed. A running match is never reloaded.
 - **Downloads** on the page shows what is kept, loads everything at once, or removes it.

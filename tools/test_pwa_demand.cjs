@@ -56,8 +56,9 @@ async function main() {
     fixtures[revision] = {directory, manifest: JSON.parse(await fs.readFile(path.join(directory, 'asset-manifest.json'), 'utf8'))};
   }
   const allFiles = Object.values(fixtures).flatMap(f => f.manifest.files.map(file => ({file, directory: f.directory})));
-  let current = 'v1', corrupt = false, holdCombat = false, heldCombat = false, releaseCombat;
-  let combatGate;
+  let current = 'v1', corrupt = false, breakOnce, holdCombat = false, heldCombat = false, releaseCombat;
+  let combatGate, combatCame;
+  const combatComes = new Promise(resolve => { combatCame = resolve; });
   const requests = [];
   const server = http.createServer(async (request, response) => {
     const pathname = decodeURIComponent(new URL(request.url, 'http://fixture').pathname);
@@ -72,8 +73,13 @@ async function main() {
       let bytes = await fs.readFile(path.join(immutable?.directory || fixtures[current].directory, relative));
       if (corrupt && immutable?.file.path === 'assets/units/enemy.model' && immutable.directory === fixtures.v4.directory) bytes = Buffer.alloc(bytes.length, 88);
       response.setHeader('Content-Type', relative.endsWith('.js') ? 'text/javascript' : relative.endsWith('.html') ? 'text/html' : relative.endsWith('.json') ? 'application/json' : 'application/octet-stream');
-      if (holdCombat && relative === 'assets/units/shared.model') {
-        heldCombat = true;
+      // Only who fetches several files at once gets both.
+      if (holdCombat && relative === 'assets/units/enemy.model') await combatComes;
+      if (relative === breakOnce) {
+        breakOnce = null;
+        response.writeHead(200, {'Content-Length': bytes.length}); response.write(bytes.subarray(0, 4), () => response.destroy());
+      } else if (holdCombat && relative === 'assets/units/shared.model') {
+        heldCombat = true; combatCame();
         response.writeHead(200); response.write(bytes.subarray(0, 1));
         await combatGate; response.end(bytes.subarray(1));
       } else response.writeHead(200).end(bytes);
@@ -157,8 +163,14 @@ async function main() {
     assert.equal(await read(page, 'assets/units/enemy.model'), 'enemy-v4');
     save('installed-pack-retry');
 
-    assert.equal((await rpc(page, 'controller', 'PREPARE', {target: 'current', groups: ['all']})).type, 'DONE');
-    assert.equal(requests.filter(r => r.path === 'THIRD_PARTY_NOTICES/license.txt').length, 1);
+    breakOnce = 'THIRD_PARTY_NOTICES/license.txt';
+    const complete = await rpc(page, 'controller', 'PREPARE', {target: 'current', groups: ['all']});
+    assert.equal(complete.type, 'DONE', JSON.stringify(complete));
+    assert.equal(requests.filter(r => r.path === 'THIRD_PARTY_NOTICES/license.txt').length, 2);
+    const bar = complete.progress.map(step => step.received);
+    assert.deepEqual(bar, [...bar].sort((a, b) => a - b), 'the bar never goes back');
+    assert.equal(bar.at(-1), complete.progress[0].total);
+    pass('a file that breaks off is fetched again, and the bar never goes back');
     save('full-offline-opt-in');
     await context.close(); context = await launch(); await context.setOffline(true);
     page = await context.newPage(); observe(page); await page.goto(base);
