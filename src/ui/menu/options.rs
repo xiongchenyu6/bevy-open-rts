@@ -13,6 +13,7 @@ pub(crate) enum Setting {
     ViewTilt,
     EdgeMoves,
     Shake,
+    DynamicResolution,
     ClearColors,
     InterfaceSize,
     Fullscreen,
@@ -51,6 +52,7 @@ impl Setting {
             ),
             Self::EdgeMoves => switch(preferences.camera_edge_pan),
             Self::Shake => switch(preferences.screen_shake),
+            Self::DynamicResolution => switch(preferences.dynamic_resolution),
             Self::ClearColors => switch(preferences.clear_colors),
             Self::Fullscreen => switch(preferences.fullscreen),
             Self::Chinese => switch(preferences.language == Language::Zh),
@@ -78,6 +80,7 @@ impl Setting {
             }
             Self::EdgeMoves => preferences.camera_edge_pan = is_on,
             Self::Shake => preferences.screen_shake = is_on,
+            Self::DynamicResolution => preferences.dynamic_resolution = is_on,
             Self::ClearColors => preferences.clear_colors = is_on,
             Self::Fullscreen => preferences.fullscreen = is_on,
             Self::FirstSteps => preferences.first_steps = is_on,
@@ -97,6 +100,7 @@ impl Setting {
             Self::ViewTilt => Glyph::Camera,
             Self::EdgeMoves => Glyph::Frame,
             Self::Shake => Glyph::Shake,
+            Self::DynamicResolution => Glyph::Faster,
             Self::ClearColors => Glyph::Eye,
             Self::InterfaceSize => Glyph::Size,
             Self::Fullscreen => Glyph::Display,
@@ -115,12 +119,24 @@ impl Setting {
             Self::ViewTilt => t("镜头角度", "Camera angle"),
             Self::EdgeMoves => t("屏幕边缘移动镜头", "Scroll at screen edges"),
             Self::Shake => t("爆炸震动", "Camera shake"),
+            Self::DynamicResolution => t("动态分辨率", "Dynamic resolution"),
             Self::ClearColors => t("色盲模式", "Color-blind mode"),
             Self::InterfaceSize => t("界面大小", "Interface size"),
             Self::Fullscreen => t("全屏", "Full screen"),
             Self::Chinese => t("语言", "Language"),
             Self::FirstSteps => t("新手引导", "Tutorial in the next battle"),
         }
+    }
+
+    /// What it does, where the name does not say it.
+    fn hint(self) -> Option<Hint> {
+        (self == Self::DynamicResolution).then(|| {
+            Hint::new(self.name()).text(t(
+                "电脑较慢时,战场用较少的像素绘制,界面保持清晰。",
+                "When the computer is slow, the battlefield is drawn with fewer pixels. The interface \
+                 stays sharp.",
+            ))
+        })
     }
 
     fn is_slider(self) -> bool {
@@ -365,51 +381,60 @@ impl Sheet {
     /// All settings in two columns.
     fn draw_settings(&self, page: &mut ChildSpawnerCommands) {
         let paper = &self.paper;
-        let columns = Node {
+        let sound = vec![
+            Setting::Loudness,
+            Setting::Music,
+            Setting::Effects,
+            Setting::Voices,
+        ];
+        let mut picture = vec![Setting::DynamicResolution];
+        let mut handling = vec![
+            Setting::ViewSpeed,
+            Setting::ViewTilt,
+            Setting::InterfaceSize,
+            Setting::Shake,
+            Setting::FirstSteps,
+            Setting::Chinese,
+        ];
+        if paper.is_phone {
+            handling.push(Setting::ClearColors);
+        } else {
+            picture.extend([Setting::ClearColors, Setting::Fullscreen]);
+            handling.push(Setting::EdgeMoves);
+        }
+        let columns = [
+            vec![(t("声音", "Sound"), sound), (t("画面", "Picture"), picture)],
+            vec![(t("镜头与操作", "Camera and controls"), handling)],
+        ];
+        let side_by_side = Node {
             flex_grow: 1.0,
             align_items: AlignItems::Stretch,
             min_height: px(0),
             ..row(paper.gap)
         };
-        page.spawn(columns).with_children(|columns| {
-            let node = || Node {
-                flex_grow: 1.0,
-                flex_basis: px(0),
-                ..default()
-            };
-            section(columns, paper, t("声音", "Sound"), node(), |list| {
-                for setting in [
-                    Setting::Loudness,
-                    Setting::Music,
-                    Setting::Effects,
-                    Setting::Voices,
-                ] {
-                    self.draw_setting(list, setting);
-                }
-            });
-            section(
-                columns,
-                paper,
-                t("画面与操作", "Camera and controls"),
-                node(),
-                |list| {
-                    let mut settings = vec![
-                        Setting::ViewSpeed,
-                        Setting::ViewTilt,
-                        Setting::InterfaceSize,
-                        Setting::Shake,
-                        Setting::ClearColors,
-                        Setting::FirstSteps,
-                        Setting::Chinese,
-                    ];
-                    if !paper.is_phone {
-                        settings.extend([Setting::EdgeMoves, Setting::Fullscreen]);
+        page.spawn(side_by_side).with_children(|page| {
+            for sections in columns {
+                let column = Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(paper.gap),
+                    flex_grow: 1.0,
+                    flex_basis: px(0),
+                    ..default()
+                };
+                page.spawn(column).with_children(|column| {
+                    for (title, settings) in sections {
+                        let node = Node {
+                            flex_grow: 1.0,
+                            ..default()
+                        };
+                        section(column, paper, title, node, |list| {
+                            for setting in settings {
+                                self.draw_setting(list, setting);
+                            }
+                        });
                     }
-                    for setting in settings {
-                        self.draw_setting(list, setting);
-                    }
-                },
-            );
+                });
+            }
         });
     }
 
@@ -441,7 +466,7 @@ impl Sheet {
                 text: text.to_string(),
                 act: MenuAct::Set(setting, value),
                 is_chosen: value == share,
-                hint: None,
+                hint: setting.hint(),
             });
             choice(line, height * 0.84, values, true);
         });
@@ -518,6 +543,7 @@ mod tests {
             Setting::ViewTilt,
             Setting::EdgeMoves,
             Setting::Shake,
+            Setting::DynamicResolution,
             Setting::ClearColors,
             Setting::InterfaceSize,
             Setting::Fullscreen,

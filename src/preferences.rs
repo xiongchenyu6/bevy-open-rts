@@ -9,6 +9,8 @@ const STORE: &str = "preferences";
 #[serde(deny_unknown_fields)]
 pub(crate) struct Preferences {
     pub(crate) fullscreen: bool,
+    /// The battlefield gets fewer pixels when the computer is slow.
+    pub(crate) dynamic_resolution: bool,
     pub(crate) language: Language,
     /// Loudness, 0..=1.
     pub(crate) master_volume: f32,
@@ -38,6 +40,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             fullscreen: false,
+            dynamic_resolution: true,
             language: Language::En,
             master_volume: 1.0,
             music_volume: 0.7,

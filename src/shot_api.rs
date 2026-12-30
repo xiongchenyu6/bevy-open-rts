@@ -51,6 +51,9 @@ pub fn build_shot_app(width: u32, height: u32, frame: std::time::Duration) -> Ap
     .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
     add_match(&mut app);
     add_presentation(&mut app);
+    // The pictures are sharp, however long they take.
+    let mut preferences = app.world_mut().resource_mut::<Preferences>();
+    preferences.dynamic_resolution = false;
     let canvas = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
     let canvas = app.world_mut().resource_mut::<Assets<Image>>().add(canvas);
     app.insert_resource(ShotCanvas(canvas))

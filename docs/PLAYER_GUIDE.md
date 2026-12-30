@@ -9,6 +9,9 @@ Unpack the whole archive first. The program, the folder `assets` and the other f
 
 Saved games, progress and options are kept in your own user folder. The game itself is never written to.
 
+When the computer is slow, the battlefield is drawn with fewer pixels, and the interface stays sharp. If you would
+rather have every pixel, turn **Dynamic resolution** off in the options.
+
 ## Your first battle
 
 Choose **Skirmish** and press **Start**. In your first battle a small card at the top left takes you through the

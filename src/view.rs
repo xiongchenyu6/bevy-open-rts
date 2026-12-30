@@ -26,7 +26,8 @@ fn look_under_pointer(pointer: BattlePointer, targets: OrderTargets, mut hovered
         .and_then(|at| targets.under(&pointer, at));
 }
 
-/// One camera for everything: the battlefield, and the interface on top of it.
+/// One camera for the battlefield and the interface on top of it, as long as the computer is quick
+/// enough (`canvas.rs`).
 fn set_up_camera(mut commands: Commands) {
     commands.spawn((
         Name::new("Camera"),
@@ -41,7 +42,6 @@ fn set_up_camera(mut commands: Commands) {
         },
         Transform::from_xyz(0.0, 30.0, 20.0).looking_at(Vec3::ZERO, Vec3::Y),
         MainCamera,
-        bevy::ui::IsDefaultUiCamera,
     ));
 }
 
@@ -68,6 +68,7 @@ impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Hovered>()
             .add_plugins((
+                CanvasPlugin,
                 LoadingPlugin,
                 ScenePlugin,
                 SpritePlugin,

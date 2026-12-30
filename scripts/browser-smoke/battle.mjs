@@ -13,7 +13,8 @@ try {
   result.setup = await game.frame("setup");
   await game.goes("Start", (marks) => marks.appScreen === "InMatch");
   await game.download();
-  await game.plays(5);
+  // By then a slow computer has found the resolution that it can draw.
+  await game.plays(15);
   result.battle = await game.frame("battle");
   result.speed = await game.speed();
   assert.deepEqual(game.problems, []);

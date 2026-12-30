@@ -33,7 +33,7 @@ do computer players and, over the network, the guests of an online match.
 
 | View | |
 | --- | --- |
-| `view.rs`, `camera.rs`, `scene.rs`, `weather.rs` | the order of drawing, camera, light, weather |
+| `view.rs`, `camera.rs`, `canvas.rs`, `scene.rs`, `weather.rs` | the order of drawing, camera, how sharp the battlefield is drawn, light, weather |
 | `terrain/{ground,water,scatter,overview}.rs` | ground, water, rocks and plants, the map from above |
 | `model.rs`, `bones.rs`, `figure.rs`, `army.rs`, `army/` | the model files, soldiers' movements, drawing many figures at once, what moves on them, wrecks |
 | `effects.rs`, `effects/`, `sprites.rs`, `marks.rs`, `fog.rs` | shots, fire, smoke, explosions; rings, bars and plans; fog of war |
