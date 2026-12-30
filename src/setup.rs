@@ -216,6 +216,14 @@ impl VictoryCondition {
         }
     }
 
+    /// Whether a side that has these buildings stays in the match.
+    pub(crate) fn keeps_in(self, mut own: impl Iterator<Item = Id>) -> bool {
+        match self {
+            Self::Annihilation => own.any(is_base_building),
+            Self::Headquarters => own.any(|id| id == "CommandCenter"),
+        }
+    }
+
     /// What to do, in one line.
     pub(crate) fn goal(self) -> &'static str {
         match self {
@@ -366,6 +374,7 @@ pub(crate) fn apply_match_setup_settings(
 pub(crate) fn setup(
     mut commands: Commands,
     mut next_id: ResMut<NextSpawnId>,
+    mut match_state: ResMut<MatchState>,
     selected_map: Res<SelectedSkirmishMap>,
     setup_settings: Res<MatchSetupSettings>,
 ) {
@@ -388,6 +397,8 @@ pub(crate) fn setup(
             base,
             setup_settings.startup_loadout,
         );
+        let army = startup_for(setup_settings.startup_loadout).units;
+        match_state.welcome(team, army.len());
     }
     setup_resource_nodes(&mut commands, &mut next_id, map);
     setup_supply_crates(&mut commands, &mut next_id, map);

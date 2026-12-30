@@ -196,6 +196,7 @@ pub(crate) fn finish_construction(
             if let Some(order) = dig(place, None) {
                 issue_unit_order(&mut commands, worker, order);
             }
+            match_state.welcome(*team, 1);
         }
         // Whoever has no other orders raises the next building close by, or gathers.
         for (worker, place, done, has_orders) in &builders {

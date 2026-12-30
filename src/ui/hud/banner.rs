@@ -104,6 +104,24 @@ mod tests {
         ((shot_clock(&game.app) - before) * 20.0).round() / 20.0
     }
 
+    fn assert_nothing_lies_over_the_banner(game: &mut Battle) {
+        let world = game.app.world_mut();
+        let mut regions = world.query::<(&Region, &ComputedNode, &UiGlobalTransform)>();
+        let regions = regions.iter(world).map(|(region, node, place)| {
+            let rect = Rect::from_center_size(place.translation, node.size);
+            (*region, rect)
+        });
+        let regions = regions.collect::<Vec<_>>();
+        let (_, banner) = regions
+            .iter()
+            .find(|item| item.0 == Region::Banner)
+            .unwrap();
+        assert!(!banner.is_empty());
+        for (region, rect) in regions.iter().filter(|item| item.0 != Region::Banner) {
+            assert!(banner.intersect(*rect).is_empty(), "{region:?} at {rect:?}");
+        }
+    }
+
     #[test]
     fn the_buttons_of_the_clock_move_it() {
         let mut game = Battle::whole_skirmish(UVec2::new(667, 375), FRAME);
@@ -121,6 +139,7 @@ mod tests {
         world.insert_resource(TacticalPause::BeforeTheStart);
         assert_eq!(pace(&mut game), 0.0);
         assert!(game.says("Ready"));
+        assert_nothing_lies_over_the_banner(&mut game);
         game.click_on("Start the battle");
         assert_eq!(pace(&mut game), 1.25);
         assert!(!game.says("Ready"));

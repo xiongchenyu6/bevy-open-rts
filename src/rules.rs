@@ -98,6 +98,8 @@ pub(crate) const LAST_SCENE_SECONDS: f32 = 5.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Tally {
     pub(crate) units_made: u32,
+    /// Units that nobody has trained: they were there from the start or came to help.
+    pub(crate) units_sent: u32,
     pub(crate) units_lost: u32,
     pub(crate) units_destroyed: u32,
     pub(crate) buildings_made: u32,
@@ -115,6 +117,13 @@ impl MatchState {
             self.tallies.resize(index + 1, Tally::default());
         }
         self.tallies.get_mut(index)
+    }
+
+    /// So many units have joined a team without having been trained.
+    pub(crate) fn welcome(&mut self, team: Team, count: usize) {
+        if let Some(tally) = self.tally_mut(team) {
+            tally.units_sent += count as u32;
+        }
     }
 
     pub(crate) fn is_running(&self) -> bool {
@@ -321,11 +330,7 @@ pub(crate) fn evaluate_match_end(
                 .map(|(structure, ..)| structure.id)
         };
         let has_headquarters = own().any(|id| id == "CommandCenter");
-        let goes_on = match settings.victory_condition {
-            VictoryCondition::Annihilation => own().any(is_base_building),
-            VictoryCondition::Headquarters => has_headquarters,
-        };
-        if !goes_on && !keeps_coming(team) {
+        if !settings.victory_condition.keeps_in(own()) && !keeps_coming(team) {
             match_state.go_out(team, Fate::Beaten);
         }
         match_state.exposed[team.index()] = match_state.is_in(team) && !has_headquarters;

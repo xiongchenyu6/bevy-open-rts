@@ -156,8 +156,8 @@ impl Results {
         // What each column counts, and how to read it from a tally.
         type Column = (Glyph, &'static str, fn(&Tally) -> String);
         let columns: [Column; 5] = [
-            (Glyph::Army, t("训练", "Trained"), |tally| {
-                tally.units_made.to_string()
+            (Glyph::Army, t("投入", "Fielded"), |tally| {
+                (tally.units_made + tally.units_sent).to_string()
             }),
             (Glyph::Damage, t("消灭", "Destroyed"), |tally| {
                 tally.units_destroyed.to_string()
